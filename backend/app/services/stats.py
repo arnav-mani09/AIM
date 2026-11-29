@@ -1,20 +1,24 @@
 from collections import Counter
 
 from fastapi import Depends, HTTPException
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db_session
 from app.models.game import Game
+from app.models.player import Player
 from app.models.possession import Possession
-from app.schemas.stats import GameStats, GameSummary, PlayerInsight, PossessionSplit
+from app.schemas.stats import GameStats, GameSummary, PlayerInsight
 
 
 class StatsService:
     def __init__(self, db: Session):
         self.db = db
 
-    def get_stats(self, matchup: str | None = None) -> GameStats:
-        query = self.db.query(Game).order_by(Game.scheduled_at.desc())
+    def get_stats(self, *, team_id: int, matchup: str | None = None) -> GameStats:
+        query = self.db.query(Game).filter(
+            or_(Game.home_team_id == team_id, Game.away_team_id == team_id),
+        ).order_by(Game.scheduled_at.desc(), Game.id.desc())
         if matchup:
             query = query.filter(Game.matchup == matchup)
         game = query.first()
@@ -23,48 +27,45 @@ class StatsService:
 
         possessions = (
             self.db.query(Possession)
-            .filter(Possession.game_id == game.id)
+            .join(Player, Possession.player_id == Player.id)
+            .filter(
+                Possession.game_id == game.id,
+                Player.team_id == team_id,
+                Possession.review_status == "confirmed",
+            )
             .all()
         )
-        total_possessions = len(possessions) or 1
 
-        team_counts: Counter[str] = Counter()
         player_counts: Counter[str] = Counter()
         for poss in possessions:
-            team_name = (
-                poss.player.team.name
-                if poss.player and poss.player.team
-                else "Unassigned"
-            )
-            team_counts[team_name] += 1
             if poss.player:
                 player_counts[poss.player.name] += 1
-
-        possession_split = [
-            PossessionSplit(team=team, percentage=int(count / total_possessions * 100))
-            for team, count in team_counts.items()
-        ] or [PossessionSplit(team="Unassigned", percentage=100)]
 
         insights = [
             PlayerInsight(
                 player=name,
-                label="High usage",
-                detail=f"Involved in {count} possessions",
+                label="Recorded events",
+                detail=f"Involved in {count} recorded confirmed events; not a full-game usage estimate",
             )
             for name, count in player_counts.most_common(4)
         ]
 
-        summary = GameSummary(
-            offensive_rating=float(total_possessions * 2),
-            effective_fg=55.0,
-            turnover_rate=12.5,
-        )
+        shots = [possession for possession in possessions if possession.shot_made is not None]
+        effective_fg = None
+        if shots and all(shot.shot_value in (2, 3) for shot in shots):
+            makes = sum(shot.shot_made for shot in shots)
+            three_point_makes = sum(shot.shot_made and shot.shot_value == 3 for shot in shots)
+            effective_fg = round(100 * (makes + 0.5 * three_point_makes) / len(shots), 1)
 
         return GameStats(
+            game_id=game.id,
+            team_id=team_id,
+            recorded_event_count=len(possessions),
+            recorded_shot_attempts=len(shots),
             matchup=game.matchup,
-            possession=possession_split,
+            possession=[],
             insights=insights,
-            summary=summary,
+            summary=GameSummary(effective_fg=effective_fg),
         )
 
     @staticmethod

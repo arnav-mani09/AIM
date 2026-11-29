@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel
 
 
@@ -13,12 +15,17 @@ class PlayerInsight(BaseModel):
 
 
 class GameSummary(BaseModel):
-    offensive_rating: float
-    effective_fg: float
-    turnover_rate: float
+    offensive_rating: float | None = None
+    effective_fg: float | None = None
+    turnover_rate: float | None = None
 
 
 class GameStats(BaseModel):
+    game_id: int
+    team_id: int
+    scope: Literal["recorded_confirmed_events"] = "recorded_confirmed_events"
+    recorded_event_count: int
+    recorded_shot_attempts: int
     matchup: str
     possession: list[PossessionSplit]
     insights: list[PlayerInsight]

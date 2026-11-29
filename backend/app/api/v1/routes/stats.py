@@ -9,8 +9,9 @@ router = APIRouter(prefix="/stats", tags=["stats"])
 
 @router.get("/game", response_model=GameStats)
 def read_game_stats(
+    team_id: int,
     matchup: str | None = Query(default=None),
     stats_service: StatsService = Depends(StatsService.as_dependency),
-    _current_user=Depends(deps.get_current_user),
+    _membership=Depends(deps.require_team_membership),
 ):
-    return stats_service.get_stats(matchup)
+    return stats_service.get_stats(team_id=team_id, matchup=matchup)
