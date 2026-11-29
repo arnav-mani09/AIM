@@ -100,8 +100,11 @@ def _get_upload_in_progress(db: Session, team_id: int, upload_id: int) -> tuple[
     return upload, key
 
 
-def _get_game(db: Session, game_id: int) -> Game:
-    game = db.query(Game).filter(Game.id == game_id).first()
+def _get_game(db: Session, team_id: int, game_id: int) -> Game:
+    game = db.query(Game).filter(
+        Game.id == game_id,
+        or_(Game.home_team_id == team_id, Game.away_team_id == team_id),
+    ).first()
     if not game:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Game not found")
     return game
@@ -196,8 +199,10 @@ def import_film(
     from datetime import datetime
 
     source_url = check_import_available(payload.source_url.get_secret_value())
+    game = find_game_for_upload(db, payload.title, payload.notes, team_id=team_id)
     upload = GameUpload(
         team_id=team_id, uploaded_by_id=current_user.id, title=payload.title,
+        game_id=game.id if game else None,
         notes=payload.notes, valley_jersey=payload.valley_jersey, opponent_jersey=payload.opponent_jersey,
         storage_url=storage.to_storage_url(f"teams/{team_id}/film/{uuid4().hex}.mp4"),
         status="importing", import_started_at=datetime.utcnow(),
@@ -223,7 +228,9 @@ def start_film_upload(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Film must be an MP4 or MOV video")
     if payload.size_bytes > MAX_FILM_BYTES:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Film must be 5 GB or smaller")
-    game = _get_game(db, payload.game_id) if payload.game_id is not None else find_game_for_upload(db, payload.title, payload.notes)
+    game = _get_game(db, team_id, payload.game_id) if payload.game_id is not None else find_game_for_upload(
+        db, payload.title, payload.notes, team_id=team_id,
+    )
 
     key = f"teams/{team_id}/film/{uuid4().hex}{Path(payload.filename).suffix.lower() or extension}"
     try:
