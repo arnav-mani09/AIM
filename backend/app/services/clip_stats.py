@@ -5,27 +5,80 @@ from sqlalchemy.orm import Session
 
 from app.models.clip import Clip
 from app.models.clip_possession_link import ClipPossessionLink
+from app.models.game import Game
+from app.models.game_upload import GameUpload
 from app.models.player import Player
 from app.models.possession import Possession
 from app.models.team import Team
 
 
-def link_clip_to_possessions(db: Session, clip: Clip) -> None:
-    """Attach clip-to-possession links based on overlapping time ranges."""
-    if clip.source_start_second is None or clip.source_end_second is None:
-        return
-
-    matches: List[Possession] = (
-        db.query(Possession)
-        .filter(Possession.video_start_second.isnot(None))
-        .filter(Possession.video_end_second.isnot(None))
-        .filter(Possession.video_end_second > clip.source_start_second)
-        .filter(Possession.video_start_second < clip.source_end_second)
-        .all()
+def get_clip_game(db: Session, clip: Clip) -> Game | None:
+    """Resolve only an explicit game in which the clip's team participates."""
+    if clip.team_id is None or clip.game_id is None:
+        return None
+    return (
+        db.query(Game)
+        .filter(Game.id == clip.game_id)
+        .filter((Game.home_team_id == clip.team_id) | (Game.away_team_id == clip.team_id))
+        .first()
     )
 
-    if not matches:
-        return
+
+def get_clip_source(db: Session, clip: Clip) -> GameUpload | None:
+    """Resolve an owned source without contradicting an explicit clip game."""
+    if clip.team_id is None or clip.source_upload_id is None:
+        return None
+    source = (
+        db.query(GameUpload)
+        .filter(
+            GameUpload.id == clip.source_upload_id,
+            GameUpload.team_id == clip.team_id,
+        )
+        .first()
+    )
+    if source is None or (clip.game_id is not None and source.game_id != clip.game_id):
+        return None
+    if source.game_id is not None:
+        game = db.query(Game).filter(
+            Game.id == source.game_id,
+            (Game.home_team_id == clip.team_id) | (Game.away_team_id == clip.team_id),
+        ).first()
+        if game is None:
+            return None
+    return source
+
+
+def _stats_game_id(db: Session, clip: Clip) -> int | None:
+    if clip.source_upload_id is not None:
+        source = get_clip_source(db, clip)
+        return source.game_id if source is not None else None
+    game = get_clip_game(db, clip)
+    if game is None:
+        return None
+    return game.id
+
+
+def link_clip_to_possessions(db: Session, clip: Clip) -> None:
+    """Replace links with overlaps in the clip's authorized, source-consistent game."""
+    game_id = _stats_game_id(db, clip)
+    matches: List[Possession] = []
+    if (
+        game_id is not None
+        and clip.source_start_second is not None
+        and clip.source_end_second is not None
+        and 0 <= clip.source_start_second < clip.source_end_second
+    ):
+        matches = (
+            db.query(Possession)
+            .filter(Possession.game_id == game_id)
+            .filter(Possession.video_start_second.isnot(None))
+            .filter(Possession.video_end_second.isnot(None))
+            .filter(Possession.video_start_second >= 0)
+            .filter(Possession.video_end_second > Possession.video_start_second)
+            .filter(Possession.video_end_second > clip.source_start_second)
+            .filter(Possession.video_start_second < clip.source_end_second)
+            .all()
+        )
 
     db.query(ClipPossessionLink).filter(ClipPossessionLink.clip_id == clip.id).delete()
     for possession in matches:
@@ -35,6 +88,11 @@ def link_clip_to_possessions(db: Session, clip: Clip) -> None:
 
 def hydrate_clip_stats(db: Session, clip: Clip) -> Clip:
     """Populate lightweight stats context on a clip ORM object."""
+    clip.possession_context = []
+    clip.stats_summary = None
+    game_id = _stats_game_id(db, clip)
+    if game_id is None:
+        return clip
     rows = (
         db.query(
             ClipPossessionLink.possession_id,
@@ -50,6 +108,7 @@ def hydrate_clip_stats(db: Session, clip: Clip) -> Clip:
         .outerjoin(Player, Possession.player_id == Player.id)
         .outerjoin(Team, Player.team_id == Team.id)
         .filter(ClipPossessionLink.clip_id == clip.id)
+        .filter(Possession.game_id == game_id)
         .all()
     )
 

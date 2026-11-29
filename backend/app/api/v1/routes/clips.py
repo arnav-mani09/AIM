@@ -8,11 +8,11 @@ from sqlalchemy.orm import Session
 
 from app.api import deps
 from app.models.clip import Clip
-from app.models.game_upload import GameUpload
+from app.models.game import Game
 from app.schemas.clip import ClipRead
 from app.schemas.game_upload import PlaybackUrl
 from app.services import storage
-from app.services.clip_stats import hydrate_clip_stats
+from app.services.clip_stats import get_clip_source, hydrate_clip_stats
 
 router = APIRouter(prefix="/teams/{team_id}/clips", tags=["clips"])
 
@@ -87,6 +87,15 @@ async def upload_team_clip(
     current_user=Depends(deps.get_current_user),
     _membership=Depends(deps.require_team_membership),
 ):
+    if game_id is not None:
+        game = (
+            db.query(Game)
+            .filter(Game.id == game_id)
+            .filter((Game.home_team_id == team_id) | (Game.away_team_id == team_id))
+            .first()
+        )
+        if game is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Game not found")
     storage_path = _store_upload(team_id, file)
     clip = Clip(
         title=title,
@@ -141,8 +150,10 @@ def get_clip_playback_url(
     clip = _get_clip(db, team_id, clip_id)
     key = storage.key_from_storage_url(clip.storage_url)
     if clip.source_upload_id is not None:
-        source = db.query(GameUpload).filter(GameUpload.id == clip.source_upload_id).first()
-        key = (storage.key_from_storage_url(source.proxy_url) if source else None) or key
+        source = get_clip_source(db, clip)
+        if source is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Clip video not found")
+        key = storage.key_from_storage_url(source.proxy_url) or storage.key_from_storage_url(source.storage_url)
     if not key:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Clip video not found")
     try:

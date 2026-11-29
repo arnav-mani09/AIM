@@ -1,0 +1,269 @@
+"""Offline regressions: python -m unittest tests.test_clip_boundaries -v."""
+
+import os
+import unittest
+from datetime import datetime
+from types import SimpleNamespace
+from unittest.mock import patch
+
+os.environ["DATABASE_URL"] = "sqlite://"
+os.environ["SENTRY_DSN"] = ""
+os.environ.setdefault("SECRET_KEY", "test-only")
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.api import deps
+from app.api.v1.routes import clips, film
+from app.models import Base, Clip, ClipPossessionLink, FilmSegment, Game, GameUpload, Player, Possession, Team
+from app.services.clip_stats import hydrate_clip_stats, link_clip_to_possessions
+
+
+class ClipBoundariesTest(unittest.TestCase):
+    def setUp(self):
+        self.engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        self.addCleanup(self.engine.dispose)
+        Base.metadata.create_all(self.engine)
+        self.db = sessionmaker(bind=self.engine, autoflush=False)()
+        self.addCleanup(self.db.close)
+        self.team = self.save(Team(name="Home"))
+        self.opponent = self.save(Team(name="Opponent"))
+        self.foreign = self.save(Team(name="Foreign"))
+        self.game = self.make_game(home=self.team.id, away=self.opponent.id)
+        self.other_game = self.make_game(home=self.team.id)
+        self.foreign_game = self.make_game(home=self.foreign.id)
+        self.teamless_game = self.make_game()
+        app = FastAPI()
+        app.include_router(clips.router, prefix="/api/v1")
+        app.include_router(film.router, prefix="/api/v1")
+        app.dependency_overrides[deps.get_db_session] = lambda: self.db
+        app.dependency_overrides[deps.require_team_membership] = lambda: True
+        app.dependency_overrides[deps.get_current_user] = lambda: SimpleNamespace(id=None)
+        self.client = TestClient(app)
+        self.addCleanup(self.client.close)
+        self.url = f"/api/v1/teams/{self.team.id}/clips"
+        self.put = self.mock(patch.object(clips.storage, "put_object"))
+        self.mock(patch.object(clips.storage, "to_storage_url", side_effect=lambda key: f"r2://test/{key}"))
+        self.presign = self.mock(patch.object(clips.storage, "presign_download", return_value="https://example.invalid/video"))
+        self.mock(patch("socket.socket.connect", side_effect=AssertionError("Live network forbidden")))
+
+    def mock(self, patcher):
+        mocked = patcher.start()
+        self.addCleanup(patcher.stop)
+        return mocked
+
+    def save(self, entity):
+        self.db.add(entity)
+        self.db.commit()
+        return entity
+
+    def make_game(self, *, home=None, away=None):
+        return self.save(Game(matchup="Same matchup", scheduled_at=datetime(2026, 1, 1),
+                              home_team_id=home, away_team_id=away))
+
+    def make_clip(self, **overrides):
+        values = dict(team_id=self.team.id, game_id=self.game.id, title="Clip",
+                      storage_url="r2://test/stale-clip.mp4", source_start_second=10, source_end_second=20)
+        values.update(overrides)
+        return self.save(Clip(**values))
+
+    def make_source(self, **overrides):
+        values = dict(team_id=self.team.id, game_id=self.game.id, title="Film",
+                      storage_url="r2://test/source.mp4", proxy_url="r2://test/proxy.mp4")
+        values.update(overrides)
+        return self.save(GameUpload(**values))
+
+    def possession(self, **overrides):
+        values = dict(game_id=self.game.id, label="Touch", video_start_second=12, video_end_second=15)
+        values.update(overrides)
+        return self.save(Possession(**values))
+
+    def linked_ids(self, clip):
+        return {row.possession_id for row in self.db.query(ClipPossessionLink).filter_by(clip_id=clip.id)}
+
+    def test_upload_rejects_foreign_teamless_and_missing_games_before_storage(self):
+        for game_id in (self.foreign_game.id, self.teamless_game.id, 999999):
+            with self.subTest(game_id=game_id):
+                response = self.client.post(self.url, data={"title": "Clip", "game_id": game_id},
+                                            files={"file": ("clip.mp4", b"video", "video/mp4")})
+                self.assertEqual(response.status_code, 404, response.text)
+                self.put.assert_not_called()
+                self.assertEqual(self.db.query(Clip).count(), 0)
+
+    def test_upload_accepts_home_away_and_omitted_games(self):
+        away_game = self.make_game(away=self.team.id)
+        for game_id in (self.game.id, away_game.id, None):
+            with self.subTest(game_id=game_id):
+                data = {"title": "Clip"}
+                if game_id is not None:
+                    data["game_id"] = game_id
+                response = self.client.post(self.url, data=data, files={"file": ("clip.mp4", b"video", "video/mp4")})
+                self.assertEqual(response.status_code, 201, response.text)
+                self.assertEqual(response.json()["game_id"], game_id)
+                self.assertIsNone(response.json()["stats_summary"])
+        self.assertEqual(self.put.call_count, 3)
+
+    def test_matching_only_authorized_game_keeps_opponent_and_unassigned_players(self):
+        own_player = self.save(Player(team_id=self.team.id, name="Home Player", jersey_number="1"))
+        opponent = self.save(Player(team_id=self.opponent.id, name="Opponent Player", jersey_number="2"))
+        expected = {self.possession(player_id=player_id).id for player_id in (own_player.id, opponent.id, None)}
+        self.possession(game_id=self.other_game.id)
+        self.possession(game_id=self.foreign_game.id)
+        self.possession(game_id=self.teamless_game.id)
+        for start, end in ((0, 10), (20, 25), (None, 15), (12, None), (15, 12), (-1, 15)):
+            self.possession(video_start_second=start, video_end_second=end)
+        source = self.make_source()
+        clip = self.make_clip(source_upload_id=source.id)
+        link_clip_to_possessions(self.db, clip)
+        self.assertEqual(self.linked_ids(clip), expected)
+        hydrate_clip_stats(self.db, clip)
+        self.assertEqual(clip.stats_summary["total_possessions"], 3)
+        self.assertEqual({row["player"] for row in clip.possession_context}, {"Home Player", "Opponent Player", None})
+
+    def test_invalid_game_boundaries_never_link_or_hydrate(self):
+        for overrides in ({"game_id": None}, {"game_id": self.foreign_game.id},
+                          {"game_id": self.teamless_game.id}, {"game_id": 999999}, {"team_id": None}):
+            with self.subTest(overrides=overrides):
+                clip = self.make_clip(**overrides)
+                possession = self.possession(game_id=clip.game_id or self.game.id)
+                self.save(ClipPossessionLink(clip_id=clip.id, possession_id=possession.id))
+                clip.stats_summary = {"stale": True}
+                clip.possession_context = [{"stale": True}]
+                hydrate_clip_stats(self.db, clip)
+                self.assertIsNone(clip.stats_summary)
+                self.assertEqual(clip.possession_context, [])
+                link_clip_to_possessions(self.db, clip)
+                self.assertEqual(self.linked_ids(clip), set())
+
+    def test_historical_foreign_links_filtered_on_detail_and_list_without_rewriting(self):
+        opponent = self.save(Player(team_id=self.opponent.id, name="Opponent Player", jersey_number="2"))
+        valid = self.possession(player_id=opponent.id)
+        invalid = self.possession(game_id=self.other_game.id)
+        clip = self.make_clip()
+        for possession in (valid, invalid):
+            self.save(ClipPossessionLink(clip_id=clip.id, possession_id=possession.id))
+        for url in (self.url, f"{self.url}/{clip.id}"):
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 200, response.text)
+            data = response.json()[0] if url == self.url else response.json()
+            self.assertEqual([row["possession_id"] for row in data["possession_context"]], [valid.id])
+            self.assertEqual(data["stats_summary"]["total_possessions"], 1)
+            self.assertEqual(data["possession_context"][0]["player"], "Opponent Player")
+        self.assertEqual(self.linked_ids(clip), {valid.id, invalid.id})
+
+    def test_relink_replaces_stale_links_even_without_new_matches_or_valid_range(self):
+        possession = self.possession()
+        for overrides in ({}, {"source_start_second": None}, {"source_end_second": None},
+                          {"source_start_second": 20}, {"source_start_second": -1}):
+            with self.subTest(overrides=overrides):
+                clip = self.make_clip(source_upload_id=self.make_source().id, **overrides)
+                self.save(ClipPossessionLink(clip_id=clip.id, possession_id=possession.id))
+                possession.video_start_second = 30
+                possession.video_end_second = 40
+                self.db.commit()
+                link_clip_to_possessions(self.db, clip)
+                self.assertEqual(self.linked_ids(clip), set())
+
+    def test_source_mismatches_block_linking_hydration_and_playback_without_fallback(self):
+        sources = [self.make_source(team_id=self.foreign.id), self.make_source(game_id=self.other_game.id),
+                   self.make_source(game_id=None)]
+        for source_id in [source.id for source in sources] + [999999]:
+            with self.subTest(source_id=source_id):
+                clip = self.make_clip(source_upload_id=source_id)
+                possession = self.possession()
+                self.save(ClipPossessionLink(clip_id=clip.id, possession_id=possession.id))
+                hydrate_clip_stats(self.db, clip)
+                self.assertEqual(clip.possession_context, [])
+                self.assertIsNone(clip.stats_summary)
+                link_clip_to_possessions(self.db, clip)
+                self.assertEqual(self.linked_ids(clip), set())
+                response = self.client.get(f"{self.url}/{clip.id}/playback")
+                self.assertEqual(response.status_code, 404, response.text)
+                self.presign.assert_not_called()
+
+    def test_playback_rejects_unauthorized_source_game(self):
+        for game_id in (self.foreign_game.id, self.teamless_game.id):
+            with self.subTest(game_id=game_id):
+                source = self.make_source(game_id=self.game.id if game_id is None else game_id)
+                clip = self.make_clip(game_id=game_id, source_upload_id=source.id)
+                response = self.client.get(f"{self.url}/{clip.id}/playback")
+                self.assertEqual(response.status_code, 404, response.text)
+                self.presign.assert_not_called()
+
+    def test_late_source_game_link_preserves_playback_and_enables_scoped_stats(self):
+        source = self.make_source(game_id=None)
+        clip = self.make_clip(game_id=None, source_upload_id=source.id)
+        response = self.client.get(f"{self.url}/{clip.id}/playback")
+        self.assertEqual(response.status_code, 200, response.text)
+        source.game_id = self.game.id
+        self.db.commit()
+        valid = self.possession()
+        self.possession(game_id=self.other_game.id)
+        response = self.client.get(f"{self.url}/{clip.id}/playback")
+        self.assertEqual(response.status_code, 200, response.text)
+        link_clip_to_possessions(self.db, clip)
+        hydrate_clip_stats(self.db, clip)
+        self.assertEqual(self.linked_ids(clip), {valid.id})
+        self.assertEqual(clip.stats_summary["total_possessions"], 1)
+        self.assertIsNone(clip.game_id)
+
+    def test_null_clip_game_cannot_adopt_foreign_source_game(self):
+        source = self.make_source(game_id=self.foreign_game.id)
+        clip = self.make_clip(game_id=None, source_upload_id=source.id)
+        response = self.client.get(f"{self.url}/{clip.id}/playback")
+        self.assertEqual(response.status_code, 404, response.text)
+        self.presign.assert_not_called()
+        link_clip_to_possessions(self.db, clip)
+        self.assertEqual(self.linked_ids(clip), set())
+
+    def test_playback_uses_validated_source_not_stale_clip_url(self):
+        for proxy_url, expected in (("r2://test/proxy.mp4", "proxy.mp4"), (None, "source.mp4")):
+            with self.subTest(proxy_url=proxy_url):
+                source = self.make_source(proxy_url=proxy_url)
+                clip = self.make_clip(source_upload_id=source.id)
+                response = self.client.get(f"{self.url}/{clip.id}/playback")
+                self.assertEqual(response.status_code, 200, response.text)
+                self.presign.assert_called_with(expected)
+
+    def test_unassociated_source_can_play_but_has_no_stats(self):
+        source = self.make_source(game_id=None)
+        clip = self.make_clip(game_id=None, source_upload_id=source.id)
+        response = self.client.get(f"{self.url}/{clip.id}/playback")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.presign.assert_called_once_with("proxy.mp4")
+        link_clip_to_possessions(self.db, clip)
+        hydrate_clip_stats(self.db, clip)
+        self.assertIsNone(clip.stats_summary)
+
+    def test_standalone_playback_and_team_lookup_remain_scoped(self):
+        clip = self.make_clip(game_id=None)
+        response = self.client.get(f"{self.url}/{clip.id}/playback")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.presign.assert_called_once_with("stale-clip.mp4")
+        foreign_clip = self.make_clip(team_id=self.foreign.id)
+        self.presign.reset_mock()
+        for suffix in ("", "/playback"):
+            response = self.client.get(f"{self.url}/{foreign_clip.id}{suffix}")
+            self.assertEqual(response.status_code, 404, response.text)
+        self.presign.assert_not_called()
+
+    def test_segment_publish_caller_links_only_upload_game(self):
+        source = self.make_source()
+        segment = self.save(FilmSegment(upload_id=source.id, start_second=10, end_second=20, label="Play"))
+        expected = self.possession()
+        self.possession(game_id=self.other_game.id)
+        response = self.client.post(
+            f"/api/v1/teams/{self.team.id}/film/{source.id}/segments/{segment.id}/publish"
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        data = response.json()
+        self.assertEqual(data["game_id"], self.game.id)
+        self.assertEqual(data["source_upload_id"], source.id)
+        self.assertEqual([row["possession_id"] for row in data["possession_context"]], [expected.id])
+
+
+if __name__ == "__main__":
+    unittest.main()
