@@ -40,6 +40,16 @@ def _default_label(payload: PossessionCreate) -> str:
     return "Possession"
 
 
+def _game_read(game: Game, team_id: int) -> GameRead:
+    uploads = [upload.id for upload in game.uploads if upload.team_id == team_id]
+    return GameRead(
+        id=game.id, matchup=game.matchup, scheduled_at=game.scheduled_at,
+        location=game.location, home_team_id=game.home_team_id,
+        away_team_id=game.away_team_id,
+        primary_upload_id=min(uploads) if uploads else None,
+    )
+
+
 @router.post("", response_model=GameRead, status_code=status.HTTP_201_CREATED)
 def create_game(
     team_id: int,
@@ -57,7 +67,7 @@ def create_game(
     db.commit()
     db.refresh(game)
     link_uploads_to_game(db, game)
-    return game
+    return _game_read(game, team_id)
 
 
 @router.get("", response_model=list[GameRead])
@@ -66,12 +76,13 @@ def list_games(
     db: Session = Depends(deps.get_db_session),
     _membership=Depends(deps.require_team_membership),
 ):
-    return (
+    games = (
         db.query(Game)
         .filter(or_(Game.home_team_id == team_id, Game.away_team_id == team_id))
         .order_by(Game.scheduled_at.desc())
         .all()
     )
+    return [_game_read(game, team_id) for game in games]
 
 
 @router.get("/{game_id}", response_model=GameRead)
@@ -81,7 +92,7 @@ def get_game(
     db: Session = Depends(deps.get_db_session),
     _membership=Depends(deps.require_team_membership),
 ):
-    return _get_team_game(db, team_id, game_id)
+    return _game_read(_get_team_game(db, team_id, game_id), team_id)
 
 
 @router.get("/{game_id}/possessions", response_model=list[PossessionRead])
@@ -172,6 +183,10 @@ def update_possession(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Possession not found")
 
     data = payload.model_dump(exclude_unset=True)
+    if "player_id" in data:
+        player = db.query(Player).filter(Player.id == data["player_id"], Player.team_id == team_id).first()
+        if not player:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Player is not on this team")
     review_status = data.pop("review_status", None)
     if review_status is not None and membership.role not in {"coach", "admin"}:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only coaches can confirm/reject shots")
@@ -200,7 +215,8 @@ def delete_possession(
     game = _get_team_game(db, team_id, game_id)
     possession = (
         db.query(Possession)
-        .filter(Possession.id == possession_id, Possession.game_id == game.id)
+        .join(Player, Possession.player_id == Player.id)
+        .filter(Possession.id == possession_id, Possession.game_id == game.id, Player.team_id == team_id)
         .first()
     )
     if not possession:
