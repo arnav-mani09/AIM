@@ -41,9 +41,27 @@ class FilmProcessingService:
         self.settings = get_settings()
 
     def start(self, upload_id: int) -> None:
-        upload = self.db.query(GameUpload).filter(GameUpload.id == upload_id).first()
-        key = storage.key_from_storage_url(upload.storage_url) if upload else None
-        if not upload or not key:
+        claimed = (
+            self.db.query(GameUpload)
+            .filter(
+                GameUpload.id == upload_id,
+                GameUpload.status == "processing",
+                GameUpload.storage_upload_id.is_(None),
+                GameUpload.processing_job_id.is_(None),
+                GameUpload.processing_started_at.is_(None),
+            )
+            .update({
+                GameUpload.processing_started_at: datetime.utcnow(),
+                GameUpload.processing_attempts: GameUpload.processing_attempts + 1,
+            }, synchronize_session=False)
+        )
+        if not claimed:
+            self.db.rollback()
+            return
+        upload = self.db.query(GameUpload).populate_existing().filter(GameUpload.id == upload_id).one()
+        key = storage.key_from_storage_url(upload.storage_url)
+        if not key:
+            self.db.rollback()
             return
         try:
             make_proxy = modal.Function.from_name(self.settings.modal_film_app, "make_proxy")
@@ -56,8 +74,6 @@ class FilmProcessingService:
         upload.status = "processing"
         upload.processing_job_id = call.object_id
         upload.processing_error = None
-        upload.processing_started_at = datetime.utcnow()
-        upload.processing_attempts = (upload.processing_attempts or 0) + 1
         self.db.commit()
 
     def refresh(self, upload_id: int) -> None:
@@ -259,6 +275,7 @@ class FilmProcessingService:
         sentry_sdk.capture_message(f"Film job stuck for upload {upload.id} (attempt {upload.processing_attempts})", level="warning")
         self.cancel_job(upload.processing_job_id)
         upload.processing_job_id = None
+        upload.processing_started_at = None
         if (upload.processing_attempts or 0) >= MAX_ATTEMPTS:
             upload.status = "error"
             upload.processing_error = f"Processing did not finish after {MAX_ATTEMPTS} attempts. Delete and re-upload, or contact support."
@@ -270,6 +287,18 @@ class FilmProcessingService:
     def refresh_pending(self) -> None:
         from app.services.film_import import refresh_pending_imports
 
+        undispatched = (
+            self.db.query(GameUpload.id)
+            .filter(
+                GameUpload.status == "processing",
+                GameUpload.storage_upload_id.is_(None),
+                GameUpload.processing_job_id.is_(None),
+                GameUpload.processing_started_at.is_(None),
+            )
+            .all()
+        )
+        for (upload_id,) in undispatched:
+            self.start(upload_id)
         refresh_pending_imports(self.db)
         pending = (
             self.db.query(GameUpload.id)

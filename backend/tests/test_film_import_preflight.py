@@ -217,7 +217,7 @@ class PreflightTest(unittest.TestCase):
                     preflight.database_heads(url)
             sys.modules["psycopg"].connect.assert_not_called()
 
-    def test_database_uses_only_select_readonly_timeouts_rollback_and_close(self):
+    def test_database_sets_readonly_before_selects_with_timeouts_rollback_and_close(self):
         cursor = Mock()
         cursor.fetchone.return_value = ("on",)
         cursor.fetchall.return_value = [("0016",)]
@@ -233,6 +233,8 @@ class PreflightTest(unittest.TestCase):
         self.assertIn("default_transaction_read_only=on", options["options"])
         self.assertIn("statement_timeout=5000", options["options"])
         self.assertEqual([call.args[0] for call in cursor.execute.call_args_list], [
+            "SET TRANSACTION READ ONLY",
+            "SET LOCAL statement_timeout = '5s'", "SET LOCAL lock_timeout = '2s'",
             "SELECT current_setting('transaction_read_only')", "SELECT version_num FROM alembic_version",
         ])
         connection.rollback.assert_called_once()
@@ -248,7 +250,22 @@ class PreflightTest(unittest.TestCase):
         with patch.dict(sys.modules, {"psycopg": SimpleNamespace(connect=Mock(return_value=connection))}):
             with self.assertRaises(ValueError):
                 preflight.database_heads(self.environment["DATABASE_URL"])
-        self.assertEqual(cursor.execute.call_count, 1)
+        self.assertEqual(cursor.execute.call_count, 4)
+        connection.rollback.assert_called_once()
+        connection.close.assert_called_once()
+
+    def test_database_setting_readonly_failure_never_reads_revision(self):
+        cursor = Mock()
+        cursor.execute.side_effect = RuntimeError("provider denied transaction mode")
+        connection = Mock()
+        connection.cursor.return_value.__enter__ = Mock(return_value=cursor)
+        connection.cursor.return_value.__exit__ = Mock(return_value=False)
+        with patch.dict(sys.modules, {"psycopg": SimpleNamespace(connect=Mock(return_value=connection))}):
+            with self.assertRaises(RuntimeError):
+                preflight.database_heads(self.environment["DATABASE_URL"])
+        cursor.execute.assert_called_once_with("SET TRANSACTION READ ONLY")
+        cursor.fetchone.assert_not_called()
+        cursor.fetchall.assert_not_called()
         connection.rollback.assert_called_once()
         connection.close.assert_called_once()
 

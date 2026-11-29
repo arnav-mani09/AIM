@@ -161,6 +161,9 @@ def database_heads(database_url):
     )
     try:
         with connection.cursor() as cursor:
+            cursor.execute("SET TRANSACTION READ ONLY")
+            cursor.execute("SET LOCAL statement_timeout = '5s'")
+            cursor.execute("SET LOCAL lock_timeout = '2s'")
             cursor.execute("SELECT current_setting('transaction_read_only')")
             if cursor.fetchone() != ("on",):
                 raise ValueError("Read-only transaction required")

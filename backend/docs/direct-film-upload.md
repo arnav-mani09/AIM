@@ -22,10 +22,18 @@ objects never count as success, and unrelated provider failures are not treated
 as completed uploads. Byte-length verification is recovery evidence, not a
 content hash, container check or film-quality guarantee.
 
-The existing background task starts processing after the database commit. A
-process crash before that task starts is a separate dispatch-recovery concern;
-this contract does not claim exactly-once worker dispatch across external calls
-and database commits. Incomplete multipart lifecycle cleanup remains required.
+The background task starts processing after the database commit. If the API
+restarts before that task runs, the regular server-side poller picks up sources
+in `processing` with no job ID or dispatch timestamp. Dispatch uses an atomic
+database claim and refreshes ORM state, so the background task and poller cannot
+both launch the same pending row under normal transaction semantics. A local
+fallback already in progress is not treated as an undispatched source. Existing
+bounded retries clear the timestamp when explicitly cancelling an old job.
+
+This does not guarantee exactly-once worker execution if the worker accepts a
+spawn but the API crashes before persisting its job ID. A hard crash during a
+committed local fallback also needs operational recovery; the poller does not
+blindly relaunch that state. Incomplete multipart lifecycle cleanup is required.
 
 Offline regressions:
 

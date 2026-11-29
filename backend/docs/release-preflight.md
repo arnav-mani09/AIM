@@ -99,10 +99,14 @@ cannot override connection safety options; such configurations are reported
 make this check pass; use an independently reviewed read-only release check if
 your connection policy requires unsupported URL options.
 
-Connection timeout is five seconds. PostgreSQL enforces read-only transactions
-from connection startup, a five-second statement timeout, and a two-second lock
-timeout. The tool confirms transaction read-only status, then issues only
-`SELECT version_num FROM alembic_version`. It rolls back and closes, never
+Connection timeout is five seconds. Connection startup requests read-only
+transactions, a five-second statement timeout, and a two-second lock timeout.
+Because a connection pooler may not preserve startup transaction mode, the tool
+also executes `SET TRANSACTION READ ONLY` and reapplies both timeouts with
+transaction-local settings before its first query, then confirms the actual
+transaction's read-only status. It refuses to query the revision if
+either step fails. It then issues `SELECT version_num FROM alembic_version`.
+It rolls back and closes, never
 commits. Missing driver, unsupported URL, denied SELECT, missing version table,
 or connection/query failure remains `not_checked`; errors are value-free.
 An empty, behind, unknown or multiple revision set is a blocking mismatch.
