@@ -69,6 +69,12 @@ not deduplicate separate POSTs or close the spawn-before-commit crash window.
 SQLite is for offline tests only; real concurrent row locking remains a
 PostgreSQL release gate.
 
+The successful source transition is committed before proxy dispatch. This works
+with the production session's disabled auto-flush and leaves a durable queued
+source for the processing poller if the API restarts before dispatch. Proxy
+dispatch then uses its own atomic claim; this is not an exactly-once guarantee
+across a worker spawn and its subsequent database commit.
+
 ## Security and capability limits
 
 - Hudl `BulkDownloadReady` email tracking links are accepted only for the exact

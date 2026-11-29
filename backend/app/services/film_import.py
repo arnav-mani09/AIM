@@ -101,6 +101,7 @@ def refresh_import(db: Session, upload_id: int) -> None:
     upload.import_job_id = None
     upload.processing_error = None
     upload.status = "processing"
+    db.commit()
     FilmProcessingService(db).start(upload.id)
 
 

@@ -281,7 +281,7 @@ class ImportEndpointTest(unittest.TestCase):
         self.engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
         self.addCleanup(self.engine.dispose)
         Base.metadata.create_all(self.engine)
-        self.Session = sessionmaker(bind=self.engine)
+        self.Session = sessionmaker(bind=self.engine, autoflush=False)
         self.db = self.Session()
         self.addCleanup(self.db.close)
         self.team = Team(name="Valley")
@@ -416,6 +416,41 @@ class ImportEndpointTest(unittest.TestCase):
         self.assertEqual(upload.status, "processing")
         self.assertEqual(upload.size_bytes, 500)
         self.assertIsNone(upload.import_job_id)
+
+    def test_completed_import_persists_before_real_proxy_dispatch(self):
+        upload = self.create_upload()
+        result = {"source_key": film.storage.key_from_storage_url(upload.storage_url), "size_bytes": 500}
+        with patch.object(film_import.modal.FunctionCall, "from_id") as call:
+            call.return_value.get.return_value = result
+            film_import.refresh_import(self.db, upload.id)
+        self.db.expire_all()
+        stored = self.db.get(GameUpload, upload.id)
+        self.assertEqual(stored.status, "processing")
+        self.assertIsNone(stored.import_job_id)
+        self.assertEqual(stored.size_bytes, 500)
+        self.assertEqual(stored.processing_job_id, "import-call")
+        self.assertEqual(self.function.spawn.call_count, 2)
+
+    def test_proxy_dispatch_interruption_leaves_recoverable_source(self):
+        upload = self.create_upload()
+        result = {"source_key": film.storage.key_from_storage_url(upload.storage_url), "size_bytes": 500}
+        with patch.object(film_import.modal.FunctionCall, "from_id") as call:
+            call.return_value.get.return_value = result
+            with patch.object(film.FilmProcessingService, "start", side_effect=RuntimeError("dispatch interrupted")):
+                with self.assertRaises(RuntimeError):
+                    film_import.refresh_import(self.db, upload.id)
+        self.db.rollback()
+        self.db.expire_all()
+        stored = self.db.get(GameUpload, upload.id)
+        self.assertEqual(stored.status, "processing")
+        self.assertEqual(stored.size_bytes, 500)
+        self.assertIsNone(stored.import_job_id)
+        self.assertIsNone(stored.processing_started_at)
+        service = film.FilmProcessingService(self.db)
+        with patch.object(service, "refresh"):
+            service.refresh_pending()
+        self.assertEqual(self.function.spawn.call_count, 2)
+        self.assertEqual(stored.processing_job_id, "import-call")
 
     def test_launch_does_not_replay_dispatched_or_terminal_import(self):
         upload = self.create_upload()
