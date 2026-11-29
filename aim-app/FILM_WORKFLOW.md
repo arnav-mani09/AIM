@@ -24,6 +24,15 @@ Configuration status is not proof of worker deployment or provider compatibility
   resume. Keep the browser open until the transfer completes; subsequent video
   processing runs on AIM.
 
+Pausing settles all active part workers before resume, and resume verifies part
+sizes instead of trusting progress totals. A resumed session first checks the
+current upload status without using a cached response. If the server already
+accepted the film, it returns to the library without retransferring parts.
+Completion retries only network errors, HTTP 408/429 and server failures, using
+the server's idempotent completion contract. Authentication, permission and
+incomplete-upload errors are not automatically retried. A processing failure
+is shown as a library issue, not as an invitation to upload the same film again.
+
 The interface does not store pasted source links in browser storage. Import
 availability depends on backend configuration and worker deployment. A disabled
 import service reports an actionable error and leaves direct upload available.

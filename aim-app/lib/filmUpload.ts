@@ -1,6 +1,8 @@
 import {
   type GameUploadRecord,
+  TeamApiError,
   completeFilmUpload,
+  fetchGameUpload,
   listFilmUploadParts,
   signFilmUploadParts,
   startFilmUpload,
@@ -78,6 +80,18 @@ export async function uploadFilm(options: FilmUploadOptions): Promise<GameUpload
     ) {
       throw new Error("Upload session does not match this file.");
     }
+    if (options.resume) {
+      const upload = await fetchGameUpload(token, teamId, active.uploadId);
+      throwIfAborted(signal);
+      if (upload.size_bytes != null && upload.size_bytes !== file.size) {
+        throw new Error("Upload session does not match this file.");
+      }
+      if (["processing", "ready", "error"].includes(upload.status)) {
+        options.onProgress?.(file.size, file.size);
+        return upload;
+      }
+      if (upload.status !== "uploading") throw new Error("This upload cannot be resumed.");
+    }
     const loaded = new Map<number, number>();
     const confirmed = new Set<number>();
     const done = await listFilmUploadParts(token, teamId, active.uploadId);
@@ -146,7 +160,9 @@ export async function uploadFilm(options: FilmUploadOptions): Promise<GameUpload
     throwIfAborted(signal);
     if (confirmed.size !== active.partCount) throw new Error("Upload incomplete.");
 
-    return await completeFilmUpload(token, teamId, active.uploadId);
+    return await withRetries(signal, () => completeFilmUpload(token, teamId, active.uploadId), (error) =>
+      error instanceof TypeError || (error instanceof TeamApiError && (error.status >= 500 || [408, 429].includes(error.status)))
+    );
   } catch (error) {
     if (error instanceof FilmUploadError) throw error;
     const message = signal?.aborted
@@ -162,13 +178,17 @@ function throwIfAborted(signal: AbortSignal | undefined) {
   if (signal?.aborted) throw new Error("Upload paused.");
 }
 
-async function withRetries(signal: AbortSignal | undefined, attempt: () => Promise<void>) {
+async function withRetries<Result>(
+  signal: AbortSignal | undefined,
+  attempt: () => Promise<Result>,
+  shouldRetry: (error: unknown) => boolean = () => true
+): Promise<Result> {
   for (let i = 0; ; i += 1) {
     throwIfAborted(signal);
     try {
       return await attempt();
     } catch (error) {
-      if (signal?.aborted || i >= RETRY_DELAYS_MS.length) throw error;
+      if (signal?.aborted || i >= RETRY_DELAYS_MS.length || !shouldRetry(error)) throw error;
       await new Promise<void>((resolve, reject) => {
         const abort = () => {
           clearTimeout(timer);

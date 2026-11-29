@@ -97,6 +97,13 @@ export type SignedPart = { part_number: number; url: string };
 export type UploadedPart = { part_number: number; size: number };
 export type PlaybackUrl = { url: string; expires_in: number };
 
+export class TeamApiError extends Error {
+  constructor(message: string, public status: number) {
+    super(message);
+    this.name = "TeamApiError";
+  }
+}
+
 async function request<T>(path: string, token: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${baseUrl}${path}`, {
     ...init,
@@ -113,7 +120,7 @@ async function request<T>(path: string, token: string, init?: RequestInit): Prom
       : Array.isArray(detail.detail)
         ? detail.detail.map((item: { msg?: string }) => item.msg ?? "Invalid value").join(". ")
         : detail.message;
-    throw new Error(message || "Request failed");
+    throw new TeamApiError(message || "Request failed", response.status);
   }
   return response.json() as Promise<T>;
 }
@@ -312,14 +319,7 @@ export async function fetchGameFilm(token: string, teamId: number): Promise<Game
 }
 
 export async function fetchGameUpload(token: string, teamId: number, uploadId: number): Promise<GameUploadRecord> {
-  const response = await fetch(`${baseUrl}/api/v1/teams/${teamId}/film/${uploadId}`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!response.ok) {
-    const detail = await response.json().catch(() => ({}));
-    throw new Error(detail.detail ?? "Failed to load film");
-  }
-  return response.json();
+  return request<GameUploadRecord>(`/api/v1/teams/${teamId}/film/${uploadId}`, token, { cache: "no-store" });
 }
 
 export async function deleteGameFilm(token: string, teamId: number, uploadId: number): Promise<void> {

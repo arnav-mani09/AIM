@@ -262,9 +262,12 @@ function Dashboard() {
       setFilmRefreshTick((value) => value + 1);
       setPendingFilm(null);
       setFilmProgress(null);
-      setFilmStatus("success");
-      setFilmFeedback("Film uploaded. Processing has started.");
-      return true;
+      const processingFailed = upload.status === "error";
+      setFilmStatus(processingFailed ? "error" : "success");
+      setFilmFeedback(processingFailed
+        ? "Your film was received, but processing needs attention. Check the game in your library; you do not need to resume the upload."
+        : upload.status === "ready" ? "Your film is already uploaded and ready in the library." : "Film uploaded. Processing has started.");
+      return !processingFailed;
     } catch (error) {
       const session = error instanceof FilmUploadError ? error.session : null;
       setPendingFilm((prev) => (prev ? { ...prev, session: session ?? prev.session } : prev));
