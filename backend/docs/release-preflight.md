@@ -1,5 +1,27 @@
 # Offline film release preflight
 
+## Runtime film-database readiness
+
+`GET /health` remains a database-independent liveness and deployed-commit check.
+`GET /ready` separately verifies that the configured database can resolve every
+mapped `game_upload` column using one zero-row SELECT. Missing columns, missing
+tables, connectivity failures and transaction-cleanup failures produce a safe,
+uncached HTTP 503 without exposing SQL, endpoints, source links or credentials.
+The check rolls back and does not read film rows, run migrations or invoke workers.
+
+The repository's Render Blueprint targets `/ready` for its health check. Existing
+services need that Blueprint setting synced or an equivalent operator setting;
+pushing this source does not prove the provider applied the configuration.
+Apply prerequisite migrations through the normal release procedure before
+expecting the new version to become healthy. No migration is auto-applied here.
+
+The response scope is explicitly `film_database`: HTTP 200 is not proof of
+complete schema/index/permission compatibility, R2 access, worker deployment,
+link-import readiness or statistical accuracy. Keep the broader preflight and
+operator checks below.
+
+## Offline prerequisites
+
 This is a prerequisite checker, **not a deployment or release certification**.
 It supports both enabled authorized direct-download imports and the existing
 direct-upload-only rollout. It changes no application configuration, database
