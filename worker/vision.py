@@ -47,16 +47,33 @@ def read_frames(path: Path, fps: int, width: int, height: int):
            "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=out_w * out_h * 3 * 4)
     size, index = out_w * out_h * 3, 0
+    exhausted = False
     try:
         while True:
-            buf = proc.stdout.read(size)
-            if len(buf) < size:
+            buffer = bytearray()
+            while len(buffer) < size:
+                chunk = proc.stdout.read(size - len(buffer))
+                if not chunk:
+                    break
+                buffer.extend(chunk)
+            if not buffer:
+                exhausted = True
                 break
-            yield index / fps, np.frombuffer(buf, np.uint8).reshape(out_h, out_w, 3)
+            if len(buffer) != size:
+                raise RuntimeError("Video decoder returned an incomplete frame")
+            yield index / fps, np.frombuffer(buffer, np.uint8).reshape(out_h, out_w, 3)
             index += 1
     finally:
-        proc.stdout.close()
-        proc.wait()
+        try:
+            proc.stdout.close()
+        finally:
+            if not exhausted and proc.poll() is None:
+                proc.terminate()
+            returncode = proc.wait()
+    if returncode != 0:
+        raise RuntimeError("Video decoder failed")
+    if index == 0:
+        raise RuntimeError("Video decoder returned no frames")
 
 
 def preprocess(frames: list, size: int, device: str):
