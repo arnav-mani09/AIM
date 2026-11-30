@@ -81,6 +81,7 @@ class FilmProcessingService:
         # skip_locked: a page poll and the background poller may race; one wins.
         upload = (
             self.db.query(GameUpload)
+            .populate_existing()
             .filter(GameUpload.id == upload_id, GameUpload.status == "processing", GameUpload.processing_job_id.isnot(None))
             .with_for_update(skip_locked=True)
             .first()
@@ -143,6 +144,7 @@ class FilmProcessingService:
         """Collect a finished detection job, if there is one."""
         upload = (
             self.db.query(GameUpload)
+            .populate_existing()
             .filter(GameUpload.id == upload_id, GameUpload.detection_status == "running",
                     GameUpload.detection_job_id.isnot(None))
             .with_for_update(skip_locked=True)
@@ -227,6 +229,7 @@ class FilmProcessingService:
         """Collect a finished event job and store its shots."""
         upload = (
             self.db.query(GameUpload)
+            .populate_existing()
             .filter(GameUpload.id == upload_id, GameUpload.events_status == "running",
                     GameUpload.events_job_id.isnot(None))
             .with_for_update(skip_locked=True)

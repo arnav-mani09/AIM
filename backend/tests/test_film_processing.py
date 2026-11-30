@@ -7,7 +7,7 @@ os.environ.setdefault("SECRET_KEY", "test-only")
 import threading
 import unittest
 from contextlib import ExitStack
-from datetime import datetime
+from datetime import datetime, timedelta
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -16,7 +16,7 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 from app.db.base_class import Base
-from app.models import GameUpload, Team
+from app.models import GameUpload, ShotEvent, Team
 from app.services.film_processing import FilmProcessingService
 
 
@@ -298,3 +298,99 @@ class ProxyLaunchTest(ProcessingFixture):
         self.function.spawn.assert_called_once()
         self.db.expire_all()
         self.assertEqual(self.db.get(GameUpload, self.upload_id).processing_job_id, "concurrent-proxy")
+
+
+class ResultCollectionTest(ProcessingFixture):
+    def stale_collector(self, stage, cached_job="old-call"):
+        upload = self.db.get(GameUpload, self.upload_id)
+        status_field = "status" if stage == "processing" else f"{stage}_status"
+        setattr(upload, status_field, "processing" if stage == "processing" else "running")
+        setattr(upload, f"{stage}_job_id", cached_job)
+        setattr(upload, f"{stage}_started_at", datetime.utcnow() - timedelta(hours=3))
+        self.db.commit()
+        self.db.refresh(upload)
+        with self.Session() as other:
+            current = other.get(GameUpload, self.upload_id)
+            setattr(current, f"{stage}_job_id", "current-call")
+            setattr(current, f"{stage}_started_at", datetime.utcnow())
+            if stage == "events":
+                current.events_info = {"teams_swapped": False}
+            other.commit()
+        return upload
+
+    def collect_pending(self, stage, cached_job="old-call"):
+        cached = self.stale_collector(stage, cached_job)
+        service = self.service()
+        service.settings.detection_enabled = False
+        method = service.refresh if stage == "processing" else getattr(service, f"refresh_{stage}")
+        with patch("app.services.film_processing.modal.FunctionCall.from_id") as from_id, \
+                patch.object(service, "cancel_job") as cancel:
+            from_id.return_value.get.side_effect = TimeoutError()
+            method(self.upload_id)
+        from_id.assert_called_once_with("current-call")
+        cancel.assert_not_called()
+        self.db.refresh(cached)
+        self.assertEqual(getattr(cached, f"{stage}_job_id"), "current-call")
+        self.assertEqual(getattr(cached, "status" if stage == "processing" else f"{stage}_status"),
+                         "processing" if stage == "processing" else "running")
+
+    def test_proxy_collector_uses_current_job_and_start_time(self):
+        self.collect_pending("processing")
+
+    def test_detection_collector_uses_current_job_and_start_time(self):
+        self.collect_pending("detection")
+
+    def test_events_collector_uses_current_job_and_start_time(self):
+        self.collect_pending("events")
+
+    def test_proxy_collector_reloads_previously_missing_job(self):
+        self.collect_pending("processing", None)
+
+    def test_detection_collector_reloads_previously_missing_job(self):
+        self.collect_pending("detection", None)
+
+    def test_events_collector_reloads_previously_missing_job(self):
+        self.collect_pending("events", None)
+
+    def test_event_result_uses_current_team_orientation(self):
+        cached = self.stale_collector("events")
+        result = {"events_key": "current.events.json", "events": [
+            {"type": "shot", "t": 12, "team": "valley", "shot_type": "fg2", "made": True,
+             "confidence": 0.8},
+        ]}
+        with patch("app.services.film_processing.modal.FunctionCall.from_id") as from_id:
+            from_id.return_value.get.return_value = result
+            self.service().refresh_events(self.upload_id)
+        from_id.assert_called_once_with("current-call")
+        self.assertEqual(self.db.query(ShotEvent).one().team, "valley")
+        self.assertEqual(cached.events_status, "done")
+        self.assertIsNone(cached.events_job_id)
+
+    def test_detection_result_is_collected_from_current_job(self):
+        cached = self.stale_collector("detection")
+        service = self.service()
+        with patch("app.services.film_processing.modal.FunctionCall.from_id") as from_id, \
+                patch.object(service, "start_events") as start:
+            from_id.return_value.get.return_value = {
+                "tracks_key": "current.tracks.json", "model": "test-model", "tracks": 2,
+            }
+            service.refresh_detection(self.upload_id)
+        from_id.assert_called_once_with("current-call")
+        start.assert_called_once_with(self.upload_id)
+        self.assertTrue(cached.tracks_url.endswith("/current.tracks.json"))
+        self.assertEqual(cached.detection_status, "done")
+
+    def test_proxy_result_is_collected_from_current_job(self):
+        cached = self.stale_collector("processing")
+        service = self.service()
+        with patch("app.services.film_processing.modal.FunctionCall.from_id") as from_id, \
+                patch.object(service, "_finish") as finish, \
+                patch.object(service, "start_detection") as start:
+            from_id.return_value.get.return_value = {
+                "proxy_key": "current.proxy.mp4", "thumbnail_key": "current.jpg", "duration_seconds": 60,
+            }
+            service.refresh(self.upload_id)
+        from_id.assert_called_once_with("current-call")
+        finish.assert_called_once_with(cached, 60)
+        start.assert_called_once_with(self.upload_id)
+        self.assertTrue(cached.proxy_url.endswith("/current.proxy.mp4"))
