@@ -88,6 +88,79 @@ class ExtractionCoverageTest(unittest.TestCase):
         self.assertEqual(result["play_coverage"]["rebounds"], "complete")
 
 
+class ShotClassificationFailureTest(unittest.TestCase):
+    def build(self, classify):
+        self.labeled = [
+            {"t": 10.0, "kind": "FG", "team": "Valley", "made": True, "shooter_track": 7},
+            {"t": 20.0, "kind": "FG", "team": "Opponent", "made": False, "shooter_track": 8},
+            {"t": 30.0, "kind": "FT", "team": "Valley", "made": True},
+        ]
+        split_info = {"votes": {"left": 10, "right": 0}, "valley_basket_first_half": "left",
+                      "warmup_dropped": 0, "dead_ball_dropped": 0}
+
+        def build_possession(doc, labeled, *args):
+            self.possession_labeled = labeled
+            return {"events": [], "info": {}}
+
+        possession = SimpleNamespace(build_possession=build_possession)
+        with patch.object(shot_events.game_window, "find_window", return_value={"found": False}), \
+                patch.object(shot_events.shot_rules, "find_shots", return_value=[]), \
+                patch.object(shot_events.shot_split, "split", return_value=(self.labeled, split_info)), \
+                patch.dict(sys.modules, {"possession_events": possession}), \
+                patch("three_point.classify", side_effect=classify):
+            return shot_events.build_events({"frames": [[40.0]], "frame_size": [1920, 1080]},
+                                            video="synthetic.mp4")
+
+    def test_partial_failure_does_not_publish_geometry_or_changed_shooter(self):
+        def fail(doc, labeled, video):
+            labeled[0].update(points=3, margin=4.0, arc_source="own frame", take=9.0,
+                              court_x=0.0, court_y=24.0, zone="top_of_key_three", shooter_track=99)
+            raise OSError("later frame failed")
+
+        result = self.build(fail)
+        event = result["events"][0]
+        self.assertEqual(event["shot_type"], "fg2")
+        self.assertTrue(result["three_point"].startswith("failed:"))
+        self.assertEqual(event["parts"]["shot_type"], 0.3)
+        self.assertEqual(event["detail"]["shooter_track"], 7)
+        for key in ("margin", "arc_source", "take", "court_x", "court_y", "zone"):
+            self.assertIsNone(event["detail"][key], key)
+        self.assertNotIn("points", self.labeled[0])
+        self.assertEqual(self.possession_labeled, self.labeled)
+        self.assertEqual(result["box_score"]["valley"]["pts"], 3)
+
+    def test_real_classifier_partial_failure_is_rolled_back(self):
+        import three_point
+
+        classify = three_point.classify
+        cap = SimpleNamespace(isOpened=lambda: True)
+        with patch.object(three_point.cv2, "VideoCapture", return_value=cap), \
+                patch.object(three_point, "team_groups", return_value={}), \
+                patch.object(three_point, "find_takeoff", side_effect=[None, OSError("later takeoff failed")]), \
+                patch.object(three_point, "no_takeoff_points", return_value=3):
+            result = self.build(classify)
+        self.assertTrue(result["three_point"].startswith("failed:"))
+        self.assertEqual(result["events"][0]["shot_type"], "fg2")
+        self.assertIsNone(result["events"][0]["detail"]["arc_source"])
+        self.assertNotIn("points", self.labeled[0])
+
+    def test_success_keeps_classification_and_shooter_updates(self):
+        def classify(doc, labeled, video):
+            labeled[0].update(points=3, margin=4.0, arc_source="own frame", take=9.0,
+                              court_x=0.0, court_y=24.0, zone="top_of_key_three", shooter_track=99)
+            labeled[1].update(points=2, margin=-4.0, arc_source="own frame")
+
+        result = self.build(classify)
+        self.assertTrue(result["three_point"].startswith("ran:"))
+        self.assertEqual([event["shot_type"] for event in result["events"]], ["fg3", "fg2", "ft"])
+        self.assertEqual(result["events"][0]["detail"]["shooter_track"], 99)
+        self.assertEqual(result["events"][0]["detail"]["zone"], "top_of_key_three")
+        self.assertEqual(result["events"][0]["parts"]["shot_type"], 0.95)
+        self.assertEqual(self.possession_labeled[0]["shooter_track"], 99)
+        self.assertEqual(self.possession_labeled[0]["points"], 3)
+        self.assertEqual(result["box_score"]["valley"]["pts"], 4)
+
+
 class CourtSpotTest(unittest.TestCase):
     """Court spots from the unsquashed arc. A circle arc (a == b) at the rim's floor point makes
     the picture and the court line up, so directions can be read off directly."""

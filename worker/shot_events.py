@@ -174,7 +174,9 @@ def build_events(doc: dict, valley_jersey: str | None = None, opponent_jersey: s
         import three_point as threes
 
         try:
-            threes.classify(doc, labeled, video)
+            classified = [dict(s) for s in labeled]
+            threes.classify(doc, classified, video)
+            labeled = classified
             fg = [s for s in labeled if s["kind"] == "FG"]
             three_point = f"ran: {sum(s.get('points') is None for s in fg)} of {len(fg)} field goals without a takeoff"
         except Exception as exc:  # a bad film link shouldn't lose the shots; they stay 2s
