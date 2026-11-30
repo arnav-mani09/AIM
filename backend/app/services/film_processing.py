@@ -112,6 +112,8 @@ class FilmProcessingService:
         upload.proxy_url = storage.to_storage_url(result["proxy_key"])
         upload.thumbnail_url = storage.to_storage_url(result["thumbnail_key"])
         upload.processing_job_id = None
+        if upload.detection_status is None and self.settings.detection_enabled:
+            upload.detection_status = "pending"
         self._finish(upload, result["duration_seconds"])
         print(f"[FILM] Upload {upload.id} processed: {result.get('timings_seconds')}")
         self.start_detection(upload.id)
@@ -120,9 +122,28 @@ class FilmProcessingService:
         """Start player detection on the GPU. The film stays playable whatever happens here."""
         if not self.settings.detection_enabled:
             return
-        upload = self.db.query(GameUpload).filter(GameUpload.id == upload_id).first()
-        key = storage.key_from_storage_url(upload.storage_url) if upload else None
-        if not upload or not key:
+        claimed = (
+            self.db.query(GameUpload)
+            .filter(
+                GameUpload.id == upload_id,
+                GameUpload.status == "ready",
+                GameUpload.storage_upload_id.is_(None),
+                GameUpload.detection_job_id.is_(None),
+                or_(GameUpload.detection_status.is_(None), GameUpload.detection_status.in_(("pending", "error"))),
+            )
+            .update({
+                GameUpload.detection_status: "running",
+                GameUpload.detection_started_at: datetime.utcnow(),
+                GameUpload.detection_attempts: GameUpload.detection_attempts + 1,
+            }, synchronize_session=False)
+        )
+        if not claimed:
+            self.db.rollback()
+            return
+        upload = self.db.query(GameUpload).populate_existing().filter(GameUpload.id == upload_id).one()
+        key = storage.key_from_storage_url(upload.storage_url)
+        if not key:
+            self.db.rollback()
             return
         try:
             detect = modal.Function.from_name(self.settings.modal_film_app, "detect_players")
@@ -137,8 +158,6 @@ class FilmProcessingService:
         upload.detection_status = "running"
         upload.detection_job_id = call.object_id
         upload.detection_error = None
-        upload.detection_started_at = datetime.utcnow()
-        upload.detection_attempts = (upload.detection_attempts or 0) + 1
         self.db.commit()
 
     def refresh_detection(self, upload_id: int) -> None:
@@ -168,7 +187,7 @@ class FilmProcessingService:
                     upload.detection_error = f"Detection did not finish after {MAX_ATTEMPTS} attempts."
                     self.db.commit()
                     return
-                upload.detection_status = None
+                upload.detection_status = "pending"
                 self.db.commit()
                 self.start_detection(upload.id)
             else:
@@ -186,6 +205,8 @@ class FilmProcessingService:
         upload.detection_model = result["model"]
         upload.detection_status = "done"
         upload.detection_job_id = None
+        if upload.events_status != "running":
+            upload.events_status = "pending"
         self.db.commit()
         print(f"[DETECT] Upload {upload.id}: {result['tracks']} tracks, {result.get('timings_seconds')}")
         self.start_events(upload.id)
@@ -319,6 +340,14 @@ class FilmProcessingService:
         )
         for (upload_id,) in pending:
             self.refresh(upload_id)
+        waiting_detection = (
+            self.db.query(GameUpload.id)
+            .filter(GameUpload.status == "ready", GameUpload.detection_status == "pending",
+                    GameUpload.detection_job_id.is_(None), GameUpload.storage_upload_id.is_(None))
+            .all()
+        )
+        for (upload_id,) in waiting_detection:
+            self.start_detection(upload_id)
         detecting = (
             self.db.query(GameUpload.id)
             .filter(GameUpload.detection_status == "running", GameUpload.detection_job_id.isnot(None))
@@ -326,6 +355,15 @@ class FilmProcessingService:
         )
         for (upload_id,) in detecting:
             self.refresh_detection(upload_id)
+        waiting_events = (
+            self.db.query(GameUpload.id)
+            .filter(GameUpload.status == "ready", GameUpload.detection_status == "done",
+                    GameUpload.tracks_url.isnot(None), GameUpload.events_status == "pending",
+                    GameUpload.events_job_id.is_(None))
+            .all()
+        )
+        for (upload_id,) in waiting_events:
+            self.start_events(upload_id)
         drafting = (
             self.db.query(GameUpload.id)
             .filter(GameUpload.events_status == "running", GameUpload.events_job_id.isnot(None))

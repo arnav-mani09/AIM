@@ -394,3 +394,247 @@ class ResultCollectionTest(ProcessingFixture):
         finish.assert_called_once_with(cached, 60)
         start.assert_called_once_with(self.upload_id)
         self.assertTrue(cached.proxy_url.endswith("/current.proxy.mp4"))
+
+
+class DetectionLaunchTest(ProcessingFixture):
+    def setUp(self):
+        super().setUp()
+        upload = self.db.get(GameUpload, self.upload_id)
+        upload.detection_status = None
+        upload.tracks_url = None
+        self.db.commit()
+
+    def service(self, db=None):
+        service = super().service(db)
+        service.settings.detection_enabled = True
+        return service
+
+    def test_repeated_dispatch_preserves_first_job_and_attempt(self):
+        self.service().start_detection(self.upload_id)
+        started = self.db.get(GameUpload, self.upload_id).detection_started_at
+        self.service().start_detection(self.upload_id)
+        self.function.spawn.assert_called_once_with("game.mp4", environment="development")
+        upload = self.db.get(GameUpload, self.upload_id)
+        self.assertEqual(upload.detection_job_id, "new-call")
+        self.assertEqual(upload.detection_attempts, 1)
+        self.assertEqual(upload.detection_started_at, started)
+
+    def test_completed_and_running_detection_are_not_dispatched(self):
+        for previous in ("done", "running"):
+            with self.subTest(previous=previous):
+                self.db.get(GameUpload, self.upload_id).detection_status = previous
+                self.db.commit()
+                self.service().start_detection(self.upload_id)
+        self.function.spawn.assert_not_called()
+
+    def test_only_ready_finished_sources_can_start_detection(self):
+        for status in ("uploading", "importing", "processing", "error", "pending"):
+            with self.subTest(status=status):
+                self.db.get(GameUpload, self.upload_id).status = status
+                self.db.commit()
+                self.service().start_detection(self.upload_id)
+        self.function.spawn.assert_not_called()
+
+    def test_unfinished_multipart_cannot_start_detection(self):
+        self.db.get(GameUpload, self.upload_id).storage_upload_id = "unfinished"
+        self.db.commit()
+        self.service().start_detection(self.upload_id)
+        self.function.spawn.assert_not_called()
+
+    def test_stale_session_cannot_replace_current_detection(self):
+        stale = self.Session()
+        self.addCleanup(stale.close)
+        cached = stale.get(GameUpload, self.upload_id)
+        self.assertIsNone(cached.detection_status)
+        self.service().start_detection(self.upload_id)
+        self.service(stale).start_detection(self.upload_id)
+        self.function.spawn.assert_called_once()
+        self.db.refresh(self.db.get(GameUpload, self.upload_id))
+        self.assertEqual(self.db.get(GameUpload, self.upload_id).detection_attempts, 1)
+
+    def test_disabled_detection_does_not_dispatch_or_modify_state(self):
+        service = self.service()
+        service.settings.detection_enabled = False
+        service.start_detection(self.upload_id)
+        self.function.spawn.assert_not_called()
+        self.assertIsNone(self.db.get(GameUpload, self.upload_id).detection_status)
+
+    def test_failed_dispatch_remains_retryable(self):
+        self.function.spawn.side_effect = RuntimeError("worker unavailable")
+        self.service().start_detection(self.upload_id)
+        self.assertEqual(self.db.get(GameUpload, self.upload_id).detection_status, "error")
+        self.function.spawn.side_effect = None
+        self.service().start_detection(self.upload_id)
+        self.assertEqual(self.db.get(GameUpload, self.upload_id).detection_job_id, "new-call")
+        self.assertEqual(self.db.get(GameUpload, self.upload_id).detection_attempts, 2)
+
+    def test_proxy_completion_recovers_interrupted_detection_handoff(self):
+        upload = self.db.get(GameUpload, self.upload_id)
+        upload.status = "processing"
+        upload.processing_job_id = "proxy-call"
+        self.db.commit()
+        service = self.service()
+
+        def finish(current, duration):
+            current.status = "ready"
+            self.db.commit()
+
+        with patch("app.services.film_processing.modal.FunctionCall.from_id") as from_id, \
+                patch.object(service, "_finish", side_effect=finish), \
+                patch.object(service, "start_detection", side_effect=RuntimeError("interrupted handoff")):
+            from_id.return_value.get.return_value = {
+                "proxy_key": "game.proxy.mp4", "thumbnail_key": "game.jpg", "duration_seconds": 60,
+            }
+            with self.assertRaisesRegex(RuntimeError, "interrupted handoff"):
+                service.refresh(self.upload_id)
+        self.db.expire_all()
+        self.assertEqual(self.db.get(GameUpload, self.upload_id).detection_status, "pending")
+        with patch("app.services.film_import.refresh_pending_imports"), patch(
+                "app.services.film_processing.modal.FunctionCall.from_id") as from_id:
+            from_id.return_value.get.side_effect = TimeoutError()
+            self.service().refresh_pending()
+        self.function.spawn.assert_called_once_with("game.mp4", environment="development")
+        self.assertEqual(self.db.get(GameUpload, self.upload_id).detection_status, "running")
+
+    def test_detection_completion_recovers_interrupted_events_handoff(self):
+        upload = self.db.get(GameUpload, self.upload_id)
+        upload.detection_status = "running"
+        upload.detection_job_id = "detect-call"
+        upload.events_status = None
+        self.db.commit()
+        service = self.service()
+        with patch("app.services.film_processing.modal.FunctionCall.from_id") as from_id, \
+                patch.object(service, "start_events", side_effect=RuntimeError("interrupted handoff")):
+            from_id.return_value.get.return_value = {
+                "tracks_key": "game.tracks.json", "model": "test-model", "tracks": 0,
+            }
+            with self.assertRaisesRegex(RuntimeError, "interrupted handoff"):
+                service.refresh_detection(self.upload_id)
+        self.db.expire_all()
+        self.assertEqual(self.db.get(GameUpload, self.upload_id).events_status, "pending")
+        with patch("app.services.film_import.refresh_pending_imports"), patch(
+                "app.services.film_processing.modal.FunctionCall.from_id") as from_id:
+            from_id.return_value.get.side_effect = TimeoutError()
+            self.service().refresh_pending()
+        self.function.spawn.assert_called_once_with("game.tracks.json", "white", "blue", environment="development")
+        self.assertEqual(self.db.get(GameUpload, self.upload_id).events_status, "running")
+
+    def test_polling_does_not_backfill_legacy_or_retry_failed_detection(self):
+        for previous in (None, "error", "done"):
+            with self.subTest(previous=previous):
+                self.db.get(GameUpload, self.upload_id).detection_status = previous
+                self.db.commit()
+                with patch("app.services.film_import.refresh_pending_imports"):
+                    self.service().refresh_pending()
+        self.function.spawn.assert_not_called()
+
+    def test_pending_detection_respects_disabled_feature(self):
+        self.db.get(GameUpload, self.upload_id).detection_status = "pending"
+        self.db.commit()
+        service = self.service()
+        service.settings.detection_enabled = False
+        with patch("app.services.film_import.refresh_pending_imports"):
+            service.refresh_pending()
+        self.function.spawn.assert_not_called()
+        self.assertEqual(self.db.get(GameUpload, self.upload_id).detection_status, "pending")
+
+    def test_invalid_source_and_missing_rows_do_not_claim_attempts(self):
+        self.service().start_detection(self.upload_id + 1)
+        upload = self.db.get(GameUpload, self.upload_id)
+        upload.storage_url = "https://example.invalid/video.mp4"
+        self.db.commit()
+        self.service().start_detection(self.upload_id)
+        self.function.spawn.assert_not_called()
+        self.db.refresh(upload)
+        self.assertIsNone(upload.detection_status)
+        self.assertIsNone(upload.detection_started_at)
+        self.assertEqual(upload.detection_attempts, 0)
+
+    def test_pending_events_wait_for_completed_detection_and_tracks(self):
+        upload = self.db.get(GameUpload, self.upload_id)
+        upload.events_status = "pending"
+        self.db.commit()
+        with patch("app.services.film_import.refresh_pending_imports"):
+            self.service().refresh_pending()
+        self.function.spawn.assert_not_called()
+
+    def test_interrupted_timeout_retry_recovers_with_original_attempt_bound(self):
+        upload = self.db.get(GameUpload, self.upload_id)
+        upload.detection_status = "running"
+        upload.detection_job_id = "stuck-call"
+        upload.detection_started_at = datetime.utcnow() - timedelta(hours=3)
+        upload.detection_attempts = 1
+        self.db.commit()
+        service = self.service()
+        with patch("app.services.film_processing.modal.FunctionCall.from_id") as from_id, \
+                patch.object(service, "cancel_job") as cancel, \
+                patch.object(service, "start_detection", side_effect=RuntimeError("interrupted retry")):
+            from_id.return_value.get.side_effect = TimeoutError()
+            with self.assertRaisesRegex(RuntimeError, "interrupted retry"):
+                service.refresh_detection(self.upload_id)
+        cancel.assert_called_once_with("stuck-call")
+        self.db.refresh(upload)
+        self.assertEqual((upload.detection_status, upload.detection_attempts), ("pending", 1))
+        with patch("app.services.film_import.refresh_pending_imports"), patch(
+                "app.services.film_processing.modal.FunctionCall.from_id") as from_id:
+            from_id.return_value.get.side_effect = TimeoutError()
+            self.service().refresh_pending()
+        self.function.spawn.assert_called_once()
+        self.assertEqual(upload.detection_attempts, 2)
+        upload.detection_started_at = datetime.utcnow() - timedelta(hours=3)
+        self.db.commit()
+        service = self.service()
+        with patch("app.services.film_processing.modal.FunctionCall.from_id") as from_id, \
+                patch.object(service, "cancel_job"):
+            from_id.return_value.get.side_effect = TimeoutError()
+            service.refresh_detection(self.upload_id)
+        self.assertEqual(upload.detection_status, "error")
+        self.assertEqual(upload.detection_attempts, 2)
+        self.function.spawn.assert_called_once()
+
+    def test_two_launchers_spawn_detection_once(self):
+        spawning = threading.Event()
+        release_spawn = threading.Event()
+        second_claim = threading.Event()
+        errors = []
+
+        def spawn(*args, **kwargs):
+            spawning.set()
+            if not release_spawn.wait(5):
+                raise RuntimeError("test did not release spawn")
+            return SimpleNamespace(object_id="concurrent-detection")
+
+        def before_execute(connection, cursor, statement, parameters, context, executemany):
+            if threading.current_thread().name == "second-detection" and statement.startswith("UPDATE"):
+                second_claim.set()
+
+        def start():
+            with self.Session() as db:
+                try:
+                    self.service(db).start_detection(self.upload_id)
+                except Exception as error:
+                    errors.append(error)
+
+        self.function.spawn.side_effect = spawn
+        event.listen(self.engine, "before_cursor_execute", before_execute)
+        first = threading.Thread(target=start, name="first-detection")
+        second = threading.Thread(target=start, name="second-detection")
+        try:
+            first.start()
+            self.assertTrue(spawning.wait(5))
+            second.start()
+            self.assertTrue(second_claim.wait(5))
+        finally:
+            release_spawn.set()
+            first.join(10)
+            if second.ident is not None:
+                second.join(10)
+            event.remove(self.engine, "before_cursor_execute", before_execute)
+        self.assertFalse(first.is_alive())
+        self.assertFalse(second.is_alive())
+        self.assertEqual(errors, [])
+        self.function.spawn.assert_called_once()
+        self.db.expire_all()
+        upload = self.db.get(GameUpload, self.upload_id)
+        self.assertEqual(upload.detection_job_id, "concurrent-detection")
+        self.assertEqual(upload.detection_attempts, 1)
