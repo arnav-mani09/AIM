@@ -91,7 +91,10 @@ def torso_lab(image, box):
     """Median Lab color of the jersey area: middle half across, 20-50% down the box."""
     x0, y0, x1, y1 = box
     w, h = x1 - x0, y1 - y0
-    crop = image[int(y0 + 0.2 * h):int(y0 + 0.5 * h), int(x0 + 0.25 * w):int(x1 - 0.25 * w)]
+    image_h, image_w = image.shape[:2]
+    left, right = (min(image_w, max(0, int(value))) for value in (x0 + 0.25 * w, x1 - 0.25 * w))
+    top, bottom = (min(image_h, max(0, int(value))) for value in (y0 + 0.2 * h, y0 + 0.5 * h))
+    crop = image[top:bottom, left:right]
     if crop.size == 0:
         return None
     return np.median(cv2.cvtColor(crop, cv2.COLOR_BGR2LAB).reshape(-1, 3), axis=0)
@@ -139,10 +142,16 @@ def detect_and_track(path: Path, info: dict, weights: Path, model_version: str, 
         tensor, ratio = preprocess(images, size, device)
         with torch.no_grad():
             outputs = postprocess(model(tensor).float(), num_classes, conf_thre=min_cut, nms_thre=0.45)
+        if len(outputs) != len(pending):
+            raise RuntimeError(f"Invalid detector batch: expected {len(pending)} outputs, got {len(outputs)}")
         for (t, image), out in zip(pending, outputs):
-            rows = [] if out is None else out.cpu().numpy()
+            rows = np.empty((0, 7)) if out is None else out.cpu().numpy()
+            if rows.ndim != 2 or rows.shape[1] != 7 or not np.isfinite(rows).all():
+                raise RuntimeError(f"Invalid detector rows at {t:.2f}s: expected finite Nx7 values")
             keep = []
             for x0, y0, x1, y1, obj, cls_conf, cls in rows:
+                if cls not in CLASSES or x1 <= x0 or y1 <= y0 or not (0 <= obj <= 1 and 0 <= cls_conf <= 1):
+                    raise RuntimeError(f"Invalid detector row at {t:.2f}s: class, box, or confidence")
                 name, score = CLASSES[int(cls)], float(obj * cls_conf)
                 if score >= cutoffs[name]:
                     keep.append((int(cls), *(float(v / ratio) for v in (x0, y0, x1, y1)), score))

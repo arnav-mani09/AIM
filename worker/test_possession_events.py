@@ -36,6 +36,33 @@ INFO = {"halftime": 100.0, "valley_basket_first_half": "left"}
 
 
 class FallbackTest(unittest.TestCase):
+    def test_failed_seek_discards_partial_colors_and_keeps_tracker_fallback(self):
+        import cv2
+        import numpy as np
+
+        doc = {"frame_size": [20, 20], "frames": [[0.0], [40.0]]}
+        runs = [{"k": index, "box": [0, 0, 20, 20]} for index in range(2)]
+        capture = mock.MagicMock()
+        capture.isOpened.return_value = True
+        capture.get.return_value = 10.0
+        capture.set.side_effect = lambda prop, frame: frame == 0
+        capture.read.return_value = (True, np.full((20, 20, 3), 180, dtype=np.uint8))
+        messages = []
+        with mock.patch.object(cv2, "VideoCapture", return_value=capture), \
+                mock.patch.object(PE.P, "hold_runs", return_value=runs), \
+                mock.patch.object(PE.P, "run_v2", return_value=([], [
+                    {"type": "to", "team": "Valley", "t": 40.0}])) as infer:
+            got = PE.build_possession(doc, [], INFO, (0, 41), None,
+                                      {0: "Valley", 1: "Opponent"}, "synthetic.mp4", log=messages.append)
+        self.assertFalse(got["info"]["film_read"])
+        self.assertIn("can't seek", got["info"]["film_error"])
+        self.assertTrue(messages)
+        for run in infer.call_args.args[-1]:
+            self.assertFalse(set(run) & {"lab", "dark", "stripes", "pix", "floor"})
+        self.assertEqual(got["events"][0]["team"], "valley")
+        self.assertLess(got["events"][0]["confidence"], 0.6)
+        capture.release.assert_called_once()
+
     def test_unreadable_film_falls_back_with_lower_confidence(self):
         got = PE.build_possession(fake_game(), [], INFO, (0, 59.9), None, {0: "Valley", 1: "Opponent"},
                                   "/no/such/film.mp4", log=lambda m: None)

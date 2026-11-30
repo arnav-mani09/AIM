@@ -485,9 +485,17 @@ def read_holder_colors(doc, runs, video):
     just below the player's feet. Reads the film once, front to back, keeping only the frames
     needed (about 2 min per game on CPU)."""
     import cv2
+    cap = cv2.VideoCapture(str(video))
+    try:
+        _read_holder_colors(doc, runs, video, cap)
+    finally:
+        cap.release()
+
+
+def _read_holder_colors(doc, runs, video, cap):
+    import cv2
     import numpy as np
 
-    cap = cv2.VideoCapture(str(video))
     vfps = cap.get(cv2.CAP_PROP_FPS)
     if not cap.isOpened() or not vfps or vfps <= 0:
         raise RuntimeError(f"can't read the film {video}")
@@ -502,15 +510,19 @@ def read_holder_colors(doc, runs, video):
         return
     W = np.array([0.5, 1.0, 1.0])  # brightness counts for half, as in the tracker's team split
     vi = max(0, want[0][0] - 1)
-    cap.set(cv2.CAP_PROP_POS_FRAMES, vi)
+    positioned = cap.set(cv2.CAP_PROP_POS_FRAMES, vi)
+    if vi > 0 and not positioned:
+        raise RuntimeError("can't seek to the requested film frame")
     wi = 0
     while wi < len(want):
         target, k = want[wi]
         if target - vi > 300:  # a long jump: seek instead of reading every frame
-            cap.set(cv2.CAP_PROP_POS_FRAMES, target)
+            if not cap.set(cv2.CAP_PROP_POS_FRAMES, target):
+                raise RuntimeError("can't seek to the requested film frame")
             vi = target
         while vi < target:
-            cap.grab()
+            if not cap.grab():
+                raise RuntimeError("can't advance to the requested film frame")
             vi += 1
         ok, img = cap.read()
         vi += 1
@@ -524,7 +536,10 @@ def read_holder_colors(doc, runs, video):
             for r in group:
                 x0, y0, x1, y1 = r["box"]
                 w, h = x1 - x0, y1 - y0
-                crop = img[int(y0 + 0.2 * h):int(y0 + 0.5 * h), int(x0 + 0.25 * w):int(x1 - 0.25 * w)]
+                image_h, image_w = img.shape[:2]
+                left, right = (min(image_w, max(0, int(value))) for value in (x0 + 0.25 * w, x1 - 0.25 * w))
+                top, bottom = (min(image_h, max(0, int(value))) for value in (y0 + 0.2 * h, y0 + 0.5 * h))
+                crop = img[top:bottom, left:right]
                 if crop.size == 0:
                     continue
                 lab = cv2.cvtColor(crop, cv2.COLOR_BGR2LAB).reshape(-1, 3).astype(float)
