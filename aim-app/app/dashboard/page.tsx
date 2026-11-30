@@ -95,6 +95,7 @@ function Dashboard() {
   const [filmLoading, setFilmLoading] = useState(false);
   const [filmError, setFilmError] = useState<string | null>(null);
   const [filmStatus, setFilmStatus] = useState<"idle" | "loading" | "error" | "success">("idle");
+  const [filmCancelling, setFilmCancelling] = useState(false);
   const [filmFeedback, setFilmFeedback] = useState("");
   const [uploadSelection, setUploadSelection] = useState<{ teamId: number | ""; method: "link" | "file" }>({ teamId: "", method: "file" });
   const filmIntake = useFilmCapabilities(authToken, filmTeamId);
@@ -366,15 +367,28 @@ function Dashboard() {
 
   const handleCancelFilmUpload = async () => {
     const job = pendingFilm;
-    setPendingFilm(null);
-    setFilmProgress(null);
-    setFilmStatus("idle");
-    setFilmFeedback("");
-    if (authToken && job?.session) {
-      await abortFilmUpload(authToken, job.teamId, job.session.uploadId).catch(() => {
-        /* the server cleans up abandoned uploads when the film is deleted */
-      });
-      setFilmList((prev) => prev.filter((item) => item.id !== job.session?.uploadId));
+    if (!job || filmSubmitLock.current) return;
+    if (!authToken) {
+      setFilmStatus("error");
+      setFilmFeedback("Sign in again before cancelling this upload. Your paused upload has been kept.");
+      return;
+    }
+    filmSubmitLock.current = true;
+    setFilmCancelling(true);
+    try {
+      if (job.session) await abortFilmUpload(authToken, job.teamId, job.session.uploadId);
+      setPendingFilm(null);
+      setFilmProgress(null);
+      setFilmStatus("idle");
+      setFilmFeedback("Upload cancelled.");
+      if (job.session) setFilmList((prev) => prev.filter((item) => item.id !== job.session?.uploadId));
+      setFilmRefreshTick((value) => value + 1);
+    } catch {
+      setFilmStatus("error");
+      setFilmFeedback("Cancellation could not be confirmed. Your upload has been kept. Retry Cancel, or choose Resume to check its current status without starting another upload.");
+    } finally {
+      setFilmCancelling(false);
+      filmSubmitLock.current = false;
     }
   };
 
@@ -612,16 +626,18 @@ function Dashboard() {
                     <button
                       type="button"
                       onClick={() => runFilmUpload(pendingFilm)}
-                      className="rounded-2xl bg-ink px-4 py-2 font-semibold text-white"
+                      disabled={filmCancelling}
+                      className="rounded-2xl bg-ink px-4 py-2 font-semibold text-white disabled:opacity-60"
                     >
                       Resume upload
                     </button>
                     <button
                       type="button"
                       onClick={handleCancelFilmUpload}
-                      className="rounded-2xl border border-stroke px-4 py-2 font-semibold text-ink"
+                      disabled={filmCancelling}
+                      className="rounded-2xl border border-stroke px-4 py-2 font-semibold text-ink disabled:opacity-60"
                     >
-                      Cancel
+                      {filmCancelling ? "Cancelling…" : "Cancel"}
                     </button>
                   </>
                 )}

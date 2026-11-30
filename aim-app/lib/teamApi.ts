@@ -295,7 +295,8 @@ export async function abortFilmUpload(token: string, teamId: number, uploadId: n
   });
   if (!response.ok) {
     const detail = await response.json().catch(() => ({}));
-    throw new Error(detail.detail ?? "Failed to cancel upload");
+    if (response.status === 404 && detail.detail === "Upload not found") return;
+    throw new TeamApiError(typeof detail.detail === "string" ? detail.detail : "Failed to cancel upload", response.status);
   }
 }
 

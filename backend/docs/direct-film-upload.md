@@ -41,3 +41,22 @@ Offline regressions:
 cd backend
 .venv/bin/python -m unittest tests.test_film_upload -v
 ```
+
+## Browser cancellation recovery
+
+Cancelling a paused upload now waits for server confirmation before removing
+its file/session, progress, or library row. Cancel and Resume share the upload
+write lock, and both buttons are disabled while cancellation is pending.
+Network, permission, conflict and provider failures preserve the paused upload
+and show recovery guidance instead of silently claiming success.
+
+If the cancellation succeeded but its response was lost, retrying may return
+the resource-specific `404 Upload not found`; the client treats that as already
+cancelled. Generic endpoint 404s and other errors remain failures. A conflict
+after completion does not delete the completed film: Resume uses the existing
+status lookup to reconcile it without sending the video again.
+
+This keeps recovery in the current mounted page only. It does not persist a
+File object or resume session across reloads, guarantee network cancellation,
+or verify R2 cleanup. The existing browser unload warning still protects active
+uploads; keeping this page open remains necessary during transfer.
