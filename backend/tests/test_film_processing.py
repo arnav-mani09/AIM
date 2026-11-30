@@ -372,7 +372,7 @@ class ResultCollectionTest(ProcessingFixture):
         with patch("app.services.film_processing.modal.FunctionCall.from_id") as from_id, \
                 patch.object(service, "start_events") as start:
             from_id.return_value.get.return_value = {
-                "tracks_key": "current.tracks.json", "model": "test-model", "tracks": 2,
+                "tracks_key": "current.tracks.json", "model": "test-model", "tracks": 2, "frames": 5,
             }
             service.refresh_detection(self.upload_id)
         from_id.assert_called_once_with("current-call")
@@ -506,7 +506,7 @@ class DetectionLaunchTest(ProcessingFixture):
         with patch("app.services.film_processing.modal.FunctionCall.from_id") as from_id, \
                 patch.object(service, "start_events", side_effect=RuntimeError("interrupted handoff")):
             from_id.return_value.get.return_value = {
-                "tracks_key": "game.tracks.json", "model": "test-model", "tracks": 0,
+                "tracks_key": "game.tracks.json", "model": "test-model", "tracks": 0, "frames": 5,
             }
             with self.assertRaisesRegex(RuntimeError, "interrupted handoff"):
                 service.refresh_detection(self.upload_id)

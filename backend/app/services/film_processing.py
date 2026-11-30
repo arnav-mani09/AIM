@@ -13,6 +13,7 @@ from app.core.config import deployment_environment, get_settings
 from app.models.film_segment import FilmSegment
 from app.models.game_upload import GameUpload
 from app.schemas.worker_events import WorkerEventsResult
+from app.schemas.worker_processing import DetectionWorkerResult, ProxyWorkerResult
 from app.services import storage
 from app.services.shot_events import load_events
 
@@ -90,9 +91,8 @@ class FilmProcessingService:
         if not upload:
             self.db.rollback()
             return
-        call = modal.FunctionCall.from_id(upload.processing_job_id)
         try:
-            result = call.get(timeout=0)
+            result = modal.FunctionCall.from_id(upload.processing_job_id).get(timeout=0)
         except TimeoutError:
             started = upload.processing_started_at
             if started and datetime.utcnow() - started > STUCK_AFTER:
@@ -109,6 +109,14 @@ class FilmProcessingService:
             self.db.commit()
             return
 
+        try:
+            ProxyWorkerResult.model_validate(result)
+        except ValueError:
+            upload.status = "error"
+            upload.processing_error = "The film worker returned invalid data. Please retry processing."
+            upload.processing_job_id = None
+            self.db.commit()
+            return
         upload.proxy_url = storage.to_storage_url(result["proxy_key"])
         upload.thumbnail_url = storage.to_storage_url(result["thumbnail_key"])
         upload.processing_job_id = None
@@ -198,6 +206,14 @@ class FilmProcessingService:
             sentry_sdk.capture_exception(exc)
             upload.detection_status = "error"
             upload.detection_error = str(exc)[:1000] or exc.__class__.__name__
+            upload.detection_job_id = None
+            self.db.commit()
+            return
+        try:
+            DetectionWorkerResult.model_validate(result)
+        except ValueError:
+            upload.detection_status = "error"
+            upload.detection_error = "Player detection returned invalid data. Please retry processing."
             upload.detection_job_id = None
             self.db.commit()
             return
