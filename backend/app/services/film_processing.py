@@ -15,7 +15,7 @@ from app.models.game_upload import GameUpload
 from app.schemas.worker_events import WorkerEventsResult
 from app.schemas.worker_processing import DetectionWorkerResult, ProxyWorkerResult
 from app.services import storage
-from app.services.shot_events import load_events
+from app.services.shot_events import load_events, validate_event_time
 
 
 # A full game takes ~5 min on the worker. A job that hasn't finished well past
@@ -298,7 +298,9 @@ class FilmProcessingService:
             self.db.commit()
             return
         try:
-            WorkerEventsResult.model_validate(result)
+            validated = WorkerEventsResult.model_validate(result)
+            for event in validated.events:
+                validate_event_time(upload, event.t)
         except ValueError:
             upload.events_status = "error"
             upload.events_error = "The event step returned invalid data. Please retry processing."

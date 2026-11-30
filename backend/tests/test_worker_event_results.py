@@ -27,16 +27,76 @@ class WorkerEventResultTest(ProcessingFixture):
         return self.db.get(GameUpload, self.upload_id)
 
     def assert_rejected(self, result):
+        previous_info = copy.deepcopy(self.db.get(GameUpload, self.upload_id).events_info)
         upload = self.collect(result)
         self.assertEqual(upload.events_status, "error")
         self.assertEqual(upload.events_error, "The event step returned invalid data. Please retry processing.")
         self.assertIsNone(upload.events_job_id)
         self.assertEqual(upload.events_url, "r2://aim-film/old.events.json")
+        self.assertEqual(upload.events_info, previous_info)
         self.assertEqual([(event.id, event.t, event.made) for event in self.db.query(ShotEvent)],
                          [(self.previous_id, 12.0, True)])
 
     def test_missing_events_does_not_erase_existing_drafts(self):
         self.assert_rejected({"events_key": "current.events.json"})
+
+    def test_out_of_film_event_does_not_replace_existing_drafts(self):
+        upload = self.db.get(GameUpload, self.upload_id)
+        upload.duration_seconds = 60
+        self.db.commit()
+        self.assert_rejected({"events_key": "current.events.json",
+                              "events": [self.event, {**self.event, "t": 600.0}]})
+
+    def test_direct_loader_rejects_out_of_film_event_before_mutation(self):
+        upload = self.db.get(GameUpload, self.upload_id)
+        upload.duration_seconds = 60
+        self.db.commit()
+        previous_info = copy.deepcopy(upload.events_info)
+        with self.assertRaises(ValueError):
+            shot_events.load_events(self.db, upload, {"events": [{**self.event, "t": 600.0}]})
+        self.assertEqual(list(self.db.deleted), [])
+        self.assertEqual(list(self.db.new), [])
+        self.assertEqual(upload.events_info, previous_info)
+
+    def test_subsecond_tail_remains_compatible_with_integer_duration(self):
+        upload = self.db.get(GameUpload, self.upload_id)
+        upload.duration_seconds = 60
+        self.db.commit()
+        result = self.collect({"events_key": "current.events.json",
+                               "events": [{**self.event, "t": 60.9}]})
+        self.assertEqual(result.events_status, "done")
+        self.assertEqual(self.db.query(ShotEvent).one().t, 60.9)
+
+    def test_unknown_duration_does_not_invent_a_time_limit(self):
+        upload = self.db.get(GameUpload, self.upload_id)
+        upload.duration_seconds = None
+        self.db.commit()
+        result = self.collect({"events_key": "current.events.json",
+                               "events": [{**self.event, "t": 600.0}]})
+        self.assertEqual(result.events_status, "done")
+
+    def test_out_of_film_shown_and_hidden_plays_are_rejected(self):
+        for kind in ("oreb", "dreb", "to", "ast", "stl"):
+            with self.subTest(kind=kind):
+                upload = self.db.get(GameUpload, self.upload_id)
+                upload.duration_seconds = 60
+                upload.events_status = "running"
+                upload.events_job_id = "current-call"
+                self.db.commit()
+                self.assert_rejected({"events_key": "current.events.json", "events": [
+                    {"type": kind, "t": 600, "team": "opponent", "confidence": 0.5}]})
+
+    def test_duration_rounding_allowance_is_bounded(self):
+        upload = self.db.get(GameUpload, self.upload_id)
+        upload.duration_seconds = 60
+        shot_events.validate_event_time(upload, 0.0)
+        shot_events.validate_event_time(upload, 60.9)
+        shot_events.validate_event_time(upload, 61.0)
+        with self.assertRaises(ValueError):
+            shot_events.validate_event_time(upload, 61.0001)
+        for duration in (None, 0):
+            upload.duration_seconds = duration
+            shot_events.validate_event_time(upload, 600.0)
 
     def test_nonlist_events_fail_without_mutating_drafts(self):
         self.assert_rejected({"events_key": "current.events.json", "events": {}})
@@ -114,6 +174,27 @@ class WorkerEventResultTest(ProcessingFixture):
         self.assertEqual(self.db.get(GameUpload, self.upload_id).events_status, "error")
         self.assertEqual(self.db.get(GameUpload, second_id).events_status, "done")
         self.assertEqual(self.db.query(ShotEvent).filter(ShotEvent.upload_id == second_id).count(), 1)
+
+    def test_out_of_film_result_does_not_block_other_films_in_poll_batch(self):
+        current = self.db.get(GameUpload, self.upload_id)
+        current.duration_seconds = 60
+        second = GameUpload(team_id=current.team_id, title="Second film", storage_url="r2://aim-film/second.mp4",
+                            status="ready", events_status="running", events_job_id="second-call",
+                            duration_seconds=60)
+        self.db.add(second)
+        self.db.commit()
+        second_id = second.id
+        results = {"current-call": {"events_key": "invalid.events.json", "events": [{**self.event, "t": 600}]},
+                   "second-call": {"events_key": "second.events.json", "events": [self.event]}}
+        with patch("app.services.film_import.refresh_pending_imports"), patch(
+                "app.services.film_processing.modal.FunctionCall.from_id") as from_id:
+            from_id.side_effect = lambda job_id: Mock(get=Mock(return_value=results[job_id]))
+            self.service().refresh_pending()
+        self.db.expire_all()
+        self.assertEqual(self.db.get(GameUpload, self.upload_id).events_status, "error")
+        self.assertEqual(self.db.get(GameUpload, second_id).events_status, "done")
+        self.assertEqual(self.db.query(ShotEvent).filter(ShotEvent.upload_id == self.upload_id).one().id,
+                         self.previous_id)
 
 
 if __name__ == "__main__":

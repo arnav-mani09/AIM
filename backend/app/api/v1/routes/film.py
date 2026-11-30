@@ -615,6 +615,14 @@ def _event_read(event: ShotEvent) -> ShotEventRead | PlayEventRead:
     return PlayEventRead.model_validate(event) if shot_events.is_play(event) else ShotEventRead.model_validate(event)
 
 
+def _check_event_time(upload: GameUpload, timestamp: float) -> None:
+    try:
+        shot_events.validate_event_time(upload, timestamp)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            detail="Event time is beyond the film duration") from None
+
+
 @router.get("/{upload_id}/events", response_model=ShotEventsRead)
 def list_shot_events(
     team_id: int,
@@ -642,9 +650,11 @@ def update_shot_event(
 ):
     """Fix a shot, or a rebound or turnover (team, time or status only; switching a rebound's
     team also switches offensive and defensive)."""
-    _get_upload(db, team_id, upload_id)
+    upload = _get_upload(db, team_id, upload_id)
     event = _get_event(db, upload_id, event_id)
     patch = payload.model_dump(exclude_unset=True)
+    if "t" in patch:
+        _check_event_time(upload, patch["t"])
     if shot_events.is_play(event) and set(patch) - {"team", "t", "status"}:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                             detail="A rebound or turnover can only change its team, time or status")
@@ -664,7 +674,8 @@ def add_shot_event(
     _membership=Depends(deps.require_team_membership),
 ):
     """A shot the model missed, added by the coach."""
-    _get_upload(db, team_id, upload_id)
+    upload = _get_upload(db, team_id, upload_id)
+    _check_event_time(upload, payload.t)
     event = ShotEvent(upload_id=upload_id, type="shot", confidence=1.0, status="fixed", original=None,
                       updated_by_id=current_user.id, **payload.model_dump())
     db.add(event)
@@ -683,7 +694,8 @@ def add_play_event(
     _membership=Depends(deps.require_team_membership),
 ):
     """A team rebound or turnover the model missed, added by the coach."""
-    _get_upload(db, team_id, upload_id)
+    upload = _get_upload(db, team_id, upload_id)
+    _check_event_time(upload, payload.t)
     event = ShotEvent(upload_id=upload_id, type=payload.type, t=payload.t, team=payload.team,
                       shot_type=shot_events.PLAY_SHOT_TYPE, made=False, confidence=1.0, status="fixed",
                       original=None, updated_by_id=current_user.id)

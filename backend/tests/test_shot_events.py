@@ -130,6 +130,73 @@ class ShotEventsTest(unittest.TestCase):
         self.assertEqual((r.json()["status"], r.json()["confidence"]), ("fixed", 1.0))
         self.assertEqual(self.client.get(self.base).json()["box_score"]["opponent"]["pts"], 2)
 
+    def test_out_of_film_manual_shot_is_rejected_without_changing_stats(self):
+        with self.Session() as db:
+            db.get(GameUpload, self.upload_id).duration_seconds = 60
+            db.commit()
+        before = self.client.get(self.base).json()
+        response = self.client.post(self.base, json={"t": 600, "team": "opponent",
+                                                    "shot_type": "fg2", "made": True})
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(self.client.get(self.base).json(), before)
+
+    def test_out_of_film_manual_play_is_rejected_without_changing_stats(self):
+        with self.Session() as db:
+            db.get(GameUpload, self.upload_id).duration_seconds = 60
+            db.commit()
+        before = self.client.get(self.base).json()
+        response = self.client.post(self.base.replace("/events", "/plays"),
+                                    json={"t": 600, "team": "opponent", "type": "oreb"})
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(self.client.get(self.base).json(), before)
+
+    def test_out_of_film_patch_is_rejected_atomically(self):
+        with self.Session() as db:
+            db.get(GameUpload, self.upload_id).duration_seconds = 60
+            db.commit()
+        before = self.client.get(self.base).json()
+        event = before["events"][0]
+        response = self.client.patch(f"{self.base}/{event['id']}",
+                                     json={"t": 600, "made": not event["made"]})
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(self.client.get(self.base).json(), before)
+
+    def test_manual_subsecond_tail_is_not_rejected_by_rounded_duration(self):
+        with self.Session() as db:
+            db.get(GameUpload, self.upload_id).duration_seconds = 60
+            db.commit()
+        response = self.client.post(self.base, json={"t": 60.9, "team": "opponent",
+                                                    "shot_type": "fg2", "made": True})
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["t"], 60.9)
+
+    def test_out_of_film_play_patch_is_rejected_atomically(self):
+        self._rerun_with_plays()
+        with self.Session() as db:
+            db.get(GameUpload, self.upload_id).duration_seconds = 100
+            db.commit()
+        before = self.client.get(self.base).json()
+        event = before["plays"][0]
+        response = self.client.patch(f"{self.base}/{event['id']}",
+                                     json={"t": 600, "team": "valley"})
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(self.client.get(self.base).json(), before)
+
+    def test_legacy_out_of_film_event_can_still_be_deleted(self):
+        event = self.client.get(self.base).json()["events"][0]
+        with self.Session() as db:
+            db.get(GameUpload, self.upload_id).duration_seconds = 60
+            db.get(ShotEvent, event["id"]).t = 600
+            db.commit()
+        response = self.client.patch(f"{self.base}/{event['id']}", json={"status": "deleted"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "deleted")
+
+    def test_unknown_duration_keeps_existing_manual_intake(self):
+        response = self.client.post(self.base, json={"t": 600, "team": "opponent",
+                                                    "shot_type": "fg2", "made": True})
+        self.assertEqual(response.status_code, 201)
+
     def test_bad_values_rejected(self):
         eid = self.client.get(self.base).json()["events"][0]["id"]
         self.assertEqual(self.client.patch(f"{self.base}/{eid}", json={"team": "home"}).status_code, 422)

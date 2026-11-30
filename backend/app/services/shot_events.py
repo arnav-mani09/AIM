@@ -31,6 +31,13 @@ def is_play(e) -> bool:
     return _get(e, "type") in PLAY_TYPES
 
 
+def validate_event_time(upload: GameUpload, timestamp: float) -> None:
+    """Allow the subsecond tail omitted by the stored integer film duration."""
+    duration = upload.duration_seconds
+    if duration is not None and duration > 0 and timestamp > duration + 1:
+        raise ValueError("Event time is beyond the film duration")
+
+
 def play_coverage(upload: GameUpload, events=()) -> dict[str, str]:
     """Return unavailable, partial observations, or complete extraction per category.
 
@@ -112,7 +119,9 @@ def load_events(db: Session, upload: GameUpload, result: dict) -> int:
     kept exactly as is, since a rerun must never throw away their work; a group with only
     model drafts is replaced. So a rerun adds rebounds and turnovers to a film whose shots were
     reviewed before they existed. Returns how many events were stored."""
-    WorkerEventsPayload.model_validate(result)
+    validated = WorkerEventsPayload.model_validate(result)
+    for event in validated.events:
+        validate_event_time(upload, event.t)
     old = db.query(ShotEvent).filter(ShotEvent.upload_id == upload.id).all()
     old_shots = [e for e in old if e.type == SHOT]
     old_plays = [e for e in old if e.type != SHOT]
