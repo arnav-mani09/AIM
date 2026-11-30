@@ -18,9 +18,12 @@ Then run ml/tools/detector_report.py for recall and precision per class.
 This is its own app ("aim-train"), separate from the live aim-film app.
 """
 
+import hashlib
 import json
+import math
 import subprocess
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import modal
 
@@ -42,6 +45,139 @@ image = (
 
 ML = Path(__file__).resolve().parent
 INPUT_SIZE = 960  # the ball is a few pixels wide on sideline film; 640 loses it
+CLASS_NAMES = ("ball", "player", "referee", "rim")
+MAX_METADATA_BYTES = 64 * 1024 * 1024
+MAX_FILE_BYTES = 512 * 1024 * 1024
+MAX_DATASET_BYTES = 128 * 1024 * 1024 * 1024
+MAX_RECORDS = 100_000
+
+
+def validate_training_dataset(dataset: Path) -> dict:
+    """Check consumed COCO inputs and, when present, the exporter's hash inventory."""
+    dataset = dataset.resolve(strict=True)
+    remaining = MAX_DATASET_BYTES
+    hashes = {}
+
+    def checked_path(relative):
+        if (not isinstance(relative, str) or not relative or "\\" in relative
+                or Path(relative).is_absolute() or ".." in Path(relative).parts):
+            raise ValueError(f"Unsafe dataset path: {relative!r}")
+        path = dataset / relative
+        if not path.resolve(strict=True).is_relative_to(dataset) or not path.is_file():
+            raise ValueError(f"Dataset file escapes root or is not a file: {relative}")
+        return path
+
+    def fingerprint(relative):
+        nonlocal remaining
+        if relative in hashes:
+            return hashes[relative]
+        path = checked_path(relative)
+        if path.stat().st_size > MAX_FILE_BYTES:
+            raise ValueError(f"Dataset file exceeds size limit: {relative}")
+        digest = hashlib.sha256()
+        size = 0
+        with path.open("rb") as stream:
+            while chunk := stream.read(1024 * 1024):
+                size += len(chunk)
+                remaining -= len(chunk)
+                if size > MAX_FILE_BYTES or remaining < 0:
+                    raise ValueError("Dataset exceeds validation byte budget")
+                digest.update(chunk)
+        hashes[relative] = digest.hexdigest()
+        return hashes[relative]
+
+    def metadata(relative):
+        path = checked_path(relative)
+        with path.open("rb") as stream:
+            content = stream.read(MAX_METADATA_BYTES + 1)
+        if len(content) > MAX_METADATA_BYTES:
+            raise ValueError(f"Dataset metadata exceeds size limit: {relative}")
+        def unique_keys(pairs):
+            result = {}
+            for key, value in pairs:
+                if key in result:
+                    raise ValueError(f"Duplicate JSON key: {key}")
+                result[key] = value
+            return result
+        document = json.loads(content, object_pairs_hook=unique_keys)
+        if not isinstance(document, dict):
+            raise ValueError(f"Expected JSON object: {relative}")
+        hashes[relative] = hashlib.sha256(content).hexdigest()
+        return document
+
+    consumed = set()
+    split_hashes = set()
+    counts = {}
+    for split in ("train2017", "val2017"):
+        annotation_path = f"annotations/instances_{split}.json"
+        coco = metadata(annotation_path)
+        categories = coco.get("categories")
+        if (not isinstance(categories, list) or len(categories) != len(CLASS_NAMES)
+                or any(not isinstance(category, dict) or type(category.get("id")) is not int
+                       for category in categories)
+                or sorted((category["id"], category.get("name")) for category in categories)
+                != list(enumerate(CLASS_NAMES))):
+            raise ValueError(f"{split}: expected class IDs 0:ball, 1:player, 2:referee, 3:rim")
+        images, annotations = coco.get("images"), coco.get("annotations")
+        if (not isinstance(images, list) or not images or len(images) > MAX_RECORDS
+                or not isinstance(annotations, list) or len(annotations) > MAX_RECORDS):
+            raise ValueError(f"{split}: empty, missing or oversized COCO records")
+        image_by_id, filenames, current_hashes = {}, set(), set()
+        for record in images:
+            if (not isinstance(record, dict) or type(record.get("id")) is not int
+                    or record["id"] in image_by_id
+                    or any(type(record.get(axis)) is not int or record[axis] <= 0
+                           for axis in ("width", "height"))):
+                raise ValueError(f"{split}: invalid or duplicate image record")
+            filename = record.get("file_name")
+            if not isinstance(filename, str) or Path(filename).name != filename or filename in filenames:
+                raise ValueError(f"{split}: unsafe or duplicate image filename")
+            relative = f"{split}/{filename}"
+            current_hashes.add(fingerprint(relative))
+            consumed.add(relative)
+            filenames.add(filename)
+            image_by_id[record["id"]] = record
+        if current_hashes & split_hashes:
+            raise ValueError("Identical image bytes cross train/validation splits")
+        split_hashes.update(current_hashes)
+        annotation_ids = set()
+        for record in annotations:
+            if (not isinstance(record, dict) or type(record.get("id")) is not int
+                    or record["id"] in annotation_ids
+                    or type(record.get("image_id")) is not int or record["image_id"] not in image_by_id
+                    or type(record.get("category_id")) is not int
+                    or record["category_id"] not in range(len(CLASS_NAMES))):
+                raise ValueError(f"{split}: invalid annotation ID, image reference or category")
+            box = record.get("bbox")
+            image_record = image_by_id[record["image_id"]]
+            if (not isinstance(box, list) or len(box) != 4
+                    or any(type(value) not in (int, float) or not math.isfinite(value) for value in box)
+                    or box[0] < 0 or box[1] < 0 or box[2] <= 0 or box[3] <= 0
+                    or box[0] + box[2] > image_record["width"] + 1e-6
+                    or box[1] + box[3] > image_record["height"] + 1e-6):
+                raise ValueError(f"{split}: invalid bounding box")
+            annotation_ids.add(record["id"])
+        consumed.add(annotation_path)
+        counts[split] = {"images": len(images), "annotations": len(annotations)}
+
+    manifest_hash = None
+    if (dataset / "manifest.json").exists() or (dataset / "manifest.json").is_symlink():
+        manifest = metadata("manifest.json")
+        inventory = manifest.get("files_sha256")
+        if (type(manifest.get("schema_version")) is not int or manifest["schema_version"] != 1
+                or not isinstance(inventory, dict) or len(inventory) > MAX_RECORDS
+                or not consumed.issubset(inventory) or "manifest.json" in inventory):
+            raise ValueError("Invalid or incomplete dataset manifest inventory")
+        for relative, expected in inventory.items():
+            if (not isinstance(expected, str) or len(expected) != 64
+                    or any(character not in "0123456789abcdef" for character in expected)
+                    or fingerprint(relative) != expected):
+                raise ValueError(f"Dataset manifest hash mismatch: {relative}")
+        manifest_hash = hashes["manifest.json"]
+    return {"classes": list(CLASS_NAMES), "counts": counts,
+            "manifest_sha256": manifest_hash,
+            "provenance_status": "verified_inventory" if manifest_hash else "legacy_unmanifested",
+            "consumed_files_sha256": {relative: hashes[relative] for relative in sorted(consumed)}}
 
 EXP_TEMPLATE = '''
 import os
@@ -82,31 +218,34 @@ def train(name: str, epochs: int, batch: int) -> dict:
     import sys
 
     runs = VOL / "runs"
-    data = Path("/tmp/dataset")  # local disk reads faster than the volume on every epoch
-    shutil.copytree(VOL / "dataset", data, dirs_exist_ok=True)
-    out = runs / name
-    if out.exists():
-        shutil.rmtree(out)  # a rerun with the same name starts fresh
-    exp_file = Path("/tmp/aim_exp.py")
-    exp_file.write_text(EXP_TEMPLATE.format(name=name, runs=runs, data=data, size=INPUT_SIZE, epochs=epochs))
+    with TemporaryDirectory(prefix="aim-dataset-") as directory:
+        data = Path(directory) / "dataset"
+        shutil.copytree(VOL / "dataset", data)
+        training_inputs = validate_training_dataset(data)
+        out = runs / name
+        if out.exists():
+            shutil.rmtree(out)  # a rerun with the same name starts fresh
+        exp_file = Path("/tmp/aim_exp.py")
+        exp_file.write_text(EXP_TEMPLATE.format(name=name, runs=runs, data=data, size=INPUT_SIZE, epochs=epochs))
 
-    log = []
-    cmd = [sys.executable, "-m", "yolox.tools.train", "-f", str(exp_file), "-d", "1", "-b", str(batch),
-           "--fp16", "-c", str(VOL / "yolox_m.pth")]
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    for line in proc.stdout:
-        print(line, end="")
-        log.append(line)
-    # YOLOX catches its own errors and still exits 0, so check that a model was saved.
-    if proc.wait() != 0 or not (out / "best_ckpt.pth").exists():
-        raise RuntimeError("training failed; see the log above")
+        log = []
+        cmd = [sys.executable, "-m", "yolox.tools.train", "-f", str(exp_file), "-d", "1", "-b", str(batch),
+               "--fp16", "-c", str(VOL / "yolox_m.pth")]
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        for line in proc.stdout:
+            print(line, end="")
+            log.append(line)
+        # YOLOX catches its own errors and still exits 0, so check that a model was saved.
+        if proc.wait() != 0 or not (out / "best_ckpt.pth").exists():
+            raise RuntimeError("training failed; see the log above")
 
-    best = predict_val(out / "best_ckpt.pth", data)
-    # Everything the laptop needs goes in the volume, so a dropped connection loses nothing.
-    (out / "train_log.txt").write_text("".join(log))
-    (out / "val_predictions.json").write_text(json.dumps(best["predictions"], default=float))
-    (out / "summary.json").write_text(json.dumps({"best_ap": best["best_ap"]}, default=float))
-    volume.commit()
+        best = predict_val(out / "best_ckpt.pth", data)
+        # Everything the laptop needs goes in the volume, so a dropped connection loses nothing.
+        (out / "train_log.txt").write_text("".join(log))
+        (out / "val_predictions.json").write_text(json.dumps(best["predictions"], default=float))
+        (out / "summary.json").write_text(json.dumps(
+            {"best_ap": best["best_ap"], "training_inputs": training_inputs}, default=float))
+        volume.commit()
 
 
 def predict_val(ckpt: Path, data: Path) -> dict:
@@ -149,6 +288,7 @@ def main(name: str = "v1", epochs: int = 100, batch: int = 8, fetch_only: bool =
     dataset = ML / "data" / "dataset"
     if not (dataset / "annotations" / "instances_train2017.json").exists():
         raise SystemExit("No dataset yet. Run: ml/.venv-labelstudio/bin/python ml/tools/export_dataset.py")
+    validate_training_dataset(dataset)
 
     # Replace the dataset in the volume so frames from an older export don't linger.
     try:
