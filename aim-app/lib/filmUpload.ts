@@ -14,6 +14,7 @@ import {
 
 const CONCURRENT_PARTS = 4;
 const RETRY_DELAYS_MS = [1000, 3000, 9000];
+const PART_IDLE_TIMEOUT_MS = 120_000;
 
 export type FilmUploadSession = {
   uploadId: number;
@@ -214,23 +215,55 @@ function putPart(
   return new Promise((resolve, reject) => {
     throwIfAborted(signal);
     const xhr = new XMLHttpRequest();
-    const abort = () => xhr.abort();
+    let settled = false;
+    let uploadedBytes = 0;
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(idleTimer);
+      signal?.removeEventListener("abort", abort);
+      if (error) reject(error);
+      else resolve();
+    };
+    const abort = () => {
+      finish(new Error("Upload paused."));
+      xhr.abort();
+    };
+    const watchProgress = () => {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        if (settled) return;
+        finish(new Error("Part upload stalled. Check your connection and resume."));
+        xhr.abort();
+      }, PART_IDLE_TIMEOUT_MS);
+    };
     xhr.open("PUT", url);
-    xhr.upload.onprogress = (event) => onProgress(event.loaded);
+    xhr.upload.onprogress = (event) => {
+      if (settled) return;
+      if (event.loaded > uploadedBytes) {
+        uploadedBytes = event.loaded;
+        watchProgress();
+      }
+      onProgress(event.loaded);
+    };
     xhr.onload = () => {
-      signal?.removeEventListener("abort", abort);
-      if (xhr.status >= 200 && xhr.status < 300) resolve();
-      else reject(new Error(`Part upload failed (${xhr.status})`));
+      if (xhr.status >= 200 && xhr.status < 300) finish();
+      else finish(new Error(`Part upload failed (${xhr.status})`));
     };
-    xhr.onerror = () => {
-      signal?.removeEventListener("abort", abort);
-      reject(new Error("Network error while uploading"));
-    };
-    xhr.onabort = () => {
-      signal?.removeEventListener("abort", abort);
-      reject(new Error("Upload paused."));
-    };
+    xhr.onerror = () => finish(new Error("Network error while uploading"));
+    xhr.onabort = () => finish(new Error("Upload paused."));
     signal?.addEventListener("abort", abort);
-    xhr.send(body);
+    if (signal?.aborted) {
+      abort();
+      return;
+    }
+    watchProgress();
+    try {
+      xhr.send(body);
+    } catch (error) {
+      finish(error instanceof Error ? error : new Error("Unable to start part upload."));
+      xhr.abort();
+    }
   });
 }
