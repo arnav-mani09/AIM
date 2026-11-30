@@ -67,3 +67,28 @@ provenance claim follows from this patch. Only shot-classification staging and
 its worker regressions change; the other inspected runtime adapters remain
 unchanged. No installs, paid calls, network calls, full-film inference, commits,
 or deployments were performed.
+
+## Follow-up: safe worker fallback diagnostics
+
+Three regressions reproduced exception-payload disclosure in persisted event
+metadata and the possession fallback log. Film readers can include a private
+signed URL or local path in their exception message; truncating that message to
+200 or 300 characters did not make it safe. The regressions use synthetic URLs
+and paths only, not real credentials or network operations.
+
+The shot-classification, possession-extraction and holder-film-read handlers now
+report only a fixed stage description and exception class. They do not copy the
+exception message. Existing fallback events, confidence reductions, null totals
+for failed possession extraction and partial-color cleanup remain unchanged.
+Successful outputs are unaffected; this is not an accuracy improvement. The
+existing exact diagnostic assertions were updated to the safe stage/type form.
+
+All three new regressions failed before the diagnostic changes. The combined
+decoder/detector, shot, possession, holder-reader, make, rebound, assist,
+assist-identity and full-game-evaluator suite now passes **178 tests**.
+
+This is a boundary fix for these three worker handlers, not a repository-wide
+redaction guarantee. Decoder-library stderr, research tools, service-level logs,
+previously stored artifacts and external monitoring are not rewritten or audited
+by this change. Existing cached results are not regenerated. No network,
+inference, deployment or real-film access was used for this follow-up.

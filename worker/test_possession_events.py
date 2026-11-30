@@ -4,6 +4,7 @@ small made-up game, no film or real data. Needs the ml environment (numpy, cv2, 
 """
 
 import math
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -36,6 +37,20 @@ INFO = {"halftime": 100.0, "valley_basket_first_half": "left"}
 
 
 class FallbackTest(unittest.TestCase):
+    def test_film_failure_does_not_copy_private_exception_to_logs_or_info(self):
+        private = "https://film.example/private.mp4?signature=synthetic-private-token"
+        messages = []
+        with mock.patch.object(PE.P, "read_holder_colors", side_effect=RuntimeError(
+                f"can't read {private}\n/private/local/film.mp4")):
+            result = PE.build_possession(fake_game(), [], INFO, (0, 59.9), None,
+                                         {0: "Valley", 1: "Opponent"}, private, log=messages.append)
+        diagnostic = json.dumps(result) + "\n".join(messages)
+        for secret in (private, "synthetic-private-token", "/private/local/film.mp4"):
+            self.assertNotIn(secret, diagnostic)
+        self.assertFalse(result["info"]["film_read"])
+        self.assertIn("RuntimeError", result["info"]["film_error"])
+        self.assertTrue(result["events"])
+
     def test_failed_seek_discards_partial_colors_and_keeps_tracker_fallback(self):
         import cv2
         import numpy as np
@@ -55,7 +70,7 @@ class FallbackTest(unittest.TestCase):
             got = PE.build_possession(doc, [], INFO, (0, 41), None,
                                       {0: "Valley", 1: "Opponent"}, "synthetic.mp4", log=messages.append)
         self.assertFalse(got["info"]["film_read"])
-        self.assertIn("can't seek", got["info"]["film_error"])
+        self.assertEqual(got["info"]["film_error"], "can't read film (RuntimeError)")
         self.assertTrue(messages)
         for run in infer.call_args.args[-1]:
             self.assertFalse(set(run) & {"lab", "dark", "stripes", "pix", "floor"})
@@ -119,7 +134,7 @@ class BoxScoreTest(unittest.TestCase):
              mock.patch.object(shot_events.shot_split, "split", return_value=([], info)), \
              mock.patch.object(PE, "build_possession", side_effect=RuntimeError("possession failed")) as build:
             failed = shot_events.build_events({})
-            self.assertEqual(failed["possession"], {"error": "possession failed"})
+            self.assertEqual(failed["possession"], {"error": "possession failed (RuntimeError)"})
             self.assertIsNone(failed["box_score"]["valley"]["to"])
             skipped = shot_events.build_events({}, possession=False)
             self.assertIsNone(skipped["possession"])

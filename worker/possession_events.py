@@ -74,7 +74,7 @@ def build_possession(doc: dict, labeled: list[dict], info: dict, span: tuple, ha
             if not film_read:
                 film_error = "no holder colors read"
         except Exception as exc:  # a bad film shouldn't lose the events; fall back to the tracker
-            film_error = f"{exc}"[:200]
+            film_error = f"can't read film ({type(exc).__name__})"
             for r in runs:
                 for k in ("lab", "dark", "stripes", "pix", "floor"):
                     r.pop(k, None)

@@ -180,7 +180,7 @@ def build_events(doc: dict, valley_jersey: str | None = None, opponent_jersey: s
             fg = [s for s in labeled if s["kind"] == "FG"]
             three_point = f"ran: {sum(s.get('points') is None for s in fg)} of {len(fg)} field goals without a takeoff"
         except Exception as exc:  # a bad film link shouldn't lose the shots; they stay 2s
-            three_point = f"failed: {exc}"[:200]
+            three_point = f"failed: {type(exc).__name__}"
             for s in labeled:
                 s.pop("points", None)
 
@@ -227,7 +227,7 @@ def build_events(doc: dict, valley_jersey: str | None = None, opponent_jersey: s
             if not possession_info.get("error"):
                 play_coverage = {"rebounds": "complete", "turnovers": "complete"}
         except Exception as exc:  # rebounds and turnovers failing shouldn't lose the shots
-            possession_info = {"error": f"{exc}"[:300]}
+            possession_info = {"error": f"possession failed ({type(exc).__name__})"}
         events.sort(key=lambda e: e["t"])
     return {
         "version": EVENTS_VERSION,

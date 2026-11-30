@@ -3,6 +3,7 @@
 """
 
 import sys
+import json
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -87,6 +88,15 @@ class ExtractionCoverageTest(unittest.TestCase):
         result = self.build(info={"method": "v2", "film_read": False, "film_error": "no film"})
         self.assertEqual(result["play_coverage"]["rebounds"], "complete")
 
+    def test_failed_possession_diagnostics_do_not_store_exception_payload(self):
+        private = "https://film.example/private.mp4?signature=synthetic-private-token"
+        result = self.build(error=f"Could not decode {private}\n/private/local/film.mp4")
+        serialized = json.dumps(result)
+        for secret in (private, "synthetic-private-token", "/private/local/film.mp4"):
+            self.assertNotIn(secret, serialized)
+        self.assertIn("RuntimeError", result["possession"]["error"])
+        self.assertEqual(result["play_coverage"]["rebounds"], "unavailable")
+
 
 class ShotClassificationFailureTest(unittest.TestCase):
     def build(self, classify):
@@ -128,6 +138,20 @@ class ShotClassificationFailureTest(unittest.TestCase):
         self.assertNotIn("points", self.labeled[0])
         self.assertEqual(self.possession_labeled, self.labeled)
         self.assertEqual(result["box_score"]["valley"]["pts"], 3)
+
+    def test_failed_classifier_diagnostics_do_not_store_exception_payload(self):
+        private = "https://film.example/private.mp4?signature=synthetic-private-token"
+
+        def fail(doc, labeled, video):
+            raise OSError(f"Cannot read {private}\n/private/local/film.mp4")
+
+        result = self.build(fail)
+        serialized = json.dumps(result)
+        for secret in (private, "synthetic-private-token", "/private/local/film.mp4"):
+            self.assertNotIn(secret, serialized)
+        self.assertIn("OSError", result["three_point"])
+        self.assertTrue(result["three_point"].startswith("failed:"))
+        self.assertEqual(result["events"][0]["shot_type"], "fg2")
 
     def test_real_classifier_partial_failure_is_rolled_back(self):
         import three_point
