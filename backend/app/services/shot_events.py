@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.models.game_upload import GameUpload
 from app.models.shot_event import ShotEvent
+from app.schemas.worker_events import WorkerEventsPayload
 
 CALL_FIELDS = ("made", "team", "shot_type", "player_number", "t")
 PLAY_FIELDS = ("team", "t")
@@ -111,12 +112,13 @@ def load_events(db: Session, upload: GameUpload, result: dict) -> int:
     kept exactly as is, since a rerun must never throw away their work; a group with only
     model drafts is replaced. So a rerun adds rebounds and turnovers to a film whose shots were
     reviewed before they existed. Returns how many events were stored."""
+    WorkerEventsPayload.model_validate(result)
     old = db.query(ShotEvent).filter(ShotEvent.upload_id == upload.id).all()
     old_shots = [e for e in old if e.type == SHOT]
     old_plays = [e for e in old if e.type != SHOT]
     keep_shots = any(e.status != "draft" for e in old_shots)
     keep_plays = any(e.status != "draft" for e in old_plays if e.type in PLAY_TYPES)
-    new = result.get("events", [])
+    new = result["events"]
     new_shots = [e for e in new if e.get("type", SHOT) == SHOT]
     new_plays = [e for e in new if e.get("type", SHOT) in PLAY_TYPES + HIDDEN_TYPES]
     old_info = dict(upload.events_info or {})

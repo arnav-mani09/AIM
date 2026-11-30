@@ -1,0 +1,120 @@
+import copy
+import unittest
+from unittest.mock import Mock, patch
+
+from tests.test_film_processing import ProcessingFixture
+from app.models import GameUpload, ShotEvent
+from app.services import shot_events
+
+
+class WorkerEventResultTest(ProcessingFixture):
+    def setUp(self):
+        super().setUp()
+        self.event = {"type": "shot", "t": 12.0, "team": "valley", "shot_type": "fg2",
+                      "made": True, "confidence": 0.8, "detail": {"court_x": 1, "court_y": 2}}
+        upload = self.db.get(GameUpload, self.upload_id)
+        shot_events.load_events(self.db, upload, {"events": [self.event]})
+        upload.events_status = "running"
+        upload.events_job_id = "current-call"
+        self.db.commit()
+        self.previous_id = self.db.query(ShotEvent).one().id
+
+    def collect(self, result):
+        with patch("app.services.film_processing.modal.FunctionCall.from_id") as from_id:
+            from_id.return_value.get.return_value = result
+            self.service().refresh_events(self.upload_id)
+        self.db.expire_all()
+        return self.db.get(GameUpload, self.upload_id)
+
+    def assert_rejected(self, result):
+        upload = self.collect(result)
+        self.assertEqual(upload.events_status, "error")
+        self.assertEqual(upload.events_error, "The event step returned invalid data. Please retry processing.")
+        self.assertIsNone(upload.events_job_id)
+        self.assertEqual(upload.events_url, "r2://aim-film/old.events.json")
+        self.assertEqual([(event.id, event.t, event.made) for event in self.db.query(ShotEvent)],
+                         [(self.previous_id, 12.0, True)])
+
+    def test_missing_events_does_not_erase_existing_drafts(self):
+        self.assert_rejected({"events_key": "current.events.json"})
+
+    def test_nonlist_events_fail_without_mutating_drafts(self):
+        self.assert_rejected({"events_key": "current.events.json", "events": {}})
+
+    def test_missing_transport_result_is_recorded_as_failed(self):
+        self.assert_rejected(None)
+
+    def test_invalid_later_event_does_not_partially_replace_drafts(self):
+        self.assert_rejected({"events_key": "current.events.json", "events": [self.event, {"t": 20}]})
+
+    def test_missing_result_key_does_not_mutate_drafts(self):
+        self.assert_rejected({"events": [self.event]})
+
+    def test_invalid_calls_cannot_be_published_as_ready(self):
+        variants = ({"t": float("nan")}, {"t": -1}, {"confidence": float("inf")},
+                    {"confidence": 1.1}, {"team": "unknown"}, {"shot_type": "unknown"},
+                    {"made": "false"}, {"type": "unknown"}, {"type": "oreb"}, {"t": True},
+                    {"detail": {"court_x": float("nan")}}, {"detail": []})
+        for change in variants:
+            with self.subTest(change=change):
+                self.db.rollback()
+                upload = self.db.get(GameUpload, self.upload_id)
+                upload.events_status = "running"
+                upload.events_job_id = "current-call"
+                self.db.commit()
+                self.assert_rejected({"events_key": "current.events.json",
+                                      "events": [{**self.event, **change}]})
+
+    def test_direct_loader_validates_before_staging_any_changes(self):
+        upload = self.db.get(GameUpload, self.upload_id)
+        previous_info = copy.deepcopy(upload.events_info)
+        with self.assertRaises(ValueError):
+            shot_events.load_events(self.db, upload, {"events": [self.event, {"t": 20}]})
+        self.assertEqual(list(self.db.deleted), [])
+        self.assertEqual(list(self.db.new), [])
+        self.assertEqual(upload.events_info, previous_info)
+
+    def test_successful_empty_result_remains_a_valid_zero(self):
+        upload = self.collect({"events_key": "current.events.json", "events": []})
+        self.assertEqual(upload.events_status, "done")
+        self.assertEqual(self.db.query(ShotEvent).count(), 0)
+
+    def test_valid_shots_plays_and_hidden_events_remain_compatible(self):
+        events = [self.event]
+        for kind in ("oreb", "dreb", "to", "ast", "stl"):
+            events.append({"type": kind, "t": 15, "team": "opponent", "shot_type": "none",
+                           "made": False, "confidence": 0.5})
+        upload = self.collect({"events_key": "current.events.json", "events": events})
+        self.assertEqual(upload.events_status, "done")
+        self.assertEqual(self.db.query(ShotEvent).count(), 6)
+
+    def test_legacy_shot_and_unused_play_fields_remain_compatible(self):
+        shot = {key: value for key, value in self.event.items() if key != "type"}
+        rebound = {"type": "oreb", "t": 15, "team": "opponent", "confidence": 0.5}
+        upload = self.collect({"events_key": "current.events.json", "events": [shot, rebound]})
+        self.assertEqual(upload.events_status, "done")
+        rows = self.db.query(ShotEvent).order_by(ShotEvent.t).all()
+        self.assertEqual([(row.type, row.shot_type, row.made) for row in rows],
+                         [("shot", "fg2", True), ("oreb", "none", False)])
+
+    def test_invalid_result_does_not_block_other_films_in_poll_batch(self):
+        current = self.db.get(GameUpload, self.upload_id)
+        second = GameUpload(team_id=current.team_id, title="Second film", storage_url="r2://aim-film/second.mp4",
+                            status="ready", events_status="running", events_job_id="second-call")
+        self.db.add(second)
+        self.db.commit()
+        second_id = second.id
+        results = {"current-call": {"events_key": "invalid.events.json", "events": [None]},
+                   "second-call": {"events_key": "second.events.json", "events": [self.event]}}
+        with patch("app.services.film_import.refresh_pending_imports"), patch(
+                "app.services.film_processing.modal.FunctionCall.from_id") as from_id:
+            from_id.side_effect = lambda job_id: Mock(get=Mock(return_value=results[job_id]))
+            self.service().refresh_pending()
+        self.db.expire_all()
+        self.assertEqual(self.db.get(GameUpload, self.upload_id).events_status, "error")
+        self.assertEqual(self.db.get(GameUpload, second_id).events_status, "done")
+        self.assertEqual(self.db.query(ShotEvent).filter(ShotEvent.upload_id == second_id).count(), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

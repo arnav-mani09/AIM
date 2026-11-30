@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.config import deployment_environment, get_settings
 from app.models.film_segment import FilmSegment
 from app.models.game_upload import GameUpload
+from app.schemas.worker_events import WorkerEventsResult
 from app.services import storage
 from app.services.shot_events import load_events
 
@@ -256,6 +257,14 @@ class FilmProcessingService:
             sentry_sdk.capture_exception(exc)
             upload.events_status = "error"
             upload.events_error = str(exc)[:1000] or exc.__class__.__name__
+            upload.events_job_id = None
+            self.db.commit()
+            return
+        try:
+            WorkerEventsResult.model_validate(result)
+        except ValueError:
+            upload.events_status = "error"
+            upload.events_error = "The event step returned invalid data. Please retry processing."
             upload.events_job_id = None
             self.db.commit()
             return
