@@ -1,3 +1,5 @@
+import hashlib
+import json
 import math
 import re
 from pathlib import Path
@@ -8,7 +10,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
-from sqlalchemy import or_
+from sqlalchemy import or_, update
 from sqlalchemy.orm import Session
 
 from app.api import deps
@@ -16,6 +18,7 @@ from app.core.config import get_settings
 from app.db.session import SessionLocal
 from app.models.game_upload import GameUpload
 from app.models.game import Game
+from app.models.team import Team
 from app.models.film_segment import FilmSegment
 from app.models.clip import Clip
 from app.schemas.game_upload import (
@@ -228,6 +231,37 @@ def start_film_upload(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Film must be an MP4 or MOV video")
     if payload.size_bytes > MAX_FILM_BYTES:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Film must be 5 GB or smaller")
+    request_info = None
+    if payload.client_request_id is not None:
+        request_info = {
+            "id": str(payload.client_request_id),
+            "sha256": hashlib.sha256(json.dumps(
+                payload.model_dump(mode="json", exclude={"client_request_id"}),
+                sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+            ).encode("utf-8")).hexdigest(),
+        }
+        locked = db.execute(
+            update(Team).where(Team.id == team_id).values(name=Team.name),
+            execution_options={"synchronize_session": False},
+        )
+        if locked.rowcount != 1:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Team not found")
+        if payload.game_id is not None:
+            _get_game(db, team_id, payload.game_id)
+        existing = db.query(GameUpload).filter(
+            GameUpload.team_id == team_id,
+            GameUpload.uploaded_by_id == current_user.id,
+            GameUpload.events_info["film_upload_request"]["id"].as_string() == request_info["id"],
+        ).populate_existing().first()
+        if existing is not None:
+            if existing.events_info["film_upload_request"].get("sha256") != request_info["sha256"]:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                                    detail="client_request_id was already used for a different film upload")
+            return FilmUploadStarted(
+                upload=existing,
+                part_size=FILM_PART_BYTES,
+                part_count=math.ceil(existing.size_bytes / FILM_PART_BYTES),
+            )
     game = _get_game(db, team_id, payload.game_id) if payload.game_id is not None else find_game_for_upload(
         db, payload.title, payload.notes, team_id=team_id,
     )
@@ -250,6 +284,7 @@ def start_film_upload(
         game_id=game.id if game else None,
         valley_jersey=payload.valley_jersey,
         opponent_jersey=payload.opponent_jersey,
+        events_info={"film_upload_request": request_info} if request_info is not None else None,
     )
     db.add(upload)
     db.commit()

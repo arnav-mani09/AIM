@@ -256,6 +256,7 @@ export function startFilmUpload(
     filename: string;
     content_type: string;
     size_bytes: number;
+    client_request_id?: string | null;
     valley_jersey?: string | null;
     opponent_jersey?: string | null;
   }

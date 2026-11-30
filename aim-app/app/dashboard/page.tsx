@@ -113,6 +113,7 @@ function Dashboard() {
     teamId: number;
     valleyJersey: string | null;
     opponentJersey: string | null;
+    clientRequestId: string;
     session: FilmUploadSession | null;
   } | null>(null);
   const filmAbortRef = useRef<AbortController | null>(null);
@@ -253,6 +254,7 @@ function Dashboard() {
         notes: job.notes,
         valleyJersey: job.valleyJersey,
         opponentJersey: job.opponentJersey,
+        clientRequestId: job.clientRequestId,
         resume: job.session,
         signal: controller.signal,
         onSession: (session) => setPendingFilm((prev) => (prev ? { ...prev, session } : prev)),
@@ -350,6 +352,12 @@ function Dashboard() {
       setFilmFeedback(problem);
       return;
     }
+    if (typeof crypto.randomUUID !== "function") {
+      setFilmStatus("error");
+      setFilmFeedback("Use a secure connection in a current browser to upload film safely.");
+      return;
+    }
+    const clientRequestId = crypto.randomUUID();
     setFilmProgress({ uploaded: 0, total: file.size });
     const uploaded = await runFilmUpload({
       file,
@@ -358,6 +366,7 @@ function Dashboard() {
       teamId: filmTeamId,
       valleyJersey: (formData.get("valley_jersey") as string | null) || null,
       opponentJersey: (formData.get("opponent_jersey") as string | null) || null,
+      clientRequestId,
       session: null,
     });
     if (uploaded && formElement.isConnected) formElement.reset();

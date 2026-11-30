@@ -29,6 +29,7 @@ export type FilmUploadOptions = {
   title: string;
   notes?: string | null;
   gameId?: number | null;
+  clientRequestId?: string | null;
   /** Jersey color names, so AIM knows which team is yours. */
   valleyJersey?: string | null;
   opponentJersey?: string | null;
@@ -49,6 +50,7 @@ export class FilmUploadError extends Error {
 export async function uploadFilm(options: FilmUploadOptions): Promise<GameUploadRecord> {
   const { token, teamId, file, signal } = options;
   let session = options.resume ?? null;
+  let startedUpload: GameUploadRecord | undefined;
   try {
     throwIfAborted(signal);
     if (!session) {
@@ -59,6 +61,7 @@ export async function uploadFilm(options: FilmUploadOptions): Promise<GameUpload
         filename: file.name,
         content_type: file.type || "video/mp4",
         size_bytes: file.size,
+        client_request_id: options.clientRequestId ?? null,
         valley_jersey: options.valleyJersey ?? null,
         opponent_jersey: options.opponentJersey ?? null,
       });
@@ -67,6 +70,7 @@ export async function uploadFilm(options: FilmUploadOptions): Promise<GameUpload
         partSize: started.part_size,
         partCount: started.part_count,
       };
+      startedUpload = started.upload;
     }
     options.onSession?.(session);
     throwIfAborted(signal);
@@ -81,8 +85,8 @@ export async function uploadFilm(options: FilmUploadOptions): Promise<GameUpload
     ) {
       throw new Error("Upload session does not match this file.");
     }
-    if (options.resume) {
-      const upload = await fetchGameUpload(token, teamId, active.uploadId);
+    {
+      const upload = startedUpload ?? await fetchGameUpload(token, teamId, active.uploadId);
       throwIfAborted(signal);
       if (upload.size_bytes != null && upload.size_bytes !== file.size) {
         throw new Error("Upload session does not match this file.");

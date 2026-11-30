@@ -1,5 +1,6 @@
 from datetime import datetime
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, Field, SecretStr
 
@@ -32,6 +33,7 @@ class GameUploadRead(BaseModel):
 
 
 class FilmUploadStart(BaseModel):
+  client_request_id: UUID | None = None
   title: str = Field(min_length=1, max_length=200)
   notes: str | None = None
   game_id: int | None = None

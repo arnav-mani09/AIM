@@ -94,3 +94,30 @@ timeout for every connection. Browser suspension/background timer throttling
 can delay it. Metadata API requests do not gain deadlines or transport
 cancellation here, and sessions still do not survive reloads. No file-content
 fingerprint or general same-sized-file identity guarantee is introduced.
+
+## Lost upload-creation responses
+
+The dashboard generates a secure UUID once per new file job and sends it as
+`client_request_id` when starting multipart upload. Resume retains that identity
+even if the first creation response never arrived and no upload session ID was
+received. With the replay-aware backend deployed, repeating the same validated
+payload returns the existing upload instead of creating another film. Changing
+the payload for that identity is rejected rather than silently creating a new one.
+
+The client reconciles creation responses just like resumed status reads: it
+validates file size and part geometry, skips part operations when the upload is
+already processing, ready or errored, and rejects unsupported states. A processing
+error does not ask the coach to upload the same bytes again. UUID generation must
+be available in the browser's secure context; otherwise intake shows an error
+before starting a transfer.
+
+All 53 local upload/API/dashboard harness checks pass, including a failed creation
+followed by Resume that generates only one identity. TypeScript, targeted ESLint
+and a production build are also checked. This remains offline verification, not
+a live browser/R2 concurrency claim. The backend contract and transactional limits
+are documented in `upload-creation-replay.md`.
+
+Deploy the replay-aware backend before relying on this behavior: older backends
+may ignore the optional key. No automatic creation-request retry or timeout was
+added. A deliberate new upload uses a new key; identities still do not survive
+page reloads, and cancellation/deletion does not create a durable replay tombstone.

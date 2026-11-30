@@ -149,6 +149,8 @@ def load_events(db: Session, upload: GameUpload, result: dict) -> int:
     else:
         info["possession"] = result.get("possession")
         info["play_coverage"] = play_coverage(GameUpload(events_info=result), new_plays)
+    if "film_upload_request" in old_info:
+        info["film_upload_request"] = old_info["film_upload_request"]
     upload.events_info = info
     return stored
 
