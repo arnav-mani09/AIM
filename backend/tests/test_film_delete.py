@@ -121,10 +121,12 @@ class FilmDeleteTest(unittest.TestCase):
     def test_real_cancel_service_keeps_best_effort_failure_contract(self):
         self.cancel_patch.stop()
         failure = RuntimeError("Modal unavailable")
-        with patch("app.services.film_processing.modal.FunctionCall.from_id", side_effect=failure) as from_id:
+        with patch("app.services.film_processing.modal.FunctionCall.from_id", side_effect=failure) as from_id, \
+                patch("app.services.film_processing.sentry_sdk.capture_message") as messages:
             self.assertEqual(self.delete_film().status_code, 204)
         self.assertEqual(from_id.call_args_list, [call("processing"), call("detection"), call("events")])
-        self.assertEqual(self.capture.call_count, 3)
+        self.capture.assert_not_called()
+        self.assertEqual(messages.call_args_list, [call("[FILM] Worker cancellation failed (RuntimeError)", level="error")] * 3)
         self.assert_upload_exists(False)
 
     def test_real_cancel_service_requests_container_termination(self):

@@ -118,7 +118,7 @@ class EventLaunchTest(ProcessingFixture):
         self.service().start_events(self.upload_id)
         upload = self.db.get(GameUpload, self.upload_id)
         self.assertEqual(upload.events_status, "error")
-        self.assertIn("worker unavailable", upload.events_error)
+        self.assertEqual(upload.events_error, "Could not start the event step. Please retry processing.")
         self.function.spawn.side_effect = None
         self.service().start_events(self.upload_id)
         self.assertEqual(upload.events_status, "running")

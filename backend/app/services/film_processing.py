@@ -29,6 +29,14 @@ DETECTION_STUCK_AFTER = timedelta(minutes=100)
 EVENTS_STUCK_AFTER = timedelta(minutes=30)
 
 
+def _report_failure(operation: str, exc: Exception, upload_id: int | None = None) -> None:
+    message = f"[FILM] {operation} failed ({type(exc).__name__})"
+    if upload_id is not None:
+        message += f" for upload {upload_id}"
+    print(message)
+    sentry_sdk.capture_message(message, level="error")
+
+
 class FilmProcessingService:
     """Turns a finished upload into playable, segmented film.
 
@@ -69,8 +77,7 @@ class FilmProcessingService:
             make_proxy = modal.Function.from_name(self.settings.modal_film_app, "make_proxy")
             call = make_proxy.spawn(key, environment=deployment_environment())
         except Exception as exc:  # Modal down or not configured: keep film usable without a proxy.
-            print(f"[FILM] Could not start the Modal worker for upload {upload.id}: {exc}")
-            sentry_sdk.capture_exception(exc)
+            _report_failure("Proxy dispatch", exc, upload.id)
             self.process_without_worker(upload.id)
             return
         upload.status = "processing"
@@ -101,10 +108,9 @@ class FilmProcessingService:
                 self.db.rollback()
             return
         except Exception as exc:
-            print(f"[FILM] Worker failed for upload {upload.id}: {exc}")
-            sentry_sdk.capture_exception(exc)
+            _report_failure("Proxy collection", exc, upload.id)
             upload.status = "error"
-            upload.processing_error = str(exc)[:1000] or exc.__class__.__name__
+            upload.processing_error = "Film processing failed. Please retry processing."
             upload.processing_job_id = None
             self.db.commit()
             return
@@ -159,10 +165,9 @@ class FilmProcessingService:
             detect = modal.Function.from_name(self.settings.modal_film_app, "detect_players")
             call = detect.spawn(key, environment=deployment_environment())
         except Exception as exc:
-            print(f"[DETECT] Could not start detection for upload {upload.id}: {exc}")
-            sentry_sdk.capture_exception(exc)
+            _report_failure("Detection dispatch", exc, upload.id)
             upload.detection_status = "error"
-            upload.detection_error = f"Could not start detection: {exc}"[:1000]
+            upload.detection_error = "Could not start player detection. Please retry processing."
             self.db.commit()
             return
         upload.detection_status = "running"
@@ -204,10 +209,9 @@ class FilmProcessingService:
                 self.db.rollback()
             return
         except Exception as exc:
-            print(f"[DETECT] Detection failed for upload {upload.id}: {exc}")
-            sentry_sdk.capture_exception(exc)
+            _report_failure("Detection collection", exc, upload.id)
             upload.detection_status = "error"
-            upload.detection_error = str(exc)[:1000] or exc.__class__.__name__
+            upload.detection_error = "Player detection failed. Please retry processing."
             upload.detection_job_id = None
             self.db.commit()
             return
@@ -255,10 +259,9 @@ class FilmProcessingService:
             call = make_events.spawn(key, upload.valley_jersey, upload.opponent_jersey,
                                      environment=deployment_environment())
         except Exception as exc:
-            print(f"[EVENTS] Could not start the event step for upload {upload.id}: {exc}")
-            sentry_sdk.capture_exception(exc)
+            _report_failure("Event dispatch", exc, upload.id)
             upload.events_status = "error"
-            upload.events_error = f"Could not start the event step: {exc}"[:1000]
+            upload.events_error = "Could not start the event step. Please retry processing."
             self.db.commit()
             return
         upload.events_status = "running"
@@ -294,10 +297,9 @@ class FilmProcessingService:
                 self.db.rollback()
             return
         except Exception as exc:
-            print(f"[EVENTS] Event step failed for upload {upload.id}: {exc}")
-            sentry_sdk.capture_exception(exc)
+            _report_failure("Event collection", exc, upload.id)
             upload.events_status = "error"
-            upload.events_error = str(exc)[:1000] or exc.__class__.__name__
+            upload.events_error = "The event step failed. Please retry processing."
             upload.events_job_id = None
             self.db.commit()
             return
@@ -324,8 +326,7 @@ class FilmProcessingService:
         try:
             modal.FunctionCall.from_id(job_id).cancel(terminate_containers=True)
         except Exception as exc:
-            print(f"[FILM] Could not cancel job {job_id}: {exc}")
-            sentry_sdk.capture_exception(exc)
+            _report_failure("Worker cancellation", exc)
 
     def _give_up_or_retry(self, upload: GameUpload) -> None:
         print(f"[FILM] Job {upload.processing_job_id} for upload {upload.id} is stuck; cancelling")
@@ -427,9 +428,9 @@ class FilmProcessingService:
                         )
                     )
             upload.status = "ready"
-        except Exception as exc:
+        except Exception:
             upload.status = "error"
-            upload.processing_error = str(exc)[:1000]
+            upload.processing_error = "Could not finalize film processing. Please retry processing."
             raise
         finally:
             self.db.commit()
@@ -458,7 +459,7 @@ class FilmProcessingService:
             response.raise_for_status()
             data = response.json()
         except (httpx.HTTPError, ValueError) as exc:
-            print(f"[FILM] Model gateway failed: {exc}")
+            _report_failure("Model gateway", exc, upload.id)
             return []
         segments = data.get("segments", [])
         normalized = []
@@ -509,7 +510,7 @@ class FilmProcessingService:
             print("[FILM] ffprobe is not installed; duration unknown")
             return None
         except (subprocess.SubprocessError, ValueError) as exc:
-            print(f"[FILM] ffprobe failed: {exc}")
+            _report_failure("Duration probe", exc)
             return None
 
     def _suggest_segments(self, duration: float) -> List[dict]:
