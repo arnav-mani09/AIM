@@ -36,3 +36,24 @@ that an object contains the correct frames, hashes, or predictions, enforce an
 approved model version, prevent same-key overwrites, or distinguish concurrent
 attempts writing the same artifact. No basketball accuracy gain or live Modal/R2
 verification is claimed.
+
+## Event-analysis source film
+
+Event dispatch also supplies the exact original film key from the refreshed
+upload as the worker's existing `film_key` keyword argument. The worker no longer
+needs filename discovery for normal backend-dispatched jobs. An unavailable
+original download still follows the worker's no-film path, rather than silently
+substituting a different movie.
+
+When a result reports a non-null `film_key`, collection requires exact equality
+with the upload's original or owned playback-proxy reference. This preserves
+compatibility with older jobs that used the proxy while rejecting an unrelated
+source before event replacement. Missing/null film keys remain compatible with
+legacy or no-film results; they do not certify source identity or classification
+accuracy. Legacy records without a resolvable original source can still use the
+worker's constrained discovery fallback.
+
+Three regressions first reproduced missing exact-source dispatch, stale source
+dispatch, and acceptance of events reporting another film. Additional controls
+cover original, proxy, null and omitted source reports. No file contents, hashes,
+remote deployment, or basketball accuracy were verified by these checks.

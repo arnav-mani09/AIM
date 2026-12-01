@@ -323,16 +323,47 @@ VIDEO_EXTENSIONS = (".mp4", ".mov", ".m4v", ".mkv", ".avi")
 
 
 def _find_film(r2, bucket: str, tracks_key: str) -> str | None:
-    """The film the tracks came from: tracks are <stem>.tracks-<model>.json.gz next to <stem>.<ext>.
-    Prefer the original (the frame size the tracks and the jersey vote were made at), then the
-    720p playback copy."""
-    stem = tracks_key.split(".tracks-")[0]
-    keys = [o["Key"] for o in r2.list_objects_v2(Bucket=bucket, Prefix=stem + ".").get("Contents", [])]
-    originals = [k for k in keys if k.lower().endswith(VIDEO_EXTENSIONS) and ".proxy-" not in k]
-    if originals:
-        return originals[0]
+    """Find a unique exact-stem original, else its exact 720p proxy.
+    Accept modern .tracks-<model>.json.gz and legacy .tracks.json suffixes only.
+    Ambiguous originals or incomplete listings must not select a film or proxy."""
+    if tracks_key.endswith(".tracks.json"):
+        stem = tracks_key[:-len(".tracks.json")]
+    elif tracks_key.endswith(".json.gz"):
+        stem, marker, model = tracks_key[:-len(".json.gz")].rpartition(".tracks-")
+        if not marker or not model or "/" in model:
+            return None
+    else:
+        return None
+    if not stem or stem.endswith("/"):
+        return None
+
+    originals = set()
     proxy = f"{stem}.proxy-720p.mp4"
-    return proxy if proxy in keys else None
+    proxy_found = False
+    request = {"Bucket": bucket, "Prefix": stem + "."}
+    tokens = set()
+    while True:
+        page = r2.list_objects_v2(**request)
+        for entry in page.get("Contents", []):
+            key = entry["Key"]
+            source_stem, extension = os.path.splitext(key)
+            if source_stem == stem and extension.lower() in VIDEO_EXTENSIONS:
+                originals.add(key)
+            if key == proxy:
+                proxy_found = True
+        if not page.get("IsTruncated"):
+            break
+        token = page.get("NextContinuationToken")
+        if not token or token in tokens:
+            return None
+        tokens.add(token)
+        request["ContinuationToken"] = token
+
+    if len(originals) == 1:
+        return next(iter(originals))
+    if originals:
+        return None
+    return proxy if proxy_found else None
 
 
 def _make_events(tracks_key: str, valley_jersey: str | None, opponent_jersey: str | None,

@@ -208,7 +208,8 @@ class WorkerProcessingResultTest(ProcessingFixture):
         self.assertEqual(self.db.get(GameUpload, self.upload_id).detection_status, "error")
         self.assertEqual(self.db.get(GameUpload, second_id).detection_status, "done")
         self.assertEqual(self.db.get(GameUpload, second_id).events_status, "running")
-        self.function.spawn.assert_called_once_with("second.tracks-test-model.json.gz", None, None, environment="development")
+        self.function.spawn.assert_called_once_with("second.tracks-test-model.json.gz", None, None,
+                                                    film_key="second.mp4", environment="development")
 
     def test_current_worker_function_bodies_emit_compatible_results(self):
         source = Path(__file__).resolve().parents[2] / "worker/film_worker.py"

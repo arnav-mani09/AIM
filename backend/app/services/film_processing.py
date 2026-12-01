@@ -257,6 +257,7 @@ class FilmProcessingService:
         try:
             make_events = modal.Function.from_name(self.settings.modal_film_app, "make_events")
             call = make_events.spawn(key, upload.valley_jersey, upload.opponent_jersey,
+                                     film_key=storage.key_from_storage_url(upload.storage_url),
                                      environment=deployment_environment())
         except Exception as exc:
             _report_failure("Event dispatch", exc, upload.id)
@@ -305,7 +306,13 @@ class FilmProcessingService:
             return
         try:
             validated = WorkerEventsResult.model_validate(
-                result, context={"tracks_key": storage.key_from_storage_url(upload.tracks_url)},
+                result, context={
+                    "tracks_key": storage.key_from_storage_url(upload.tracks_url),
+                    "film_keys": {
+                        key for reference in (upload.storage_url, upload.proxy_url)
+                        if (key := storage.key_from_storage_url(reference)) is not None
+                    },
+                },
             )
             for event in validated.events:
                 validate_event_time(upload, event.t)

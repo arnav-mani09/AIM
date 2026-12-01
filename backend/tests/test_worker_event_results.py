@@ -57,6 +57,28 @@ class WorkerEventResultTest(ProcessingFixture):
         self.db.commit()
         self.assert_rejected({"events_key": "game.tracks.events.json", "events": [self.event]})
 
+    def test_wrong_source_film_cannot_replace_existing_events(self):
+        self.assert_rejected({"events_key": "game.tracks.events.json", "film_key": "foreign.mp4",
+                              "events": [self.event]})
+
+    def test_original_source_film_remains_compatible(self):
+        upload = self.collect({"events_key": "game.tracks.events.json", "film_key": "game.mp4",
+                               "events": [self.event]})
+        self.assertEqual(upload.events_status, "done")
+
+    def test_owned_proxy_source_remains_compatible(self):
+        upload = self.db.get(GameUpload, self.upload_id)
+        upload.proxy_url = "r2://aim-film/game.proxy-720p.mp4"
+        self.db.commit()
+        result = self.collect({"events_key": "game.tracks.events.json", "film_key": "game.proxy-720p.mp4",
+                               "events": [self.event]})
+        self.assertEqual(result.events_status, "done")
+
+    def test_no_film_result_remains_compatible(self):
+        upload = self.collect({"events_key": "game.tracks.events.json", "film_key": None,
+                               "events": [self.event]})
+        self.assertEqual(upload.events_status, "done")
+
     def test_compressed_and_legacy_tracks_contracts_remain_compatible(self):
         for tracks, events in (("team/game.tracks-v2.json.gz", "team/game.tracks-v2.events.json"),
                                ("team/game.tracks.json", "team/game.tracks.events.json")):

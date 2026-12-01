@@ -63,12 +63,30 @@ class ProcessingFixture(unittest.TestCase):
 
 
 class EventLaunchTest(ProcessingFixture):
+    def test_event_dispatch_passes_exact_original_film(self):
+        upload = self.db.get(GameUpload, self.upload_id)
+        upload.storage_url = "r2://aim-film/teams/9/game.source.MOV"
+        upload.proxy_url = "r2://aim-film/teams/9/game.source.proxy-720p.mp4"
+        self.db.commit()
+        self.service().start_events(self.upload_id)
+        self.assertEqual(self.function.spawn.call_args.kwargs.get("film_key"), "teams/9/game.source.MOV")
+
+    def test_event_dispatch_uses_refreshed_source_film(self):
+        cached = self.db.get(GameUpload, self.upload_id)
+        self.db.refresh(cached)
+        with self.Session() as other:
+            current = other.get(GameUpload, self.upload_id)
+            current.storage_url = "r2://aim-film/teams/9/current.mp4"
+            other.commit()
+        self.service().start_events(self.upload_id)
+        self.assertEqual(self.function.spawn.call_args.kwargs.get("film_key"), "teams/9/current.mp4")
+
     def test_repeated_start_retains_original_job(self):
         self.service().start_events(self.upload_id)
         started = self.db.get(GameUpload, self.upload_id).events_started_at
         self.service().start_events(self.upload_id)
         self.function.spawn.assert_called_once_with(
-            "game.tracks.json", "white", "blue", environment="development",
+            "game.tracks.json", "white", "blue", film_key="game.mp4", environment="development",
         )
         upload = self.db.get(GameUpload, self.upload_id)
         self.assertEqual(upload.events_job_id, "new-call")
@@ -516,7 +534,8 @@ class DetectionLaunchTest(ProcessingFixture):
                 "app.services.film_processing.modal.FunctionCall.from_id") as from_id:
             from_id.return_value.get.side_effect = TimeoutError()
             self.service().refresh_pending()
-        self.function.spawn.assert_called_once_with("game.tracks-test-model.json.gz", "white", "blue", environment="development")
+        self.function.spawn.assert_called_once_with("game.tracks-test-model.json.gz", "white", "blue",
+                                                    film_key="game.mp4", environment="development")
         self.assertEqual(self.db.get(GameUpload, self.upload_id).events_status, "running")
 
     def test_polling_does_not_backfill_legacy_or_retry_failed_detection(self):

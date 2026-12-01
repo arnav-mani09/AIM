@@ -35,6 +35,7 @@ class WorkerEventsPayload(BaseModel):
 
 class WorkerEventsResult(WorkerEventsPayload):
     events_key: str = Field(strict=True, min_length=1)
+    film_key: str | None = Field(default=None, strict=True, min_length=1)
 
     @model_validator(mode="after")
     def source_artifact(self, info: ValidationInfo):
@@ -45,4 +46,6 @@ class WorkerEventsResult(WorkerEventsPayload):
             stem = tracks_key[:-len(".json.gz")] if tracks_key.endswith(".json.gz") else tracks_key.rsplit(".", 1)[0]
             if self.events_key != f"{stem}.events.json":
                 raise ValueError("Event artifact does not match source tracks")
+            if self.film_key is not None and self.film_key not in info.context.get("film_keys", ()):
+                raise ValueError("Event source film does not match upload")
         return self
