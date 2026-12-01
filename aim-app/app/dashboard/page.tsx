@@ -21,11 +21,10 @@ import {
   joinTeam,
   TeamInvite,
   TeamMembership,
-  abortFilmUpload,
   importGameFilm,
 } from "@/lib/teamApi";
 import { formatLocalDateTime } from "@/lib/dateTime";
-import { FilmUploadError, FilmUploadSession, uploadFilm } from "@/lib/filmUpload";
+import { FilmUploadError, FilmUploadSession, cancelFilmUpload, uploadFilm } from "@/lib/filmUpload";
 import ChatPanel from "@/components/ChatPanel";
 import { SeasonView } from "@/components/SeasonView";
 import { ScoutingView } from "@/components/ScoutingView";
@@ -228,14 +227,14 @@ function Dashboard() {
   );
 
   useEffect(() => {
-    if (filmStatus !== "loading") return;
+    if (filmStatus !== "loading" && !pendingFilm) return;
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [filmStatus]);
+  }, [filmStatus, pendingFilm]);
 
   const runFilmUpload = async (job: NonNullable<typeof pendingFilm>): Promise<boolean> => {
     if (!authToken || filmSubmitLock.current) return false;
@@ -385,14 +384,38 @@ function Dashboard() {
     filmSubmitLock.current = true;
     setFilmCancelling(true);
     try {
-      if (job.session) await abortFilmUpload(authToken, job.teamId, job.session.uploadId);
+      const result = await cancelFilmUpload({
+        token: authToken,
+        teamId: job.teamId,
+        file: job.file,
+        title: job.title,
+        notes: job.notes,
+        valleyJersey: job.valleyJersey,
+        opponentJersey: job.opponentJersey,
+        clientRequestId: job.clientRequestId,
+        resume: job.session,
+        onSession: (session) => setPendingFilm((prev) => (prev ? { ...prev, session } : prev)),
+      });
       setPendingFilm(null);
       setFilmProgress(null);
-      setFilmStatus("idle");
-      setFilmFeedback("Upload cancelled.");
-      if (job.session) setFilmList((prev) => prev.filter((item) => item.id !== job.session?.uploadId));
+      if (result.status === "cancelled") {
+        setFilmStatus("idle");
+        setFilmFeedback("Upload cancelled.");
+        setFilmList((prev) => prev.filter((item) => item.id !== result.uploadId));
+      } else {
+        const upload = result.upload;
+        setFilmList((prev) => [upload, ...(filmListTeamId === job.teamId ? prev : []).filter((item) => item.id !== upload.id)]);
+        setFilmListTeamId(job.teamId);
+        setFilmStatus(upload.status === "error" ? "error" : "success");
+        setFilmFeedback(upload.status === "error"
+          ? "Your film was already received and has been kept in your library, but processing needs attention. You do not need to upload it again."
+          : "Your film was already received and has been kept in your library. Delete it there if you no longer need it.");
+      }
       setFilmRefreshTick((value) => value + 1);
-    } catch {
+    } catch (error) {
+      if (error instanceof FilmUploadError && error.session) {
+        setPendingFilm((prev) => (prev ? { ...prev, session: error.session } : prev));
+      }
       setFilmStatus("error");
       setFilmFeedback("Cancellation could not be confirmed. Your upload has been kept. Retry Cancel, or choose Resume to check its current status without starting another upload.");
     } finally {

@@ -1,6 +1,7 @@
 import {
   type GameUploadRecord,
   TeamApiError,
+  abortFilmUpload,
   completeFilmUpload,
   fetchGameUpload,
   listFilmUploadParts,
@@ -47,6 +48,80 @@ export class FilmUploadError extends Error {
   }
 }
 
+export type FilmUploadCancellation =
+  | { status: "cancelled"; uploadId: number }
+  | { status: "received"; upload: GameUploadRecord };
+
+async function startSession(options: FilmUploadOptions) {
+  const started = await startFilmUpload(options.token, options.teamId, {
+    title: options.title,
+    notes: options.notes ?? null,
+    game_id: options.gameId ?? null,
+    filename: options.file.name,
+    content_type: options.file.type || "video/mp4",
+    size_bytes: options.file.size,
+    client_request_id: options.clientRequestId ?? null,
+    valley_jersey: options.valleyJersey ?? null,
+    opponent_jersey: options.opponentJersey ?? null,
+  });
+  return {
+    upload: started.upload,
+    session: { uploadId: started.upload.id, partSize: started.part_size, partCount: started.part_count },
+  };
+}
+
+function isReceived(upload: GameUploadRecord) {
+  return ["processing", "ready", "error"].includes(upload.status);
+}
+
+function isMissingUpload(error: unknown) {
+  return error instanceof TeamApiError && error.status === 404 && error.message === "Upload not found";
+}
+
+export async function cancelFilmUpload(
+  options: Omit<FilmUploadOptions, "onProgress" | "signal">
+): Promise<FilmUploadCancellation> {
+  let session = options.resume ?? null;
+  try {
+    let upload: GameUploadRecord;
+    if (!session) {
+      if (!options.clientRequestId) throw new Error("Cannot reconcile this upload without its original request ID.");
+      const started = await startSession(options);
+      session = started.session;
+      options.onSession?.(session);
+      upload = started.upload;
+    } else {
+      try {
+        upload = await fetchGameUpload(options.token, options.teamId, session.uploadId);
+      } catch (error) {
+        if (isMissingUpload(error)) {
+          return { status: "cancelled", uploadId: session.uploadId };
+        }
+        throw error;
+      }
+    }
+    if (isReceived(upload)) return { status: "received", upload };
+    if (upload.status !== "uploading") throw new Error("This film is not an unfinished upload.");
+    try {
+      await abortFilmUpload(options.token, options.teamId, session.uploadId);
+    } catch (error) {
+      try {
+        const current = await fetchGameUpload(options.token, options.teamId, session.uploadId);
+        if (isReceived(current)) return { status: "received", upload: current };
+      } catch (reconciliationError) {
+        if (isMissingUpload(reconciliationError)) {
+          return { status: "cancelled", uploadId: session.uploadId };
+        }
+      }
+      throw error;
+    }
+    return { status: "cancelled", uploadId: session.uploadId };
+  } catch (error) {
+    if (error instanceof FilmUploadError) throw error;
+    throw new FilmUploadError(error instanceof Error ? error.message : "Cancellation could not be confirmed.", session);
+  }
+}
+
 export async function uploadFilm(options: FilmUploadOptions): Promise<GameUploadRecord> {
   const { token, teamId, file, signal } = options;
   let session = options.resume ?? null;
@@ -54,22 +129,8 @@ export async function uploadFilm(options: FilmUploadOptions): Promise<GameUpload
   try {
     throwIfAborted(signal);
     if (!session) {
-      const started = await startFilmUpload(token, teamId, {
-        title: options.title,
-        notes: options.notes ?? null,
-        game_id: options.gameId ?? null,
-        filename: file.name,
-        content_type: file.type || "video/mp4",
-        size_bytes: file.size,
-        client_request_id: options.clientRequestId ?? null,
-        valley_jersey: options.valleyJersey ?? null,
-        opponent_jersey: options.opponentJersey ?? null,
-      });
-      session = {
-        uploadId: started.upload.id,
-        partSize: started.part_size,
-        partCount: started.part_count,
-      };
+      const started = await startSession(options);
+      session = started.session;
       startedUpload = started.upload;
     }
     options.onSession?.(session);
@@ -91,7 +152,7 @@ export async function uploadFilm(options: FilmUploadOptions): Promise<GameUpload
       if (upload.size_bytes != null && upload.size_bytes !== file.size) {
         throw new Error("Upload session does not match this file.");
       }
-      if (["processing", "ready", "error"].includes(upload.status)) {
+      if (isReceived(upload)) {
         options.onProgress?.(file.size, file.size);
         return upload;
       }

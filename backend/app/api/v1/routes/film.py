@@ -11,6 +11,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from sqlalchemy import or_, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api import deps
@@ -386,13 +387,38 @@ def abort_film_upload(
     db: Session = Depends(deps.get_db_session),
     _membership=Depends(deps.require_team_membership),
 ):
-    upload, key = _get_upload_in_progress(db, team_id, upload_id)
+    upload = _get_upload(db, team_id, upload_id, for_update=True)
+    key = storage.key_from_storage_url(upload.storage_url)
+    if upload.status != "uploading" or not upload.storage_upload_id or not key:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Upload is not in progress")
     try:
-        storage.abort_multipart_upload(key, upload.storage_upload_id)
-    except (BotoCoreError, ClientError) as exc:
+        try:
+            storage.abort_multipart_upload(key, upload.storage_upload_id)
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") != "NoSuchUpload":
+                raise
+            try:
+                storage.object_size(key)
+            except ClientError as head_exc:
+                if head_exc.response.get("Error", {}).get("Code") not in {"404", "NoSuchKey", "NotFound"}:
+                    raise
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Film object already exists; complete the upload to reconcile its state.",
+                ) from None
+    except (BotoCoreError, ClientError, storage.StorageNotConfigured) as exc:
         raise _storage_error(exc) from exc
-    db.delete(upload)
-    db.commit()
+    try:
+        db.delete(upload)
+        db.commit()
+    except SQLAlchemyError as exc:
+        db.rollback()
+        sentry_sdk.capture_exception(exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Film upload cancellation could not be saved, try again",
+        ) from exc
     return None
 
 

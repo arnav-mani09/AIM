@@ -121,3 +121,41 @@ Deploy the replay-aware backend before relying on this behavior: older backends
 may ignore the optional key. No automatic creation-request retry or timeout was
 added. A deliberate new upload uses a new key; identities still do not survive
 page reloads, and cancellation/deletion does not create a durable replay tombstone.
+
+## Cancellation after an interrupted request
+
+If creation succeeded but its response was lost, Cancel now replays the same
+creation payload and original `client_request_id` to recover that session before
+aborting it. No video parts, signing requests, or completion requests are sent
+during cancellation. If creation never committed, this reconciliation can create
+an empty multipart session and immediately abort it; it does not resend the film.
+Unknown sessions without a stable request ID are not created just to cancel.
+
+Known sessions are read before cancellation. Already-processing, ready or errored
+films are kept in the library rather than deleted as unfinished uploads. A lost
+abort response is reconciled against the current row: only the specific
+`Upload not found` response confirms absence; generic 404s and permission/network
+errors do not. Ambiguous outcomes retain the recovered session and request ID for
+Retry Cancel or Resume. Paused in-memory uploads now also register the browser's
+leave-page warning, subject to browser support and interaction requirements.
+
+Two dashboard regressions demonstrated false cancellation success without any
+server call and loss of an unknown session when cancellation could not be
+confirmed. The expanded local harness has 18 cancellation/UI checks and all 71
+combined upload checks pass:
+
+```sh
+node --test /tmp/aim-upload-cancellation.test.cjs \
+  /tmp/aim-film-upload-idle.test.cjs \
+  /tmp/aim-film-upload.hWTcdQ/reliability.test.cjs \
+  /tmp/aim-film-upload.hWTcdQ/completion-contract.test.cjs
+```
+
+These are ephemeral offline harnesses, not browser/R2 verification. Cancellation
+is serialized against completion on the backend; see `upload-abort-contract.md`
+for storage/transaction failure handling and exact responses. Deploy the
+replay-aware backend before the new cancellation workflow. No durable deleted-key
+tombstone, cross-reload session persistence, transport deadline, or exactly-once
+storage guarantee is added. If storage already contains the film but the row is
+still uploading, cancellation retains it for completion reconciliation rather
+than claiming it was cancelled.
