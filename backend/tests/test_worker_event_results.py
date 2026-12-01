@@ -4,6 +4,7 @@ from unittest.mock import Mock, patch
 
 from tests.test_film_processing import ProcessingFixture
 from app.models import GameUpload, ShotEvent
+from app.schemas.worker_events import WorkerEventsResult
 from app.services import shot_events
 
 
@@ -38,13 +39,46 @@ class WorkerEventResultTest(ProcessingFixture):
                          [(self.previous_id, 12.0, True)])
 
     def test_missing_events_does_not_erase_existing_drafts(self):
-        self.assert_rejected({"events_key": "current.events.json"})
+        self.assert_rejected({"events_key": "game.tracks.events.json"})
+
+    def test_event_artifact_must_match_current_tracks(self):
+        for key in ("foreign.tracks.events.json", "game.tracks-other-model.events.json",
+                    "game.tracks.json"):
+            with self.subTest(key=key):
+                upload = self.db.get(GameUpload, self.upload_id)
+                upload.events_status = "running"
+                upload.events_job_id = "current-call"
+                self.db.commit()
+                self.assert_rejected({"events_key": key, "events": [self.event]})
+
+    def test_missing_source_tracks_fails_closed(self):
+        upload = self.db.get(GameUpload, self.upload_id)
+        upload.tracks_url = None
+        self.db.commit()
+        self.assert_rejected({"events_key": "game.tracks.events.json", "events": [self.event]})
+
+    def test_compressed_and_legacy_tracks_contracts_remain_compatible(self):
+        for tracks, events in (("team/game.tracks-v2.json.gz", "team/game.tracks-v2.events.json"),
+                               ("team/game.tracks.json", "team/game.tracks.events.json")):
+            with self.subTest(tracks=tracks):
+                WorkerEventsResult.model_validate({"events_key": events, "events": []},
+                                                  context={"tracks_key": tracks})
+
+    def test_collector_uses_refreshed_tracks_reference(self):
+        cached = self.db.get(GameUpload, self.upload_id)
+        self.db.refresh(cached)
+        with self.Session() as other:
+            current = other.get(GameUpload, self.upload_id)
+            current.tracks_url = "r2://aim-film/team/game.tracks-v2.json.gz"
+            other.commit()
+        upload = self.collect({"events_key": "team/game.tracks-v2.events.json", "events": [self.event]})
+        self.assertEqual(upload.events_status, "done")
 
     def test_out_of_film_event_does_not_replace_existing_drafts(self):
         upload = self.db.get(GameUpload, self.upload_id)
         upload.duration_seconds = 60
         self.db.commit()
-        self.assert_rejected({"events_key": "current.events.json",
+        self.assert_rejected({"events_key": "game.tracks.events.json",
                               "events": [self.event, {**self.event, "t": 600.0}]})
 
     def test_direct_loader_rejects_out_of_film_event_before_mutation(self):
@@ -62,7 +96,7 @@ class WorkerEventResultTest(ProcessingFixture):
         upload = self.db.get(GameUpload, self.upload_id)
         upload.duration_seconds = 60
         self.db.commit()
-        result = self.collect({"events_key": "current.events.json",
+        result = self.collect({"events_key": "game.tracks.events.json",
                                "events": [{**self.event, "t": 60.9}]})
         self.assertEqual(result.events_status, "done")
         self.assertEqual(self.db.query(ShotEvent).one().t, 60.9)
@@ -71,7 +105,7 @@ class WorkerEventResultTest(ProcessingFixture):
         upload = self.db.get(GameUpload, self.upload_id)
         upload.duration_seconds = None
         self.db.commit()
-        result = self.collect({"events_key": "current.events.json",
+        result = self.collect({"events_key": "game.tracks.events.json",
                                "events": [{**self.event, "t": 600.0}]})
         self.assertEqual(result.events_status, "done")
 
@@ -83,7 +117,7 @@ class WorkerEventResultTest(ProcessingFixture):
                 upload.events_status = "running"
                 upload.events_job_id = "current-call"
                 self.db.commit()
-                self.assert_rejected({"events_key": "current.events.json", "events": [
+                self.assert_rejected({"events_key": "game.tracks.events.json", "events": [
                     {"type": kind, "t": 600, "team": "opponent", "confidence": 0.5}]})
 
     def test_duration_rounding_allowance_is_bounded(self):
@@ -99,13 +133,13 @@ class WorkerEventResultTest(ProcessingFixture):
             shot_events.validate_event_time(upload, 600.0)
 
     def test_nonlist_events_fail_without_mutating_drafts(self):
-        self.assert_rejected({"events_key": "current.events.json", "events": {}})
+        self.assert_rejected({"events_key": "game.tracks.events.json", "events": {}})
 
     def test_missing_transport_result_is_recorded_as_failed(self):
         self.assert_rejected(None)
 
     def test_invalid_later_event_does_not_partially_replace_drafts(self):
-        self.assert_rejected({"events_key": "current.events.json", "events": [self.event, {"t": 20}]})
+        self.assert_rejected({"events_key": "game.tracks.events.json", "events": [self.event, {"t": 20}]})
 
     def test_missing_result_key_does_not_mutate_drafts(self):
         self.assert_rejected({"events": [self.event]})
@@ -122,7 +156,7 @@ class WorkerEventResultTest(ProcessingFixture):
                 upload.events_status = "running"
                 upload.events_job_id = "current-call"
                 self.db.commit()
-                self.assert_rejected({"events_key": "current.events.json",
+                self.assert_rejected({"events_key": "game.tracks.events.json",
                                       "events": [{**self.event, **change}]})
 
     def test_direct_loader_validates_before_staging_any_changes(self):
@@ -135,7 +169,7 @@ class WorkerEventResultTest(ProcessingFixture):
         self.assertEqual(upload.events_info, previous_info)
 
     def test_successful_empty_result_remains_a_valid_zero(self):
-        upload = self.collect({"events_key": "current.events.json", "events": []})
+        upload = self.collect({"events_key": "game.tracks.events.json", "events": []})
         self.assertEqual(upload.events_status, "done")
         self.assertEqual(self.db.query(ShotEvent).count(), 0)
 
@@ -144,14 +178,14 @@ class WorkerEventResultTest(ProcessingFixture):
         for kind in ("oreb", "dreb", "to", "ast", "stl"):
             events.append({"type": kind, "t": 15, "team": "opponent", "shot_type": "none",
                            "made": False, "confidence": 0.5})
-        upload = self.collect({"events_key": "current.events.json", "events": events})
+        upload = self.collect({"events_key": "game.tracks.events.json", "events": events})
         self.assertEqual(upload.events_status, "done")
         self.assertEqual(self.db.query(ShotEvent).count(), 6)
 
     def test_legacy_shot_and_unused_play_fields_remain_compatible(self):
         shot = {key: value for key, value in self.event.items() if key != "type"}
         rebound = {"type": "oreb", "t": 15, "team": "opponent", "confidence": 0.5}
-        upload = self.collect({"events_key": "current.events.json", "events": [shot, rebound]})
+        upload = self.collect({"events_key": "game.tracks.events.json", "events": [shot, rebound]})
         self.assertEqual(upload.events_status, "done")
         rows = self.db.query(ShotEvent).order_by(ShotEvent.t).all()
         self.assertEqual([(row.type, row.shot_type, row.made) for row in rows],
@@ -160,12 +194,13 @@ class WorkerEventResultTest(ProcessingFixture):
     def test_invalid_result_does_not_block_other_films_in_poll_batch(self):
         current = self.db.get(GameUpload, self.upload_id)
         second = GameUpload(team_id=current.team_id, title="Second film", storage_url="r2://aim-film/second.mp4",
+                            tracks_url="r2://aim-film/second.tracks.json",
                             status="ready", events_status="running", events_job_id="second-call")
         self.db.add(second)
         self.db.commit()
         second_id = second.id
         results = {"current-call": {"events_key": "invalid.events.json", "events": [None]},
-                   "second-call": {"events_key": "second.events.json", "events": [self.event]}}
+                   "second-call": {"events_key": "second.tracks.events.json", "events": [self.event]}}
         with patch("app.services.film_import.refresh_pending_imports"), patch(
                 "app.services.film_processing.modal.FunctionCall.from_id") as from_id:
             from_id.side_effect = lambda job_id: Mock(get=Mock(return_value=results[job_id]))
@@ -179,13 +214,14 @@ class WorkerEventResultTest(ProcessingFixture):
         current = self.db.get(GameUpload, self.upload_id)
         current.duration_seconds = 60
         second = GameUpload(team_id=current.team_id, title="Second film", storage_url="r2://aim-film/second.mp4",
+                            tracks_url="r2://aim-film/second.tracks.json",
                             status="ready", events_status="running", events_job_id="second-call",
                             duration_seconds=60)
         self.db.add(second)
         self.db.commit()
         second_id = second.id
-        results = {"current-call": {"events_key": "invalid.events.json", "events": [{**self.event, "t": 600}]},
-                   "second-call": {"events_key": "second.events.json", "events": [self.event]}}
+        results = {"current-call": {"events_key": "game.tracks.events.json", "events": [{**self.event, "t": 600}]},
+                   "second-call": {"events_key": "second.tracks.events.json", "events": [self.event]}}
         with patch("app.services.film_import.refresh_pending_imports"), patch(
                 "app.services.film_processing.modal.FunctionCall.from_id") as from_id:
             from_id.side_effect = lambda job_id: Mock(get=Mock(return_value=results[job_id]))

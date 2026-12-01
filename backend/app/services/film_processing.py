@@ -110,7 +110,9 @@ class FilmProcessingService:
             return
 
         try:
-            ProxyWorkerResult.model_validate(result)
+            ProxyWorkerResult.model_validate(
+                result, context={"source_key": storage.key_from_storage_url(upload.storage_url)},
+            )
         except ValueError:
             upload.status = "error"
             upload.processing_error = "The film worker returned invalid data. Please retry processing."
@@ -210,7 +212,9 @@ class FilmProcessingService:
             self.db.commit()
             return
         try:
-            DetectionWorkerResult.model_validate(result)
+            DetectionWorkerResult.model_validate(
+                result, context={"source_key": storage.key_from_storage_url(upload.storage_url)},
+            )
         except ValueError:
             upload.detection_status = "error"
             upload.detection_error = "Player detection returned invalid data. Please retry processing."
@@ -298,7 +302,9 @@ class FilmProcessingService:
             self.db.commit()
             return
         try:
-            validated = WorkerEventsResult.model_validate(result)
+            validated = WorkerEventsResult.model_validate(
+                result, context={"tracks_key": storage.key_from_storage_url(upload.tracks_url)},
+            )
             for event in validated.events:
                 validate_event_time(upload, event.t)
         except ValueError:

@@ -354,7 +354,7 @@ class ResultCollectionTest(ProcessingFixture):
 
     def test_event_result_uses_current_team_orientation(self):
         cached = self.stale_collector("events")
-        result = {"events_key": "current.events.json", "events": [
+        result = {"events_key": "game.tracks.events.json", "events": [
             {"type": "shot", "t": 12, "team": "valley", "shot_type": "fg2", "made": True,
              "confidence": 0.8},
         ]}
@@ -372,12 +372,12 @@ class ResultCollectionTest(ProcessingFixture):
         with patch("app.services.film_processing.modal.FunctionCall.from_id") as from_id, \
                 patch.object(service, "start_events") as start:
             from_id.return_value.get.return_value = {
-                "tracks_key": "current.tracks.json", "model": "test-model", "tracks": 2, "frames": 5,
+                "tracks_key": "game.tracks-test-model.json.gz", "model": "test-model", "tracks": 2, "frames": 5,
             }
             service.refresh_detection(self.upload_id)
         from_id.assert_called_once_with("current-call")
         start.assert_called_once_with(self.upload_id)
-        self.assertTrue(cached.tracks_url.endswith("/current.tracks.json"))
+        self.assertTrue(cached.tracks_url.endswith("/game.tracks-test-model.json.gz"))
         self.assertEqual(cached.detection_status, "done")
 
     def test_proxy_result_is_collected_from_current_job(self):
@@ -387,13 +387,13 @@ class ResultCollectionTest(ProcessingFixture):
                 patch.object(service, "_finish") as finish, \
                 patch.object(service, "start_detection") as start:
             from_id.return_value.get.return_value = {
-                "proxy_key": "current.proxy.mp4", "thumbnail_key": "current.jpg", "duration_seconds": 60,
+                "proxy_key": "game.proxy-720p.mp4", "thumbnail_key": "game.thumb.jpg", "duration_seconds": 60,
             }
             service.refresh(self.upload_id)
         from_id.assert_called_once_with("current-call")
         finish.assert_called_once_with(cached, 60)
         start.assert_called_once_with(self.upload_id)
-        self.assertTrue(cached.proxy_url.endswith("/current.proxy.mp4"))
+        self.assertTrue(cached.proxy_url.endswith("/game.proxy-720p.mp4"))
 
 
 class DetectionLaunchTest(ProcessingFixture):
@@ -483,7 +483,7 @@ class DetectionLaunchTest(ProcessingFixture):
                 patch.object(service, "_finish", side_effect=finish), \
                 patch.object(service, "start_detection", side_effect=RuntimeError("interrupted handoff")):
             from_id.return_value.get.return_value = {
-                "proxy_key": "game.proxy.mp4", "thumbnail_key": "game.jpg", "duration_seconds": 60,
+                "proxy_key": "game.proxy-720p.mp4", "thumbnail_key": "game.thumb.jpg", "duration_seconds": 60,
             }
             with self.assertRaisesRegex(RuntimeError, "interrupted handoff"):
                 service.refresh(self.upload_id)
@@ -506,7 +506,7 @@ class DetectionLaunchTest(ProcessingFixture):
         with patch("app.services.film_processing.modal.FunctionCall.from_id") as from_id, \
                 patch.object(service, "start_events", side_effect=RuntimeError("interrupted handoff")):
             from_id.return_value.get.return_value = {
-                "tracks_key": "game.tracks.json", "model": "test-model", "tracks": 0, "frames": 5,
+                "tracks_key": "game.tracks-test-model.json.gz", "model": "test-model", "tracks": 0, "frames": 5,
             }
             with self.assertRaisesRegex(RuntimeError, "interrupted handoff"):
                 service.refresh_detection(self.upload_id)
@@ -516,7 +516,7 @@ class DetectionLaunchTest(ProcessingFixture):
                 "app.services.film_processing.modal.FunctionCall.from_id") as from_id:
             from_id.return_value.get.side_effect = TimeoutError()
             self.service().refresh_pending()
-        self.function.spawn.assert_called_once_with("game.tracks.json", "white", "blue", environment="development")
+        self.function.spawn.assert_called_once_with("game.tracks-test-model.json.gz", "white", "blue", environment="development")
         self.assertEqual(self.db.get(GameUpload, self.upload_id).events_status, "running")
 
     def test_polling_does_not_backfill_legacy_or_retry_failed_detection(self):

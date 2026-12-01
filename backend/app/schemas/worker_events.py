@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, ValidationInfo, model_validator
 
 
 class WorkerEventDetail(BaseModel):
@@ -35,3 +35,14 @@ class WorkerEventsPayload(BaseModel):
 
 class WorkerEventsResult(WorkerEventsPayload):
     events_key: str = Field(strict=True, min_length=1)
+
+    @model_validator(mode="after")
+    def source_artifact(self, info: ValidationInfo):
+        if info.context is not None:
+            tracks_key = info.context.get("tracks_key")
+            if not tracks_key:
+                raise ValueError("Source tracks key is required")
+            stem = tracks_key[:-len(".json.gz")] if tracks_key.endswith(".json.gz") else tracks_key.rsplit(".", 1)[0]
+            if self.events_key != f"{stem}.events.json":
+                raise ValueError("Event artifact does not match source tracks")
+        return self

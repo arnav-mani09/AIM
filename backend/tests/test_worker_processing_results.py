@@ -15,8 +15,8 @@ from app.schemas.worker_processing import DetectionWorkerResult, ProxyWorkerResu
 
 
 class WorkerProcessingResultTest(ProcessingFixture):
-    proxy_result = {"proxy_key": "game.proxy.mp4", "thumbnail_key": "game.jpg", "duration_seconds": 30.75}
-    detection_result = {"tracks_key": "game.tracks.json", "model": "test-model", "frames": 5, "tracks": 0}
+    proxy_result = {"proxy_key": "game.proxy-720p.mp4", "thumbnail_key": "game.thumb.jpg", "duration_seconds": 30.75}
+    detection_result = {"tracks_key": "game.tracks-test-model.json.gz", "model": "test-model", "frames": 5, "tracks": 0}
 
     def setUp(self):
         super().setUp()
@@ -78,6 +78,38 @@ class WorkerProcessingResultTest(ProcessingFixture):
             with self.subTest(result=result):
                 self.reject("processing", result)
 
+    def test_proxy_artifacts_must_belong_to_current_film(self):
+        for change in ({"proxy_key": "foreign.proxy-720p.mp4"},
+                       {"thumbnail_key": "foreign.thumb.jpg"},
+                       {"proxy_key": "game.mp4"}):
+            with self.subTest(change=change):
+                self.reject("processing", {**self.proxy_result, **change})
+
+    def test_detection_artifact_must_match_source_and_model(self):
+        for key in ("foreign.tracks-test-model.json.gz", "game.tracks-other-model.json.gz",
+                    "game.mp4"):
+            with self.subTest(key=key):
+                self.reject("detection", {**self.detection_result, "tracks_key": key})
+
+    def test_missing_source_key_fails_closed(self):
+        for stage, result in (("processing", self.proxy_result), ("detection", self.detection_result)):
+            with self.subTest(stage=stage):
+                upload = self.db.get(GameUpload, self.upload_id)
+                upload.storage_url = "https://example.invalid/unbound.mp4"
+                self.db.commit()
+                self.reject(stage, result)
+
+    def test_nested_dotted_source_keys_remain_compatible(self):
+        for source in ("team/game.v2.MOV", "team.with.dot/game", "game.mp4"):
+            with self.subTest(source=source):
+                stem = source.rsplit(".", 1)[0]
+                ProxyWorkerResult.model_validate(
+                    {**self.proxy_result, "proxy_key": f"{stem}.proxy-720p.mp4",
+                     "thumbnail_key": f"{stem}.thumb.jpg"}, context={"source_key": source})
+                DetectionWorkerResult.model_validate(
+                    {**self.detection_result, "tracks_key": f"{stem}.tracks-test-model.json.gz"},
+                    context={"source_key": source})
+
     def test_invalid_proxy_duration_never_marks_film_ready(self):
         for duration in (None, 0, -1, True, "30", float("nan"), float("inf"), 2 ** 31):
             with self.subTest(duration=duration):
@@ -117,7 +149,7 @@ class WorkerProcessingResultTest(ProcessingFixture):
             service.refresh(self.upload_id)
         self.assertEqual(upload.status, "ready")
         self.assertEqual(upload.duration_seconds, 30)
-        self.assertTrue(upload.proxy_url.endswith("/game.proxy.mp4"))
+        self.assertTrue(upload.proxy_url.endswith("/game.proxy-720p.mp4"))
         detect.assert_called_once_with(self.upload_id)
 
     def test_observed_frames_with_no_tracks_are_not_confused_with_failed_decode(self):
@@ -145,7 +177,8 @@ class WorkerProcessingResultTest(ProcessingFixture):
         self.db.add(second)
         self.db.commit()
         second_id = second.id
-        results = {"current-call": {"proxy_key": "invalid.mp4"}, "second-call": self.proxy_result}
+        results = {"current-call": {"proxy_key": "invalid.mp4"}, "second-call": {
+            **self.proxy_result, "proxy_key": "second.proxy-720p.mp4", "thumbnail_key": "second.thumb.jpg"}}
         with patch("app.services.film_import.refresh_pending_imports"), patch(
                 "app.services.film_processing.modal.FunctionCall.from_id") as from_id:
             from_id.side_effect = lambda job_id: Mock(get=Mock(return_value=results[job_id]))
@@ -161,7 +194,8 @@ class WorkerProcessingResultTest(ProcessingFixture):
         self.db.add(second)
         self.db.commit()
         second_id = second.id
-        results = {"current-call": {"tracks_key": "invalid.json"}, "second-call": self.detection_result}
+        results = {"current-call": {"tracks_key": "invalid.json"}, "second-call": {
+            **self.detection_result, "tracks_key": "second.tracks-test-model.json.gz"}}
 
         def job(job_id):
             return Mock(get=Mock(side_effect=TimeoutError())) if job_id == "new-call" else Mock(
@@ -174,7 +208,7 @@ class WorkerProcessingResultTest(ProcessingFixture):
         self.assertEqual(self.db.get(GameUpload, self.upload_id).detection_status, "error")
         self.assertEqual(self.db.get(GameUpload, second_id).detection_status, "done")
         self.assertEqual(self.db.get(GameUpload, second_id).events_status, "running")
-        self.function.spawn.assert_called_once_with("game.tracks.json", None, None, environment="development")
+        self.function.spawn.assert_called_once_with("second.tracks-test-model.json.gz", None, None, environment="development")
 
     def test_current_worker_function_bodies_emit_compatible_results(self):
         source = Path(__file__).resolve().parents[2] / "worker/film_worker.py"
@@ -195,8 +229,8 @@ class WorkerProcessingResultTest(ProcessingFixture):
                 sys.modules, {"vision": vision}), patch.object(sys, "path", list(sys.path)):
             proxy = namespace["_make_proxy"]("synthetic/game.mp4")
             detection = namespace["_detect_players"]("synthetic/game.mp4")
-        ProxyWorkerResult.model_validate(proxy)
-        DetectionWorkerResult.model_validate(detection)
+        ProxyWorkerResult.model_validate(proxy, context={"source_key": "synthetic/game.mp4"})
+        DetectionWorkerResult.model_validate(detection, context={"source_key": "synthetic/game.mp4"})
         self.assertEqual(detection["frames"], 1)
         self.assertEqual(detection["tracks"], 0)
         self.assertEqual(storage.upload_file.call_count, 3)
