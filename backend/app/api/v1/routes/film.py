@@ -328,8 +328,27 @@ def list_film_upload_parts(
     """Parts R2 already has, so an interrupted upload can resume."""
     upload, key = _get_upload_in_progress(db, team_id, upload_id)
     try:
-        parts = storage.list_parts(key, upload.storage_upload_id)
-    except (BotoCoreError, ClientError) as exc:
+        try:
+            parts = storage.list_parts(key, upload.storage_upload_id)
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") != "NoSuchUpload":
+                raise
+            try:
+                size = storage.object_size(key)
+                if (
+                    type(size) is not int or size < 0
+                    or type(upload.size_bytes) is not int or upload.size_bytes <= 0
+                ):
+                    raise ValueError("Film object size could not be verified")
+            except (KeyError, TypeError, ValueError) as head_exc:
+                raise _storage_error(head_exc) from head_exc
+            if size != upload.size_bytes:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="The completed film size does not match this upload.") from None
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Film bytes already received; complete the upload to reconcile its state.",
+            ) from None
+    except (BotoCoreError, ClientError, storage.StorageNotConfigured) as exc:
         raise _storage_error(exc) from exc
     return [UploadedPart(part_number=p["part_number"], size=p["size"]) for p in parts]
 

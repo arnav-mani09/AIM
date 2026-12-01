@@ -42,7 +42,44 @@ cd backend
 .venv/bin/python -m unittest tests.test_film_upload -v
 ```
 
-## Browser cancellation recovery
+## Browser upload recovery
+
+### Stored-film resume recovery
+
+Resume lists existing multipart parts before attempting completion. If storage
+has already completed the multipart session but the database still says
+`uploading`, the parts endpoint checks the final object size. An exact-size
+object produces a specific recovery conflict rather than fabricated part
+records. The browser refreshes the upload state, then calls the existing
+completion endpoint only for that explicit recovery signal. Completion checks
+the object again before committing processing. No film parts are resent.
+
+A completion that wins between the initial status lookup and the parts request
+is also reconciled by refreshing status after the conflict. `processing`,
+`ready`, and `error` are returned as received states, not as a reason to start
+another upload. Unknown conflicts, wrong sizes, failed status checks and
+storage errors retain the original session. Pausing prevents a new completion
+request; existing in-flight metadata calls still cannot be interrupted.
+
+The focused transpiled-client harness reproduces five failures before the
+client change and passes all thirteen cases afterward. Together with prior
+upload/cancellation harnesses, 84 checks pass. These remain ephemeral mocked
+API/XHR checks, not live R2 or browser validation:
+
+```sh
+node --test /tmp/aim-upload-parts-recovery.test.cjs \
+  /tmp/aim-upload-cancellation.test.cjs \
+  /tmp/aim-film-upload-idle.test.cjs \
+  /tmp/aim-film-upload.hWTcdQ/reliability.test.cjs \
+  /tmp/aim-film-upload.hWTcdQ/completion-contract.test.cjs
+```
+
+Deploy the recovery-aware backend before the client to enable this path.
+Older backends continue returning a storage error for the missing multipart
+session; the client preserves the session rather than inferring success.
+Exact byte length is recovery evidence, not film-content identity or validation.
+
+### Cancellation state reconciliation
 
 Cancelling a paused upload now waits for server confirmation before removing
 its file/session, progress, or library row. Cancel and Resume share the upload

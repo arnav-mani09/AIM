@@ -158,9 +158,33 @@ export async function uploadFilm(options: FilmUploadOptions): Promise<GameUpload
       }
       if (upload.status !== "uploading") throw new Error("This upload cannot be resumed.");
     }
+    const complete = () => withRetries(signal, () => completeFilmUpload(token, teamId, active.uploadId), (error) =>
+      error instanceof TypeError || (error instanceof TeamApiError && (error.status >= 500 || [408, 429].includes(error.status)))
+    );
     const loaded = new Map<number, number>();
     const confirmed = new Set<number>();
-    const done = await listFilmUploadParts(token, teamId, active.uploadId);
+    let done;
+    try {
+      done = await listFilmUploadParts(token, teamId, active.uploadId);
+    } catch (error) {
+      throwIfAborted(signal);
+      if (!(error instanceof TeamApiError) || error.status !== 409) throw error;
+      const upload = await fetchGameUpload(token, teamId, active.uploadId);
+      throwIfAborted(signal);
+      if (upload.size_bytes != null && upload.size_bytes !== file.size) {
+        throw new Error("Upload session does not match this file.");
+      }
+      if (isReceived(upload)) {
+        options.onProgress?.(file.size, file.size);
+        return upload;
+      }
+      if (upload.status !== "uploading" || error.message !== "Film bytes already received; complete the upload to reconcile its state.") {
+        throw error;
+      }
+      const received = await complete();
+      options.onProgress?.(file.size, file.size);
+      return received;
+    }
     throwIfAborted(signal);
     for (const part of done) {
       const partNumber = part.part_number;
@@ -226,9 +250,7 @@ export async function uploadFilm(options: FilmUploadOptions): Promise<GameUpload
     throwIfAborted(signal);
     if (confirmed.size !== active.partCount) throw new Error("Upload incomplete.");
 
-    return await withRetries(signal, () => completeFilmUpload(token, teamId, active.uploadId), (error) =>
-      error instanceof TypeError || (error instanceof TeamApiError && (error.status >= 500 || [408, 429].includes(error.status)))
-    );
+    return await complete();
   } catch (error) {
     if (error instanceof FilmUploadError) throw error;
     const message = signal?.aborted
