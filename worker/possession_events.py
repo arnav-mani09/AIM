@@ -6,14 +6,16 @@ possession_eval.py agree on the same input.
 
 The team of each ball holder comes from the film: one frame per hold is read and the holder's
 torso pixels vote between the two jersey colors (about 2 minutes a game on CPU, reading the
-film front to back). If the film can't be read, each holder's team falls back to the tracker's
-team split, which is less reliable, so every event's confidence is lowered and the result says
-film_read: false.
+film front to back). If any hold lacks a valid color read, the whole color pass is discarded
+and each holder's team falls back to the tracker's team split. Every event's confidence is
+then lowered and the result says film_read: false. A true flag means complete holder-color
+extraction, not direct film evidence for each inferred event.
 
 Steals and assists are drafted too but marked hidden: they aren't accurate yet, so the site
 stores them for later training and never shows or counts them.
 """
 
+import math
 import sys
 import time
 from pathlib import Path
@@ -28,6 +30,24 @@ import possession as P  # noqa: E402
 SHOWN = ("oreb", "dreb", "to")   # on the site
 HIDDEN = ("stl", "ast")          # stored for training, never shown
 NO_FILM_FACTOR = 0.7             # confidence multiplier when holders' teams come from the tracker alone
+COLOR_FIELDS = ("lab", "dark", "stripes", "pix", "floor")
+
+
+def valid_holder_colors(run: dict) -> bool:
+    """Validate the reader's torso payload; floor sampling is optional."""
+    def number(value, low, high):
+        return (isinstance(value, (int, float)) and not isinstance(value, bool)
+                and low <= value <= high and math.isfinite(value))
+
+    def lab(value):
+        return (isinstance(value, list) and len(value) == 3
+                and all(number(channel, 0, 255) for channel in value))
+
+    pixels = run.get("pix")
+    return (lab(run.get("lab")) and number(run.get("dark"), 0, 1)
+            and number(run.get("stripes"), 0, sys.float_info.max)
+            and isinstance(pixels, list) and bool(pixels) and all(lab(pixel) for pixel in pixels)
+            and ("floor" not in run or lab(run["floor"])))
 
 
 def site_events(events: list[dict], film_read: bool) -> list[dict]:
@@ -70,16 +90,17 @@ def build_possession(doc: dict, labeled: list[dict], info: dict, span: tuple, ha
     if video:
         try:
             P.read_holder_colors(doc, runs, video)
-            film_read = any("pix" in r for r in runs)
+            film_read = bool(runs) and all(valid_holder_colors(run) for run in runs)
             if not film_read:
-                film_error = "no holder colors read"
+                film_error = "incomplete or invalid holder colors" if runs else "no holder colors read"
         except Exception as exc:  # a bad film shouldn't lose the events; fall back to the tracker
             film_error = f"can't read film ({type(exc).__name__})"
-            for r in runs:
-                for k in ("lab", "dark", "stripes", "pix", "floor"):
-                    r.pop(k, None)
     else:
         film_error = "no film"
+    if not film_read:
+        for run in runs:
+            for key in COLOR_FIELDS:
+                run.pop(key, None)
     read_s = round(time.monotonic() - started, 1)
     if film_error:
         log(f"[POSSESSION] Film not read ({film_error}); using the tracker's team split, lower confidence")
