@@ -114,6 +114,36 @@ class ValidGeometryControls(SyntheticGeometryCase):
         self.assertEqual(self.shot, before)
 
 
+class ShooterMaskBoundsTest(unittest.TestCase):
+    def test_fully_offscreen_boxes_leave_visible_lines_unchanged(self):
+        lines = np.ones((60, 96), np.float32)
+        for box in ([-40, 10, -10, 40], [106, 10, 136, 40],
+                    [10, -40, 40, -10], [10, 70, 40, 100]):
+            with self.subTest(box=box):
+                np.testing.assert_array_equal(geometry.blank_box(lines, box), lines)
+        np.testing.assert_array_equal(lines, np.ones_like(lines))
+
+    def test_offscreen_mask_preserves_real_refinement_evidence(self):
+        lines = np.zeros((600, 960), np.float32)
+        lines[geometry.BY, 449:452] = 1
+        matrix = np.float32([[1, 0, 0], [0, 1, 0]])
+        radius = geometry.refine(lines, matrix, 180.0, 40.0)
+        self.assertEqual(radius, 50.0)
+        masked = geometry.blank_box(lines, [-40, 140, -10, 210])
+        self.assertEqual(geometry.refine(masked, matrix, 180.0, 40.0), radius)
+
+    def test_visible_masks_preserve_padding_and_do_not_mutate_input(self):
+        lines = np.ones((60, 96), np.float32)
+        for box, rows, columns in (([20, 10, 40, 30], slice(10, 32), slice(17, 44)),
+                                   ([-10, -10, 10, 10], slice(0, 12), slice(0, 14)),
+                                   ([86, 50, 106, 70], slice(50, 60), slice(83, 96))):
+            with self.subTest(box=box):
+                expected = lines.copy()
+                expected[rows, columns] = 0
+                np.testing.assert_array_equal(geometry.blank_box(lines, box), expected)
+        np.testing.assert_array_equal(lines, np.ones_like(lines))
+
+
 class CaptureLifecycleTest(SyntheticGeometryCase):
     def test_successful_classification_releases_capture(self):
         shot = copy.deepcopy(self.shot)

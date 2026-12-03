@@ -436,7 +436,12 @@ def blank_box(lines_frame, box):
     lf = lines_frame.copy()
     x0, y0, x1, y1 = box
     pad = 0.15 * (x1 - x0)
-    lf[max(0, int(y0)):int(y1 + 0.05 * (y1 - y0)) + 1, max(0, int(x0 - pad)):int(x1 + pad) + 1] = 0
+    height, width = lf.shape
+    top = max(0, min(height, int(y0)))
+    bottom = max(0, min(height, int(y1 + 0.05 * (y1 - y0)) + 1))
+    left = max(0, min(width, int(x0 - pad)))
+    right = max(0, min(width, int(x1 + pad) + 1))
+    lf[top:bottom, left:right] = 0
     return lf
 
 
