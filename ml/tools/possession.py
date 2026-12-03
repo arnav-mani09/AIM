@@ -75,7 +75,7 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from shot_split import frame_at, jersey_groups, motion, players  # noqa: E402
+from shot_split import frame_at, frames_between, jersey_groups, motion, players  # noqa: E402
 from shots import best_ball, ceiling_line, game_rims  # noqa: E402
 
 ML = Path(__file__).resolve().parents[1]
@@ -202,10 +202,8 @@ def pan_speed(doc, t0, t1):
     shift of tracked players from one frame to the next (everyone shifts together on a pan)."""
     fps, W = doc["fps"], doc["frame_size"][0]
     best, prev = 0.0, None
-    for k in range(int(t0 * fps), int(t1 * fps) + 1):
-        if not 0 <= k < len(doc["frames"]):
-            continue
-        cur = {b[6]: (b[1] + b[3]) / 2 for b in players(doc["frames"][k][1])}
+    for _, boxes in frames_between(doc, t0, t1):
+        cur = {b[6]: (b[1] + b[3]) / 2 for b in players(boxes)}
         if prev:
             common = [i for i in cur if i in prev]
             if len(common) >= 3:
@@ -216,9 +214,7 @@ def pan_speed(doc, t0, t1):
 
 def players_around(doc, t0, t1):
     """Median number of players on screen between t0 and t1."""
-    fps = doc["fps"]
-    counts = [len(players(doc["frames"][k][1])) for k in range(int(t0 * fps), int(t1 * fps) + 1, 5)
-              if 0 <= k < len(doc["frames"])]
+    counts = [len(players(boxes)) for _, boxes in frames_between(doc, t0, t1)[::5]]
     return st.median(counts) if counts else 0
 
 
@@ -748,9 +744,7 @@ def rebound_hold_team(run):
 def rebound_ref_handled(doc, start, end):
     """Require sustained exclusive referee contact, not a player crossing a baseline official."""
     consecutive = 0
-    for time, boxes in doc["frames"][max(0, int(start * doc["fps"])):int(end * doc["fps"]) + 1]:
-        if not start <= time <= end:
-            continue
+    for _, boxes in frames_between(doc, start, end):
         held = False
         for ball in (box for box in boxes if box[0] == 0 and box[5] >= 0.3):
             ball_x, ball_y = (ball[1] + ball[3]) / 2, (ball[2] + ball[4]) / 2

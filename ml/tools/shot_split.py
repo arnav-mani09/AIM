@@ -38,6 +38,7 @@ These are rules, not a model; the Hudl totals are the check.
 """
 
 import argparse
+from bisect import bisect_left, bisect_right
 import json
 import random
 import statistics as st
@@ -62,6 +63,24 @@ def frame_at(doc, t):
     return doc["frames"][i][1] if 0 <= i < len(doc["frames"]) else []
 
 
+def frames_between(doc, start, end):
+    """Existing observations in the inclusive window, ordered by their stored timestamps."""
+    frames = doc["frames"]
+    first = bisect_left(frames, start, key=lambda frame: frame[0])
+    last = bisect_right(frames, end, key=lambda frame: frame[0])
+    return frames[first:last]
+
+
+def _window_frame_at(doc, time, start, end):
+    """Keep point-sampling behavior, but reject an observation outside the evidence window."""
+    frames = doc["frames"]
+    index = int(round(time * doc["fps"]))
+    if not 0 <= index < len(frames):
+        return []
+    observed, boxes = frames[index]
+    return boxes if start <= observed <= end else []
+
+
 def players(boxes):
     return [b for b in boxes if b[0] == 1 and b[5] >= 0.4]
 
@@ -69,9 +88,9 @@ def players(boxes):
 def motion(doc, t0, t1, step=0.5):
     """Median player movement relative to the camera, in body heights per second."""
     vals, t = [], t0
-    while t < t1:
-        p0 = {b[6]: b for b in players(frame_at(doc, t))}
-        p1 = {b[6]: b for b in players(frame_at(doc, t + step))}
+    while t + step <= t1:
+        p0 = {b[6]: b for b in players(_window_frame_at(doc, t, t0, t1))}
+        p1 = {b[6]: b for b in players(_window_frame_at(doc, t + step, t0, t1))}
         common = [k for k in p0 if k in p1]
         t += step
         if len(common) < 3:
@@ -85,16 +104,14 @@ def motion(doc, t0, t1, step=0.5):
 
 
 def balls_per_frame(doc, t, half_width=15.0):
-    fps = doc["fps"]
-    frames = doc["frames"][max(0, int((t - half_width) * fps)):int((t + half_width) * fps)]
+    frames = frames_between(doc, t - half_width, t + half_width)
     if not frames:
         return 0.0
     return sum(sum(1 for b in boxes if b[0] == 0 and b[5] >= 0.3) for _, boxes in frames) / len(frames)
 
 
 def players_on_screen(doc, t, before=4.0):
-    fps = doc["fps"]
-    counts = [len(players(frame_at(doc, t - k / fps))) for k in range(1, int(before * fps) + 1)]
+    counts = [len(players(boxes)) for _, boxes in frames_between(doc, t - before, t)]
     return st.median(counts) if counts else 0
 
 
@@ -102,9 +119,8 @@ def shooter(doc, t):
     """Track id of the player who had the ball last before it reached the rim zone at time t.
     Walks back from t following the ball; the first frame where the ball sits inside a player's
     box (upper two thirds, where hands are on a shot) is the release."""
-    fps, prev = doc["fps"], None
-    for k in range(int(SHOOTER_LOOKBACK * fps) + 1):
-        boxes = frame_at(doc, t - k / fps)
+    prev = None
+    for _, boxes in reversed(frames_between(doc, t - SHOOTER_LOOKBACK, t)):
         balls = [b for b in boxes if b[0] == 0 and b[5] >= 0.2]
         if not balls:
             continue
