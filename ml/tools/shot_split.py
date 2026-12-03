@@ -171,10 +171,11 @@ def jersey_groups(doc, game):
     return {0: "Valley", 1: "Opponent"} if keep else {0: "Opponent", 1: "Valley"}
 
 
-def split(doc, shots, game, window, half_break=None):
+def split(doc, shots, game, window, half_break=None, names=None):
     """half_break: the halftime range from game_window.py (seconds), when there is one. Attempts
     inside it are warmups, and the halves split at its middle. Without it, the warmup rule and
-    the longest gap between attempts are used."""
+    the longest gap between attempts are used. names optionally maps tracker groups to team
+    names for this call; None keeps the game-config jersey matching used by the CLI."""
     start, end = window
     shots = [s for s in shots if start <= s["t"] <= end]
     dropped = []
@@ -191,7 +192,7 @@ def split(doc, shots, game, window, half_break=None):
     shots = [s for s in shots if s not in dropped]
     times = [s["t"] for s in shots]
     half_t = (half_break[0] + half_break[1]) / 2 if half_break else halftime(times, start, end)
-    names = jersey_groups(doc, game)
+    names = jersey_groups(doc, game) if names is None else dict(names)
     tracks = doc["tracks"]
 
     for s in shots:

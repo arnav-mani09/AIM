@@ -164,12 +164,8 @@ def run_pipeline(game, film=True):
     span = (window["start"], window["end"]) if window.get("found") else (0.0, doc["frames"][-1][0])
     found = shot_rules.find_shots(doc)
     names, _ = shot_events.group_names(doc, *JERSEYS)
-    original = shot_split.jersey_groups
-    shot_split.jersey_groups = lambda _doc, _game: names
-    try:
-        labeled, _info = shot_split.split(doc, found, {}, span, window.get("halftime") if window.get("found") else None)
-    finally:
-        shot_split.jersey_groups = original
+    labeled, _info = shot_split.split(doc, found, {}, span,
+                                    window.get("halftime") if window.get("found") else None, names=names)
     if film:
         import three_point
         three_point.classify(doc, labeled, str(ROOT / "backend/sample_data" / video))

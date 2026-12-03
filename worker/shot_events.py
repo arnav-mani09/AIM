@@ -200,13 +200,7 @@ def build_events(doc: dict, valley_jersey: str | None = None, opponent_jersey: s
 
     found = shot_rules.find_shots(doc)
     names, guessed = group_names(doc, valley_jersey, opponent_jersey)
-    # shot_split names the color groups from ml/games.yaml colors; hand it ours instead.
-    original_groups = shot_split.jersey_groups
-    shot_split.jersey_groups = lambda _doc, _game: names
-    try:
-        labeled, info = shot_split.split(doc, found, {}, span, half_break)
-    finally:
-        shot_split.jersey_groups = original_groups
+    labeled, info = shot_split.split(doc, found, {}, span, half_break, names=names)
 
     # How clear the basket vote is: the gap between the two answers in standard deviations.
     # 72 to 33 (Mitty) is about 3.8, which is about as sure as this gets.
