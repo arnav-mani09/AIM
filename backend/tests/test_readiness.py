@@ -45,6 +45,23 @@ class ReadinessTest(unittest.TestCase):
         self.assertEqual(len(self.statements), 1)
         self.assertTrue(self.statements[0].startswith("SELECT"))
         self.assertIn("LIMIT", self.statements[0])
+        self.assertIn("film_upload_request", self.statements[0])
+        self.assertFalse(self.db.in_transaction())
+
+    def test_missing_replay_table_is_not_ready(self):
+        with self.engine.begin() as connection:
+            connection.execute(text("DROP TABLE film_upload_request"))
+        response = self.client.get("/ready")
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn("film_upload_request", response.text)
+        self.assertFalse(self.db.in_transaction())
+
+    def test_missing_replay_column_is_not_ready(self):
+        with self.engine.begin() as connection:
+            connection.execute(text("ALTER TABLE film_upload_request DROP COLUMN fingerprint"))
+        response = self.client.get("/ready")
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn("fingerprint", response.text)
         self.assertFalse(self.db.in_transaction())
 
     def test_missing_import_column_is_not_ready(self):

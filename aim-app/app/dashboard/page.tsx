@@ -271,6 +271,14 @@ function Dashboard() {
         : upload.status === "ready" ? "Your film is already uploaded and ready in the library." : "Film uploaded. Processing has started.");
       return !processingFailed;
     } catch (error) {
+      if (error instanceof FilmUploadError && error.cancelled) {
+        setPendingFilm(null);
+        setFilmProgress(null);
+        setFilmStatus("error");
+        setFilmFeedback(error.message);
+        setFilmRefreshTick((value) => value + 1);
+        return false;
+      }
       const session = error instanceof FilmUploadError ? error.session : null;
       setPendingFilm((prev) => (prev ? { ...prev, session: session ?? prev.session } : prev));
       setFilmStatus("error");

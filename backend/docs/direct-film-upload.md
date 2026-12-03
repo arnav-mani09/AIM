@@ -157,7 +157,8 @@ are documented in `upload-creation-replay.md`.
 Deploy the replay-aware backend before relying on this behavior: older backends
 may ignore the optional key. No automatic creation-request retry or timeout was
 added. A deliberate new upload uses a new key; identities still do not survive
-page reloads, and cancellation/deletion does not create a durable replay tombstone.
+page reloads. Revision `0017` now retains server-side deletion tombstones; see
+`upload-replay-tombstones.md` for required migration and writer coordination.
 
 ## Cancellation after an interrupted request
 
@@ -191,8 +192,18 @@ node --test /tmp/aim-upload-cancellation.test.cjs \
 These are ephemeral offline harnesses, not browser/R2 verification. Cancellation
 is serialized against completion on the backend; see `upload-abort-contract.md`
 for storage/transaction failure handling and exact responses. Deploy the
-replay-aware backend before the new cancellation workflow. No durable deleted-key
-tombstone, cross-reload session persistence, transport deadline, or exactly-once
-storage guarantee is added. If storage already contains the film but the row is
+replay-aware backend before the new cancellation workflow. Durable deleted-key
+tombstones require revision `0017`; no cross-reload session persistence,
+transport deadline, or exactly-once storage guarantee is added. If storage
+already contains the film but the row is
 still uploading, cancellation retains it for completion reconciliation rather
 than claiming it was cancelled.
+
+The browser recognizes only the exact matching-key tombstone 409 as confirmed
+cancellation. It does not invent an upload ID when the original creation response
+was lost. Resume receiving that terminal response releases its pending job and
+shows new-upload guidance rather than trapping the coach in a Resume loop.
+Other conflicts and permission failures remain recoverable/uncertain errors.
+Three new client/UI regressions failed before this integration; all six new
+cases and the existing harnesses pass (90 checks total). TypeScript/lint and
+local tests do not establish real-browser/provider behavior.

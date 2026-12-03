@@ -145,11 +145,28 @@ class PreflightTest(unittest.TestCase):
 
     def test_local_head_and_missing_import_migration(self):
         root = self.fixture_root()
-        self.assertEqual(preflight.migration_heads(root), ["0016"])
+        self.assertEqual(preflight.migration_heads(root), ["0017"])
         (root / "backend/alembic/versions/0016_film_import.py").unlink()
         report = self.report(root=root)
         self.assertEqual(self.check(report, "local_migrations")["status"], "invalid")
         self.assertEqual(report["exit_code"], 1)
+
+    def test_missing_or_incomplete_replay_migration_blocks_both_scopes(self):
+        for enabled in ("true", "false"):
+            for missing_file in (True, False):
+                with self.subTest(enabled=enabled, missing_file=missing_file):
+                    root = self.fixture_root()
+                    path = root / "backend/alembic/versions/0017_film_upload_requests.py"
+                    if missing_file:
+                        path.unlink()
+                    else:
+                        path.write_text(path.read_text().replace('"fingerprint"', '"missing_fingerprint"'))
+                    self.environment.update(FILM_IMPORT_ENABLED=enabled, FILM_IMPORT_ALLOWED_HOSTS="cdn.example.com")
+                    with patch.object(preflight, "database_heads") as query:
+                        report = self.report(root=root, check_database=True)
+                    self.assertEqual(self.check(report, "local_migrations")["status"], "invalid")
+                    self.assertEqual(report["exit_code"], 1)
+                    query.assert_not_called()
 
     def test_broken_migration_graph_is_not_verified(self):
         for contents in (
@@ -187,7 +204,7 @@ class PreflightTest(unittest.TestCase):
         self.assertEqual(self.report(root=root)["exit_code"], 1)
 
     def test_explicit_database_flag_only_and_head_comparison(self):
-        for actual, expected in ((["0016"], 0), (["0015"], 1), ([], 1), (["0016", "extra"], 1)):
+        for actual, expected in ((["0017"], 0), (["0016"], 1), (["0015"], 1), ([], 1), (["0017", "extra"], 1)):
             with self.subTest(actual=actual), patch.object(preflight, "database_heads", return_value=actual) as query:
                 report = self.report(check_database=True)
                 self.assertEqual(report["exit_code"], expected)

@@ -4,7 +4,8 @@
 
 `GET /health` remains a database-independent liveness and deployed-commit check.
 `GET /ready` separately verifies that the configured database can resolve every
-mapped `game_upload` column using one zero-row SELECT. Missing columns, missing
+mapped `game_upload` and `film_upload_request` column using one zero-row SELECT
+with an explicit outer join. Missing columns, missing
 tables, connectivity failures and transaction-cleanup failures produce a safe,
 uncached HTTP 503 without exposing SQL, endpoints, source links or credentials.
 The check rolls back and does not read film rows, run migrations or invoke workers.
@@ -76,7 +77,8 @@ local Modal profile might work, but the tool never reads it. A token pair is onl
   mismatched database revision blocks the selected scope.
 
 Local checks inspect the Settings declaration, migration graph (one complete
-head, including revision `0016` and its import columns), decorated worker
+head, including revision `0016` and its import columns plus revision `0017` and
+its durable upload replay columns), decorated worker
 entrypoints, worker app/config alignment, import environment contract and local
 downloader availability. Detection requires `detect_players` and `make_events`
 in addition to `make_proxy`. Enabled imports also require `import_film`.
@@ -88,7 +90,11 @@ JSON includes `scope`, `local_prerequisites_passed`, `import_enabled`,
 checks does not claim import readiness or an all-feature release pass. An empty
 allowlist is permitted in this scope, but a supplied malformed list is flagged.
 Database/import migration availability is checked even with imports disabled:
-the shared upload model may still depend on those columns.
+the shared upload model and keyed intake depend on those columns/tables.
+Revision `0017` must be applied through the normal release process before the
+new backend serves traffic. Drain old writers during rollout; they do not
+preserve tombstones on deletion. The checker does not apply migrations or
+prove the live database has the declared keys, constraints or permissions.
 
 Exit codes are deterministic:
 

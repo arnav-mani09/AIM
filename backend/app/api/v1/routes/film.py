@@ -10,7 +10,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
-from sqlalchemy import or_, update
+from sqlalchemy import or_
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -19,7 +19,6 @@ from app.core.config import get_settings
 from app.db.session import SessionLocal
 from app.models.game_upload import GameUpload
 from app.models.game import Game
-from app.models.team import Team
 from app.models.film_segment import FilmSegment
 from app.models.clip import Clip
 from app.schemas.game_upload import (
@@ -46,6 +45,7 @@ from app.models.shot_event import ShotEvent
 from app.services import shot_events
 from app.schemas.clip import ClipRead
 from app.services import storage
+from app.services import film_upload_requests
 from app.services.film_processing import FilmProcessingService
 from app.services.clip_stats import link_clip_to_possessions, hydrate_clip_stats
 from app.services.game_matching import find_game_for_upload
@@ -241,23 +241,11 @@ def start_film_upload(
                 sort_keys=True, separators=(",", ":"), ensure_ascii=True,
             ).encode("utf-8")).hexdigest(),
         }
-        locked = db.execute(
-            update(Team).where(Team.id == team_id).values(name=Team.name),
-            execution_options={"synchronize_session": False},
-        )
-        if locked.rowcount != 1:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Team not found")
+        film_upload_requests.lock_team(db, team_id)
         if payload.game_id is not None:
             _get_game(db, team_id, payload.game_id)
-        existing = db.query(GameUpload).filter(
-            GameUpload.team_id == team_id,
-            GameUpload.uploaded_by_id == current_user.id,
-            GameUpload.events_info["film_upload_request"]["id"].as_string() == request_info["id"],
-        ).populate_existing().first()
+        existing = film_upload_requests.replay(db, team_id, current_user.id, request_info)
         if existing is not None:
-            if existing.events_info["film_upload_request"].get("sha256") != request_info["sha256"]:
-                raise HTTPException(status_code=status.HTTP_409_CONFLICT,
-                                    detail="client_request_id was already used for a different film upload")
             return FilmUploadStarted(
                 upload=existing,
                 part_size=FILM_PART_BYTES,
@@ -288,6 +276,9 @@ def start_film_upload(
         events_info={"film_upload_request": request_info} if request_info is not None else None,
     )
     db.add(upload)
+    if request_info is not None:
+        db.flush()
+        film_upload_requests.bind(db, upload, request_info)
     db.commit()
     db.refresh(upload)
     return FilmUploadStarted(
@@ -406,6 +397,7 @@ def abort_film_upload(
     db: Session = Depends(deps.get_db_session),
     _membership=Depends(deps.require_team_membership),
 ):
+    film_upload_requests.lock_team(db, team_id, missing_detail="Upload not found")
     upload = _get_upload(db, team_id, upload_id, for_update=True)
     key = storage.key_from_storage_url(upload.storage_url)
     if upload.status != "uploading" or not upload.storage_upload_id or not key:
@@ -429,6 +421,7 @@ def abort_film_upload(
     except (BotoCoreError, ClientError, storage.StorageNotConfigured) as exc:
         raise _storage_error(exc) from exc
     try:
+        film_upload_requests.tombstone(db, upload)
         db.delete(upload)
         db.commit()
     except SQLAlchemyError as exc:
@@ -485,7 +478,9 @@ def delete_game_film(
     db: Session = Depends(deps.get_db_session),
     _membership=Depends(deps.require_team_membership),
 ):
-    upload = _get_upload(db, team_id, upload_id)
+    film_upload_requests.lock_team(db, team_id, missing_detail="Upload not found")
+    upload = _get_upload(db, team_id, upload_id, for_update=True)
+    film_upload_requests.tombstone(db, upload)
     service = FilmProcessingService(db)
     job_ids = dict.fromkeys(
         job_id for job_id in (upload.import_job_id, upload.processing_job_id, upload.detection_job_id, upload.events_job_id)

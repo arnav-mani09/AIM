@@ -49,8 +49,9 @@ If storage abort succeeds but row deletion rolls back, retry sees
 `NoSuchUpload`. The object probe then permits cleanup only when the object is
 absent; an existing object still forces 409. Retrying after committed row
 deletion returns the resource-specific 404. Abort never calls `delete_object`,
-transitions the row to processing, or dispatches a worker. Sign/list behavior,
-completion handling, schemas and migrations are unchanged.
+transitions the row to processing, or dispatches a worker. Revision `0017` now
+retains keyed identities atomically with deletion; see
+`upload-replay-tombstones.md` for its schema and release prerequisites.
 
 ## Frontend recovery integration
 
@@ -66,9 +67,10 @@ session on ambiguous replay or abort failures. If replay returns `uploading`,
 abort that recovered id. If it returns `processing`, `ready`, or `error`, do
 not abort or re-upload: preserve/reconcile that existing film (`error` is not
 successful processing). Other non-uploading states are not cancellable through
-this endpoint. Once an id is recovered, retry DELETE on that id rather than
-replaying start after confirmed deletion: deleting the row removes its request
-metadata, so a subsequent start replay can create a new upload.
+this endpoint. Once an id is recovered, retry DELETE on that id. A matching
+creation replay after committed deletion now returns the exact tombstone 409
+documented in `upload-replay-tombstones.md`, without creating storage. The client
+treats that explicit response as confirmed cancellation, not an ambiguous conflict.
 
 For object-exists 409, the existing `POST .../film/{id}/upload/complete` can
 reconcile storage completion without sending part bytes. Its existing recovery

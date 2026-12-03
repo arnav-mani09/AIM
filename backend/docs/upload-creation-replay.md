@@ -16,10 +16,12 @@ called.
   holds this write lock through lookup, provider creation, and commit. Distinct
   keyed creations for the same team also serialize; provider latency can extend
   contention. This is not an in-process lock or `SELECT FOR UPDATE` emulation.
-- Lookup requires all three: team ID, authenticated uploader ID, and
-  `events_info.film_upload_request.id`. Another user or team can independently use
-  the same request ID. There is no new column, index, migration, or unique
-  constraint; all keyed creators must use this serialized path.
+- Lookup requires team ID, authenticated uploader ID, and the request UUID in
+  `film_upload_request`. Revision `0017` adds this durable table with a scoped
+  primary key and unique live upload reference. Existing keyed rows can be
+  lazily bound from `events_info.film_upload_request.id`. Another user or team
+  can independently use the same request ID. All keyed creators use this
+  serialized path; see `upload-replay-tombstones.md` for rollout requirements.
 - New keyed rows reserve the following internal JSON metadata:
 
   ```json
@@ -50,8 +52,8 @@ called.
 
 ## Boundaries and failure modes
 
-This is bounded replay safety for a **committed, still-present upload row**, not
-exactly-once storage creation across database/provider boundaries.
+This is bounded replay safety for a committed live upload or retained deletion
+tombstone, not exactly-once storage creation across database/provider boundaries.
 
 - If the database commit succeeds but response assembly/transmission fails, a
   subsequent matching request finds that committed row and does not call the
@@ -67,8 +69,10 @@ exactly-once storage creation across database/provider boundaries.
   transaction retry loop or database-error-to-HTTP mapping is added. Session
   cleanup releases the lock on replay, conflict, and errors; callers invoking the
   handler directly must manage their session normally.
-- Deleting the row removes its replay record. There is no tombstone, retention
-  promise, delete/recreate guarantee, or protection against out-of-band writers.
+- Application abort/deletion now retains a matching keyed request as a durable
+  tombstone and rejects later recreation. Previously deleted or malformed legacy
+  identities cannot be reconstructed. See `upload-replay-tombstones.md` for
+  retention, FK restrictions and out-of-band writer limitations.
 - The tests use local SQLite only: separate sessions/connections, a temporary
   file, ordinary SQLAlchemy transactions, a preexisting read, and synchronized
   overlapping requests. They prove one committed row and one mocked provider

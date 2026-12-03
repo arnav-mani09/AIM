@@ -42,28 +42,37 @@ export type FilmUploadOptions = {
 };
 
 export class FilmUploadError extends Error {
-  constructor(message: string, public session: FilmUploadSession | null) {
+  constructor(message: string, public session: FilmUploadSession | null, public cancelled = false) {
     super(message);
     this.name = "FilmUploadError";
   }
 }
 
 export type FilmUploadCancellation =
-  | { status: "cancelled"; uploadId: number }
+  | { status: "cancelled"; uploadId: number | null }
   | { status: "received"; upload: GameUploadRecord };
 
 async function startSession(options: FilmUploadOptions) {
-  const started = await startFilmUpload(options.token, options.teamId, {
-    title: options.title,
-    notes: options.notes ?? null,
-    game_id: options.gameId ?? null,
-    filename: options.file.name,
-    content_type: options.file.type || "video/mp4",
-    size_bytes: options.file.size,
-    client_request_id: options.clientRequestId ?? null,
-    valley_jersey: options.valleyJersey ?? null,
-    opponent_jersey: options.opponentJersey ?? null,
-  });
+  let started;
+  try {
+    started = await startFilmUpload(options.token, options.teamId, {
+      title: options.title,
+      notes: options.notes ?? null,
+      game_id: options.gameId ?? null,
+      filename: options.file.name,
+      content_type: options.file.type || "video/mp4",
+      size_bytes: options.file.size,
+      client_request_id: options.clientRequestId ?? null,
+      valley_jersey: options.valleyJersey ?? null,
+      opponent_jersey: options.opponentJersey ?? null,
+    });
+  } catch (error) {
+    if (options.clientRequestId && error instanceof TeamApiError && error.status === 409 &&
+        error.message === "This film upload request was cancelled or deleted. Start a new upload to send this film again.") {
+      throw new FilmUploadError(error.message, null, true);
+    }
+    throw error;
+  }
   return {
     upload: started.upload,
     session: { uploadId: started.upload.id, partSize: started.part_size, partCount: started.part_count },
@@ -117,7 +126,10 @@ export async function cancelFilmUpload(
     }
     return { status: "cancelled", uploadId: session.uploadId };
   } catch (error) {
-    if (error instanceof FilmUploadError) throw error;
+    if (error instanceof FilmUploadError) {
+      if (error.cancelled) return { status: "cancelled", uploadId: session?.uploadId ?? null };
+      throw error;
+    }
     throw new FilmUploadError(error instanceof Error ? error.message : "Cancellation could not be confirmed.", session);
   }
 }

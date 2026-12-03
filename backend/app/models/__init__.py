@@ -9,5 +9,6 @@ from .clip_possession_link import ClipPossessionLink
 from .team_membership import TeamMembership
 from .team_invite import TeamInvite
 from .game_upload import GameUpload
+from .film_upload_request import FilmUploadRequest
 from .film_segment import FilmSegment
 from .shot_event import ShotEvent
