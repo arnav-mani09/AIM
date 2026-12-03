@@ -31,6 +31,8 @@ ordinary passing regressions, with eight additional boundary/control methods:
 23 geometry tests plus 28 existing worker shot tests pass, with no expected
 failures. Valid affine mapping, rotated ellipse intersection, point thresholds,
 nonempty-path heuristics, and successful worker publication remain covered.
+Five later capture-lifecycle tests bring this module to 28 tests; see
+`classifier_capture_lifecycle.md` for that independent reliability fix.
 
 ```sh
 ml/.venv/bin/python -m unittest ml.tools.test_point_geometry_integrity worker.test_shot_events -q

@@ -539,8 +539,16 @@ def classify(doc, shots, video, side_of=None, debug=None):
         half_w = doc["frame_size"][0] / 2
         side_of = lambda rim: "left" if (rim[0] + rim[2]) / 2 < half_w * 960 / doc["frame_size"][0] else "right"  # noqa: E731
     cap = cv2.VideoCapture(str(video))
-    if not cap.isOpened():
-        raise OSError(f"can't open the film: {str(video)[:80]}")
+    try:
+        if not cap.isOpened():
+            raise OSError(f"can't open the film: {str(video)[:80]}")
+        return _classify(doc, shots, video, cap, side_of, debug)
+    finally:
+        cap.release()
+
+
+def _classify(doc, shots, video, cap, side_of, debug):
+    """Classify using the capture owned by classify()."""
     scale = 960 / doc["frame_size"][0]   # work on half-size frames: plenty for court lines
     frames, acc = {}, {}
     group_of = team_groups(doc, shots)

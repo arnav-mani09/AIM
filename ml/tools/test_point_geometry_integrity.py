@@ -45,7 +45,7 @@ class SyntheticGeometryCase(unittest.TestCase):
                 patch.object(geometry, "fit_arc", return_value=arc or self.arc), \
                 patch.object(geometry, "refine", return_value=None), \
                 contextlib.redirect_stdout(io.StringIO()):
-            yield
+            yield capture
 
     def worker_result(self, shots=None):
         split_info = {"votes": {"left": 10, "right": 0}, "valley_basket_first_half": "left",
@@ -111,6 +111,48 @@ class ValidGeometryControls(SyntheticGeometryCase):
         self.assertEqual(event["detail"]["margin"], 9.9)
         self.assertEqual(event["parts"]["shot_type"], 0.85)
         self.assertEqual(result["box_score"]["valley"]["pts"], 3)
+        self.assertEqual(self.shot, before)
+
+
+class CaptureLifecycleTest(SyntheticGeometryCase):
+    def test_successful_classification_releases_capture(self):
+        shot = copy.deepcopy(self.shot)
+        with self.synthetic_frames() as capture:
+            arcs = geometry.classify(self.doc, [shot], "synthetic-unused")
+            capture.release.assert_called_once_with()
+        self.assertTrue(arcs)
+        self.assertEqual(shot["points"], 3)
+
+    def test_empty_and_unreadable_frame_runs_release_capture(self):
+        for shots in ([], [copy.deepcopy(self.shot)]):
+            with self.subTest(shots=bool(shots)), self.synthetic_frames() as capture, \
+                    patch.object(geometry, "read_at", return_value=None):
+                self.assertEqual(geometry.classify(self.doc, shots, "synthetic-unused"), {})
+                capture.release.assert_called_once_with()
+
+    def test_failed_open_releases_capture_before_raising(self):
+        with self.synthetic_frames() as capture:
+            capture.isOpened.return_value = False
+            with self.assertRaises(OSError):
+                geometry.classify(self.doc, [copy.deepcopy(self.shot)], "synthetic-unused")
+            capture.release.assert_called_once_with()
+
+    def test_read_and_fit_exceptions_release_capture_without_changing_error(self):
+        for stage in ("read_at", "fit_arc"):
+            with self.subTest(stage=stage), self.synthetic_frames() as capture, \
+                    patch.object(geometry, stage, side_effect=RuntimeError("synthetic analysis failure")):
+                with self.assertRaisesRegex(RuntimeError, "synthetic analysis failure"):
+                    geometry.classify(self.doc, [copy.deepcopy(self.shot)], "synthetic-unused")
+                capture.release.assert_called_once_with()
+
+    def test_worker_rollback_preserves_input_and_releases_capture(self):
+        before = copy.deepcopy(self.shot)
+        with self.synthetic_frames() as capture, \
+                patch.object(geometry, "fit_arc", side_effect=RuntimeError("synthetic fit failure")):
+            result = self.worker_result()
+            capture.release.assert_called_once_with()
+        self.assertEqual(result["three_point"], "failed: RuntimeError")
+        self.assertEqual(result["events"][0]["shot_type"], "fg2")
         self.assertEqual(self.shot, before)
 
 
