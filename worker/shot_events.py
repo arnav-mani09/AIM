@@ -155,6 +155,8 @@ def shot_type_confidence(s: dict) -> float | None:
     margin = s.get("margin")
     if margin is None:   # feet behind the basket, where no arc runs: a 2, but an odd spot
         return 0.6
+    if not _finite_number(margin):
+        return None
     # Right on the line is a coin flip; 3 ft or more either side is clear.
     sure = 0.55 + 0.4 * min(1.0, abs(margin) / 3.0)
     if s.get("arc_source") != "own frame":   # line not seen in this frame, so the game's average arc

@@ -261,8 +261,14 @@ def line_map(img):
 def to_map(rim):
     """Affine that puts this rim's center at (RX, RY) with width SC."""
     x0, y0, x1, y1 = rim
+    if not np.isfinite([x0, y0, x1, y1]).all() or x1 <= x0 or y1 <= y0:
+        raise ValueError("Invalid rim geometry")
     sc = SC / (x1 - x0)
-    return np.float32([[sc, 0, RX - sc * (x0 + x1) / 2], [0, sc, RY - sc * (y0 + y1) / 2]])
+    with np.errstate(over="ignore", invalid="ignore"):
+        matrix = np.float32([[sc, 0, RX - sc * (x0 + x1) / 2], [0, sc, RY - sc * (y0 + y1) / 2]])
+    if not np.isfinite(matrix).all() or matrix[0, 0] <= 0:
+        raise ValueError("Invalid rim transform")
+    return matrix
 
 
 def thin_ridges(m):
@@ -376,17 +382,22 @@ def fit_arc(resp, cover, side, around=None):
 
 def arc_radius(arc, ang):
     """Distance from (BX, BY) to the arc along a ray at this angle (map pixels)."""
-    (cx, cy, a, b, th), _ = arc
+    (cx, cy, a, b, th), contrast = arc
+    if not np.isfinite([cx, cy, a, b, th, contrast, ang]).all() or a <= 0 or b <= 0 or contrast <= 0:
+        return None
     d = np.array([np.cos(np.deg2rad(ang)), np.sin(np.deg2rad(ang))])
     R = np.array([[np.cos(th), np.sin(th)], [-np.sin(th), np.cos(th)]])   # map to the ellipse's own axes
     o, v = R @ np.array([BX - cx, BY - cy]), R @ d
-    A = (v[0] / a) ** 2 + (v[1] / b) ** 2
-    B = 2 * (o[0] * v[0] / a ** 2 + o[1] * v[1] / b ** 2)
-    C = (o[0] / a) ** 2 + (o[1] / b) ** 2 - 1
-    disc = B * B - 4 * A * C
-    if disc < 0 or C > 0:
+    a, b = np.float64(a), np.float64(b)
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore", under="ignore"):
+        A = (v[0] / a) ** 2 + (v[1] / b) ** 2
+        B = 2 * (o[0] * v[0] / a ** 2 + o[1] * v[1] / b ** 2)
+        C = (o[0] / a) ** 2 + (o[1] / b) ** 2 - 1
+        disc = B * B - 4 * A * C
+    if not np.isfinite([A, B, C, disc]).all() or A <= 0 or disc < 0 or C > 0:
         return None   # the point is outside the ellipse: the fit is off
-    return float((-B + np.sqrt(disc)) / (2 * A))
+    radius = float((-B + np.sqrt(disc)) / (2 * A))
+    return radius if np.isfinite(radius) and radius > 0 else None
 
 
 def refine(lines_frame, M, ang, r_avg):
@@ -507,13 +518,16 @@ def team_groups(doc, shots):
 
 
 def no_takeoff_points(doc, s):
-    """2 or 3 for a field goal with no shooter found. Walking back from the rim, the ball is either
+    """2 or 3 for a field goal with no shooter found, or None without ball observations.
+    Walking back from the rim, the ball is either
     seen low near the basket (rising out of someone's hands: a close shot, a 2) or it isn't: it came
     down into the picture from above or from far to the side, a long high arc (a 3). Checked on the
     score bug (Nov 12): all 3 made field goals with no takeoff were 3s."""
     x0, y0, x1, _ = s["rim"]
     w = max(1.0, x1 - x0)
     path = ball_path(doc, s["t"])
+    if not path:
+        return None
     close = [p for p in path if abs(p[1] - (x0 + x1) / 2) <= NEAR_RIM_X * w and p[2] > y0 + 0.5 * w]
     return 2 if close else 3
 
@@ -533,20 +547,25 @@ def classify(doc, shots, video, side_of=None, debug=None):
     for s in shots:
         if s.get("kind") != "FG":
             continue
+        s.update(points=None, margin=None, arc_source=None, court_x=None, court_y=None, zone=None, line_at=None)
         other = group_of.get("Opponent" if s.get("team") == "Valley" else "Valley") if USE_TEAM else None
         tk = find_takeoff(doc, s, other)
         if tk is None:
             s.update(points=no_takeoff_points(doc, s), margin=None, arc_source="no takeoff")
             continue
         s.update(tk)
+        rim = [v * scale for v in tk["rim_at_take"]]
+        try:
+            M = to_map(rim)
+        except ValueError:
+            s["arc_source"] = "invalid rim"
+            continue
         img = read_at(cap, video, tk["take"])
         if img is None:
             s["points"] = None
             continue
         img = cv2.resize(img, (960, int(doc["frame_size"][1] * scale)))
         lines = line_map(img)
-        rim = [v * scale for v in tk["rim_at_take"]]
-        M = to_map(rim)
         side = side_of(rim)
         a, n = acc.setdefault(side, [np.zeros((MAP_H, MAP_W), np.float32), np.zeros((MAP_H, MAP_W), np.float32)])
         a += cv2.warpAffine(lines, M, (MAP_W, MAP_H))
@@ -585,9 +604,7 @@ def classify(doc, shots, video, side_of=None, debug=None):
         ang = float(np.degrees(np.arctan2(my - BY, mx - BX)))
         r_avg = arc_radius(arcs[side], ang)
         if r_avg is None:
-            s.update(points=2, arc_source="behind basket", margin=None)
-            x, y = court_spot(arcs[side], side, mx, my)
-            s.update(court_x=x, court_y=y, zone=zone_of(x, y, 2))
+            s.update(points=None, arc_source="invalid arc", margin=None)
             continue
         box = [v * scale for v in s["shooter_box"]]
         if REFINE == "mask":
