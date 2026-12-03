@@ -245,18 +245,21 @@ def _detect_players(source_key: str) -> dict:
         doc = vision.detect_and_track(source, info, Path(f"/models/aim_yolox_m_{MODEL_RUN}.pth"), MODEL_VERSION,
                                       log=lambda m: print(m, flush=True))
         detected = time.monotonic()
+        groups = [t["group"] for t in doc["tracks"].values()]
+        summary = {
+            "frames": len(doc["frames"]),
+            "tracks": len(doc["tracks"]),
+            "tracks_by_group": {str(g): groups.count(g) for g in (0, 1, "unsure")},
+        }
         with gzip.open(out, "wt") as f:
             json.dump(doc, f, separators=(",", ":"))
         r2.upload_file(str(out), bucket, tracks_key, ExtraArgs={"ContentType": "application/json", "ContentEncoding": "gzip"})
         size = out.stat().st_size
 
-    groups = [t["group"] for t in doc["tracks"].values()]
     return {
         "tracks_key": tracks_key,
         "model": MODEL_VERSION,
-        "frames": len(doc["frames"]),
-        "tracks": len(doc["tracks"]),
-        "tracks_by_group": {str(g): groups.count(g) for g in (0, 1, "unsure")},
+        **summary,
         "tracks_bytes": size,
         "timings_seconds": {
             "download": round(downloaded - started, 1),
