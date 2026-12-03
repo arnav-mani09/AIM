@@ -24,6 +24,7 @@ free throw, and 2 or 3 when the film was read). The parts are kept in the event'
 These are rough rules, not calibrated probabilities.
 """
 
+import math
 import sys
 from pathlib import Path
 
@@ -57,6 +58,44 @@ JERSEY_BGR = {
 EVENTS_VERSION = 4   # 2: field goals labeled 2 or 3 from the film. 3: court spot and zone per field goal.
                      # 4: team rebounds and turnovers (steals and assists hidden)
 PLAY_TYPES = ("oreb", "dreb", "to")  # non-shot events the site shows and counts
+
+
+def _finite_number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _validate_events(events: list[dict], span: tuple, allowed_types: tuple) -> None:
+    if not isinstance(events, list):
+        raise ValueError("Event extraction must return a list")
+    seen = set()
+    for event in events:
+        if not isinstance(event, dict) or event.get("type") not in allowed_types:
+            raise ValueError("Invalid extracted event type")
+        if event.get("team") not in ("valley", "opponent"):
+            raise ValueError("Invalid extracted event team")
+        timestamp, confidence = event.get("t"), event.get("confidence")
+        if not _finite_number(timestamp) or not round(span[0], 2) <= timestamp <= round(span[1], 2):
+            raise ValueError("Invalid extracted event time")
+        if not _finite_number(confidence) or not 0 <= confidence <= 1:
+            raise ValueError("Invalid extracted event confidence")
+        if type(event.get("made")) is not bool:
+            raise ValueError("Invalid extracted event outcome")
+        if event["type"] == "shot":
+            if event.get("shot_type") not in ("fg2", "fg3", "ft"):
+                raise ValueError("Invalid extracted shot value")
+        elif event.get("shot_type") != "none" or event["made"]:
+            raise ValueError("Non-shot event carries a shooting call")
+        for value in event.get("parts", {}).values():
+            if not _finite_number(value) or not 0 <= value <= 1:
+                raise ValueError("Invalid extracted confidence part")
+        for key in ("court_x", "court_y"):
+            value = event.get("detail", {}).get(key)
+            if value is not None and not _finite_number(value):
+                raise ValueError("Invalid extracted court position")
+        identity = (event["type"], timestamp, event["team"])
+        if identity in seen:
+            raise ValueError("Duplicate extracted event")
+        seen.add(identity)
 
 
 def _lab(bgr):
@@ -191,6 +230,13 @@ def build_events(doc: dict, valley_jersey: str | None = None, opponent_jersey: s
     for s in labeled:
         if s["kind"] not in ("FG", "FT"):
             continue  # warmup or dead ball
+        if not _finite_number(s["t"]) or not span[0] <= s["t"] <= span[1]:
+            raise ValueError("Invalid extracted shot time")
+        for key in ("ball_score", "rim_score"):
+            if key in s and (not _finite_number(s[key]) or not 0 <= s[key] <= 1):
+                raise ValueError("Invalid extracted shot evidence score")
+        if s["kind"] == "FG" and s.get("points") is not None and s["points"] not in (2, 3):
+            raise ValueError("Invalid extracted field goal value")
         parts = confidence_parts(s, team_sure, guessed)
         if s["kind"] == "FT":
             shot_type, type_sure = "ft", 1.0
@@ -206,7 +252,7 @@ def build_events(doc: dict, valley_jersey: str | None = None, opponent_jersey: s
             "t": round(float(s["t"]), 2),
             "team": s["team"].lower(),
             "shot_type": shot_type,
-            "made": bool(s["made"]),
+            "made": s["made"],
             "confidence": min(parts.values()),
             "player_number": None,
             "rim": s.get("rim"),
@@ -215,6 +261,7 @@ def build_events(doc: dict, valley_jersey: str | None = None, opponent_jersey: s
                                              "shooter_track", "shooter_jersey", "ball_score", "rim_score",
                                              "margin", "arc_source", "take", "court_x", "court_y", "zone")},
         })
+    _validate_events(events, span, ("shot",))
     possession_info = None
     play_coverage = {"rebounds": "unavailable", "turnovers": "unavailable"}
     if possession:
@@ -222,9 +269,14 @@ def build_events(doc: dict, valley_jersey: str | None = None, opponent_jersey: s
             import possession_events
 
             got = possession_events.build_possession(doc, labeled, info, span, half_break, names, video)
-            events += got["events"]
             possession_info = got["info"]
             if not possession_info.get("error"):
+                _validate_events(got["events"], span, PLAY_TYPES + ("ast", "stl"))
+                plays = [dict(event) for event in got["events"]]
+                for event in plays:
+                    if event["type"] in ("ast", "stl"):
+                        event["hidden"] = True
+                events += plays
                 play_coverage = {"rebounds": "complete", "turnovers": "complete"}
         except Exception as exc:  # rebounds and turnovers failing shouldn't lose the shots
             possession_info = {"error": f"possession failed ({type(exc).__name__})"}

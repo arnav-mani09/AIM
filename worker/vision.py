@@ -172,7 +172,7 @@ def detect_and_track(path: Path, info: dict, weights: Path, model_version: str, 
                     colors.setdefault(tid, []).append(lab)
                 span = spans.setdefault(tid, [t, t, 0])
                 span[1], span[2] = t, span[2] + 1
-            frames_out.append([round(t, 2), boxes])
+            frames_out.append([t, boxes])
         pending.clear()
 
     next_log = 300  # seconds of game

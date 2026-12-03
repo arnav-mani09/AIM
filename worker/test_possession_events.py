@@ -79,8 +79,9 @@ class FallbackTest(unittest.TestCase):
         capture.release.assert_called_once()
 
     def test_unreadable_film_falls_back_with_lower_confidence(self):
-        got = PE.build_possession(fake_game(), [], INFO, (0, 59.9), None, {0: "Valley", 1: "Opponent"},
-                                  "/no/such/film.mp4", log=lambda m: None)
+        with mock.patch.object(PE.P, "read_holder_colors", side_effect=OSError("unreadable film")):
+            got = PE.build_possession(fake_game(), [], INFO, (0, 59.9), None, {0: "Valley", 1: "Opponent"},
+                                      "/no/such/film.mp4", log=lambda m: None)
         self.assertFalse(got["info"]["film_read"])
         self.assertIn("can't read", got["info"]["film_error"])
         tos = [e for e in got["events"] if e["type"] == "to"]
@@ -119,6 +120,16 @@ class SiteEventsTest(unittest.TestCase):
 
 
 class BoxScoreTest(unittest.TestCase):
+    def test_real_track_only_adapter_keeps_successful_empty_shots_and_play_totals(self):
+        result = shot_events.build_events(fake_game())
+        self.assertEqual(result["three_point"], "not run")
+        self.assertEqual(result["play_coverage"], {"rebounds": "complete", "turnovers": "complete"})
+        self.assertEqual(result["box_score"]["valley"]["pts"], 0)
+        self.assertEqual(result["box_score"]["valley"]["reb"], 0)
+        self.assertEqual(result["box_score"]["valley"]["to"], 1)
+        self.assertTrue(all(event.get("hidden") for event in result["events"]
+                            if event["type"] in ("ast", "stl")))
+
     def test_missing_play_data_is_not_zero(self):
         box = shot_events.box_score([], plays_known=False)
         for line in box.values():

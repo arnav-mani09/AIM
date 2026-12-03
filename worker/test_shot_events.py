@@ -98,6 +98,103 @@ class ExtractionCoverageTest(unittest.TestCase):
         self.assertEqual(result["play_coverage"]["rebounds"], "unavailable")
 
 
+class AdapterIntegrityTest(unittest.TestCase):
+    def build(self, labeled=None, plays=None, possession_info=None):
+        shot = {"t": 10.0, "kind": "FG", "team": "Valley", "made": True}
+        info = {"votes": {"left": 1, "right": 0}, "valley_basket_first_half": "left",
+                "warmup_dropped": 0, "dead_ball_dropped": 0}
+        result = {"events": plays or [], "info": possession_info or {}}
+        possession = SimpleNamespace(build_possession=lambda *args: result)
+        with patch.object(shot_events.game_window, "find_window", return_value={"found": False}), \
+                patch.object(shot_events.shot_rules, "find_shots", return_value=[]), \
+                patch.object(shot_events, "group_names", return_value=({0: "Valley", 1: "Opponent"}, True)), \
+                patch.object(shot_events.shot_split, "split", return_value=(
+                    [shot] if labeled is None else labeled, info)), \
+                patch.dict(sys.modules, {"possession_events": possession}):
+            return shot_events.build_events({"frames": [[60.0]]})
+
+    def test_invalid_shots_fail_closed_instead_of_becoming_persisted_calls(self):
+        shot = {"t": 10.0, "kind": "FG", "team": "Valley", "made": True}
+        for changes in ({"made": "false"}, {"made": 1}, {"t": float("nan")}, {"t": True},
+                        {"t": -1.0}, {"t": 61.0}, {"team": "unsure"},
+                        {"points": 4}, {"ball_score": -1.0}, {"rim_score": float("nan")},
+                        {"court_x": float("inf")}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                self.build(labeled=[{**shot, **changes}])
+
+    def test_duplicate_shots_do_not_double_points(self):
+        shot = {"t": 10.0, "kind": "FG", "team": "Valley", "made": True}
+        with self.assertRaises(ValueError):
+            self.build(labeled=[shot, dict(shot)])
+
+    def test_failed_possession_rows_are_not_published(self):
+        play = {"type": "oreb", "t": 11.0, "team": "valley", "shot_type": "none",
+                "made": False, "confidence": 0.5}
+        result = self.build(plays=[play], possession_info={"error": "incomplete"})
+        self.assertEqual([event["type"] for event in result["events"]], ["shot"])
+        self.assertEqual(result["possession"], {"error": "incomplete"})
+
+    def test_malformed_possession_is_atomic_and_preserves_shots(self):
+        play = {"type": "oreb", "t": 11.0, "team": "valley", "shot_type": "none",
+                "made": False, "confidence": 0.5}
+        for changes in ({"t": float("nan")}, {"t": -1.0}, {"t": 61.0},
+                        {"team": "unsure"}, {"made": True}, {"shot_type": "fg3"},
+                        {"confidence": float("inf")}, {"type": "shot"}):
+            with self.subTest(changes=changes):
+                result = self.build(plays=[play, {**play, **changes}])
+                self.assertEqual([event["type"] for event in result["events"]], ["shot"])
+                self.assertEqual(result["box_score"]["valley"]["pts"], 2)
+                self.assertIsNone(result["box_score"]["valley"]["reb"])
+                self.assertIn("ValueError", result["possession"]["error"])
+
+    def test_duplicate_plays_do_not_double_rebounds(self):
+        play = {"type": "oreb", "t": 11.0, "team": "valley", "shot_type": "none",
+                "made": False, "confidence": 0.5}
+        result = self.build(plays=[play, dict(play)])
+        self.assertEqual(len(result["events"]), 1)
+        self.assertIsNone(result["box_score"]["valley"]["reb"])
+
+    def test_assists_and_steals_cannot_become_visible(self):
+        plays = [{"type": kind, "t": 11.0, "team": "valley", "shot_type": "none",
+                  "made": False, "confidence": 0.5, "hidden": False} for kind in ("ast", "stl")]
+        result = self.build(plays=plays)
+        self.assertTrue(all(event["hidden"] for event in result["events"] if event["type"] != "shot"))
+        self.assertTrue(all(event["hidden"] is False for event in plays))
+        self.assertEqual(result["box_score"]["valley"]["pts"], 2)
+
+
+class TracksAndSplitContractTest(unittest.TestCase):
+    def test_missing_or_empty_tracks_fail_instead_of_reporting_zero_stats(self):
+        for doc in ({}, {"frame_size": [1920, 1080], "frames": [], "tracks": {}, "fps": 10}):
+            with self.subTest(doc=doc), self.assertRaises((KeyError, IndexError, ValueError)):
+                shot_events.build_events(doc, possession=False)
+
+    def test_real_split_filters_window_and_halftime_and_restores_group_adapter(self):
+        from worker.test_possession_events import fake_game
+
+        doc = fake_game()
+        found = [{"t": timestamp, "rim": [1700, 200, 1740, 215], "made": True}
+                 for timestamp in (5.0, 10.126, 25.0, 40.0, 55.0)]
+        original = shot_events.shot_split.jersey_groups
+        with patch.object(shot_events.game_window, "find_window", return_value={
+                "found": True, "start": 10.0, "end": 50.0, "halftime": [20.0, 30.0]}), \
+                patch.object(shot_events.shot_rules, "find_shots", return_value=found):
+            result = shot_events.build_events(doc, possession=False)
+        self.assertEqual([event["t"] for event in result["events"]], [10.13, 40.0])
+        self.assertEqual([event["team"] for event in result["events"]], ["valley", "opponent"])
+        self.assertEqual(result["dropped"]["warmup"], 1)
+        self.assertIs(shot_events.shot_split.jersey_groups, original)
+
+    def test_split_exception_restores_group_adapter(self):
+        original = shot_events.shot_split.jersey_groups
+        with patch.object(shot_events.game_window, "find_window", return_value={"found": False}), \
+                patch.object(shot_events.shot_rules, "find_shots", return_value=[]), \
+                patch.object(shot_events.shot_split, "split", side_effect=ValueError("invalid split")):
+            with self.assertRaises(ValueError):
+                shot_events.build_events({"frames": [[60.0]]}, possession=False)
+        self.assertIs(shot_events.shot_split.jersey_groups, original)
+
+
 class ShotClassificationFailureTest(unittest.TestCase):
     def build(self, classify):
         self.labeled = [

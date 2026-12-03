@@ -65,6 +65,7 @@ the events and can't be checked against Hudl yet (its rows mostly lack numbers).
 """
 
 import argparse
+from bisect import bisect_left, bisect_right
 import json
 import random
 import statistics as st
@@ -225,11 +226,10 @@ def ref_handled(doc, t0, t1):
     """True when a referee holds the ball for a moment between t0 and t1. On every throw-in after
     a violation or an out-of-bounds ball the official hands the ball to the inbounder, so this
     marks a dead-ball turnover. After a steal play never stops and no official touches the ball."""
-    fps, run = doc["fps"], 0
-    for k in range(int(t0 * fps), int(t1 * fps) + 1):
-        if not 0 <= k < len(doc["frames"]):
-            continue
-        boxes = doc["frames"][k][1]
+    frames, run = doc["frames"], 0
+    start = bisect_left(frames, t0, key=lambda frame: frame[0])
+    end = bisect_right(frames, t1, key=lambda frame: frame[0])
+    for _, boxes in frames[start:end]:
         balls = [b for b in boxes if b[0] == 0 and b[5] >= 0.3]
         refs = [b for b in boxes if b[0] == 2 and b[5] >= 0.4]
         held = any(r[1] - 0.15 * (r[3] - r[1]) <= (b[1] + b[3]) / 2 <= r[3] + 0.15 * (r[3] - r[1])
