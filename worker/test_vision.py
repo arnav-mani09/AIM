@@ -104,6 +104,32 @@ class DetectorOutputTest(unittest.TestCase):
         self.assertEqual(len(document["tracks"]), 1)
 
 
+class ColorGroupEvidenceTest(unittest.TestCase):
+    def test_identical_steady_colors_do_not_establish_two_teams(self):
+        colors = {1: [[180, 128, 128]] * 5, 2: [[180, 128, 128]] * 7}
+        self.assertEqual(vision.color_groups(colors), {
+            "centers_lab": [], "track_group": {"1": "unsure", "2": "unsure"},
+        })
+
+    def test_short_distinct_track_does_not_rescue_identical_steady_centers(self):
+        colors = {1: [[180, 128, 128]] * 5, 2: [[180, 128, 128]] * 5,
+                  3: [[100, 160, 80]] * 2}
+        self.assertEqual(vision.color_groups(colors), {
+            "centers_lab": [],
+            "track_group": {"1": "unsure", "2": "unsure", "3": "unsure"},
+        })
+
+    def test_distinct_steady_colors_retain_existing_cluster_semantics(self):
+        colors = {1: [[180, 100, 160]] * 5, 2: [[100, 160, 80]] * 5,
+                  3: [[180, 100, 160]] * 2}
+        result = vision.color_groups(colors)
+        self.assertEqual(len(result["centers_lab"]), 2)
+        self.assertNotEqual(result["track_group"]["1"], result["track_group"]["2"])
+        self.assertEqual(result["track_group"]["1"], result["track_group"]["3"])
+        self.assertEqual({tuple(center) for center in result["centers_lab"]},
+                         {(180.0, 100.0, 160.0), (100.0, 160.0, 80.0)})
+
+
 class TorsoCropTest(unittest.TestCase):
     def test_negative_torso_bounds_cannot_sample_opposite_image_edge(self):
         image = np.zeros((20, 40, 3), dtype=np.uint8)

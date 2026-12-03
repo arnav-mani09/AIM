@@ -112,6 +112,8 @@ def color_groups(colors: dict, min_samples: int = 5) -> dict:
     criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 50, 0.5)
     _, _, centers = cv2.kmeans(data, 2, None, criteria, 10, cv2.KMEANS_PP_CENTERS)
     gap = float(np.linalg.norm(centers[0] - centers[1]))
+    if gap == 0:
+        return {"centers_lab": [], "track_group": {str(t): "unsure" for t in meds}}
     groups = {}
     for tid, med in meds.items():
         d = [float(np.linalg.norm(feature(med) - c)) for c in centers]

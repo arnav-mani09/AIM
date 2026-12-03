@@ -119,8 +119,10 @@ def group_names(doc: dict, valley_jersey: str | None, opponent_jersey: str | Non
 
     c0, c1 = (feat(c) for c in centers)
     v, o = feat(_lab(JERSEY_BGR[valley_jersey])), feat(_lab(JERSEY_BGR[opponent_jersey]))
-    keep = np.linalg.norm(c0 - v) + np.linalg.norm(c1 - o) <= np.linalg.norm(c0 - o) + np.linalg.norm(c1 - v)
-    return ({0: "Valley", 1: "Opponent"} if keep else {0: "Opponent", 1: "Valley"}), False
+    keep_cost = np.linalg.norm(c0 - v) + np.linalg.norm(c1 - o)
+    swap_cost = np.linalg.norm(c0 - o) + np.linalg.norm(c1 - v)
+    keep = keep_cost <= swap_cost
+    return ({0: "Valley", 1: "Opponent"} if keep else {0: "Opponent", 1: "Valley"}), bool(keep_cost == swap_cost)
 
 
 def confidence_parts(s: dict, team_sure: float, guessed: bool) -> dict:

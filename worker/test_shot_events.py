@@ -14,6 +14,34 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "ml" / "tools"))
 import shot_events  # noqa: E402
 
 
+class GroupNameEvidenceTest(unittest.TestCase):
+    def test_identical_centers_keep_mapping_explicitly_guessed(self):
+        document = {"group_centers_lab": [[180, 128, 128], [180, 128, 128]]}
+        self.assertEqual(shot_events.group_names(document, "light blue", "white"),
+                         ({0: "Valley", 1: "Opponent"}, True))
+
+    def test_identical_jersey_references_cannot_name_distinct_centers(self):
+        document = {"group_centers_lab": [[180, 100, 160], [100, 160, 80]]}
+        self.assertEqual(shot_events.group_names(document, "white", "white"),
+                         ({0: "Valley", 1: "Opponent"}, True))
+
+    def test_distinct_matching_references_preserve_named_and_reversed_groups(self):
+        valley = shot_events._lab(shot_events.JERSEY_BGR["light blue"]).tolist()
+        opponent = shot_events._lab(shot_events.JERSEY_BGR["white"]).tolist()
+        self.assertEqual(shot_events.group_names({"group_centers_lab": [valley, opponent]},
+                                                "light blue", "white"),
+                         ({0: "Valley", 1: "Opponent"}, False))
+        self.assertEqual(shot_events.group_names({"group_centers_lab": [opponent, valley]},
+                                                "light blue", "white"),
+                         ({0: "Opponent", 1: "Valley"}, False))
+
+    def test_tied_mapping_uses_existing_guessed_confidence(self):
+        document = {"group_centers_lab": [[180, 128, 128], [180, 128, 128]]}
+        _, guessed = shot_events.group_names(document, "light blue", "white")
+        parts = shot_events.confidence_parts({"made": True, "kind": "FG"}, 0.95, guessed)
+        self.assertEqual(parts["team"], 0.5)
+
+
 class ShotTypeConfidenceTest(unittest.TestCase):
     def test_no_call_means_none(self):
         self.assertIsNone(shot_events.shot_type_confidence({"points": None}))
