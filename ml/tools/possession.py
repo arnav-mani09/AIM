@@ -573,8 +573,10 @@ def pixel_votes(runs, refs):
             continue
         pix = np.array(r["pix"], dtype=float)
         cls = cent + ([dark] if PIX_DARK else []) + ([np.array(r["floor"], dtype=float)] if r.get("floor") else [])
-        near = np.stack([np.linalg.norm((pix - c) * W, axis=1) for c in cls], axis=1).argmin(axis=1)
-        nv, no = int((near == 0).sum()), int((near == 1).sum())
+        distances = np.stack([np.linalg.norm((pix - c) * W, axis=1) for c in cls], axis=1)
+        near = distances.argmin(axis=1)
+        unique = (distances == distances.min(axis=1, keepdims=True)).sum(axis=1) == 1
+        nv, no = int(((near == 0) & unique).sum()), int(((near == 1) & unique).sum())
         r["vote"] = round((nv - no) / (nv + no), 3) if nv + no else 0.0
         r["px"] = round((nv + no) / len(pix), 3)
 
