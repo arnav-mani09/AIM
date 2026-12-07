@@ -453,11 +453,8 @@ def contested_share(doc, run):
     """Share of a hold's frames where another player's box (not a referee) also holds the ball
     by the same rule. A defender pressed against the ball handler is boxed with the ball too,
     and then the nearest box is a coin flip."""
-    fps, n, both = doc["fps"], 0, 0
-    for k in range(int(round(run["t0"] * fps)), int(round(run["t1"] * fps)) + 1):
-        if not 0 <= k < len(doc["frames"]):
-            continue
-        boxes = doc["frames"][k][1]
+    n, both = 0, 0
+    for _, boxes in frames_between(doc, run["t0"], run["t1"]):
         ball = best_ball(boxes, None)
         if ball is None:
             continue
