@@ -110,8 +110,10 @@ def load_game(game: str) -> dict:
         shot = {"t": s["t"], "team": s["team"], "kind": s["kind"], "made": bool(s["made"]),
                 "player": player, "player_conf": conf}
         if s["kind"] == "FG":
-            shot["value"] = s.get("points") or 2
-            shot["value_known"] = s.get("points") is not None
+            shot["value"] = s.get("points")
+            if shot["value"] is not None and shot["value"] not in (2, 3):
+                raise ValueError(f"unsupported FG points: {shot['value']!r}")
+            shot["value_known"] = shot["value"] is not None
             shot.update(zone_of(s, arcs))
         else:
             shot["value"] = 1
@@ -139,7 +141,7 @@ def zone_of(s: dict, arcs: dict) -> dict:
     """Shot distance (rough feet), side angle and zone, from the shooter's feet."""
     feet, rim, margin = s.get("feet"), s.get("rim_at_take"), s.get("margin")
     side = s.get("basket")
-    if not feet or not rim or margin is None or side not in arcs:
+    if s.get("points") not in (2, 3) or not feet or not rim or margin is None or side not in arcs:
         return {"zone": "unknown"}
     dist = max(0.0, ARC_FT + margin)
     if dist > MAX_SHOT_FT:
@@ -188,38 +190,49 @@ def attach_possessions(shots: list, poss: dict) -> None:
 # ---------------------------------------------------------------- counting
 
 def count_shots(shots: list) -> Counter:
-    """Raw counts for any group of shots (a team, a player, a pile of games)."""
+    """Additive counts; point keys are known subtotals, paired with *_unknown_makes."""
     c = Counter()
     for s in shots:
         m = int(s["made"])
-        c["pts"] += s["pts"]
+        known = s["kind"] == "FT" or (s.get("value_known", True) and s.get("value") is not None)
+        if s["kind"] != "FT" and known and s["value"] not in (2, 3):
+            raise ValueError(f"unsupported FG value: {s['value']!r}")
+        points = (1 if s["kind"] == "FT" else s["value"]) * m if known else 0
+
+        def add_points(key):
+            c[key] += points
+            c[key + "_unknown_makes"] += m if not known else 0
+
+        add_points("pts")
         if s["kind"] == "FT":
             c["fta"] += 1
             c["ftm"] += m
             if s.get("second_chance"):
-                c["pts_second_chance"] += s["pts"]
+                add_points("pts_second_chance")
             if s.get("off_to"):
-                c["pts_off_to"] += s["pts"]
+                add_points("pts_off_to")
             continue
         c["fga"] += 1
         c["fgm"] += m
-        k = "fg3" if s["value"] == 3 else "fg2"
-        c[k + "a"] += 1
-        c[k + "m"] += m
-        c["fga_value_unknown"] += 0 if s.get("value_known", True) else 1
-        z = s.get("zone", "unknown")
+        if known:
+            k = "fg3" if s["value"] == 3 else "fg2"
+            c[k + "a"] += 1
+            c[k + "m"] += m
+        c["fga_value_unknown"] += 0 if known else 1
+        c["fgm_value_unknown"] += 0 if known else m
+        z = s.get("zone", "unknown") if known else "unknown"
         c[f"z_{z}_a"] += 1
         c[f"z_{z}_m"] += m
-        c[f"z_{z}_pts"] += s["pts"]
+        add_points(f"z_{z}_pts")
         tm = s.get("timing", "unknown")
         c[f"tm_{tm}_a"] += 1
         c[f"tm_{tm}_m"] += m
         if s.get("second_chance"):
-            c["pts_second_chance"] += s["pts"]
+            add_points("pts_second_chance")
         elif s.get("timing") == "early" and s.get("into_poss_s", 99) <= TRANSITION_S:
-            c["pts_transition"] += s["pts"]
+            add_points("pts_transition")
         if s.get("off_to"):
-            c["pts_off_to"] += s["pts"]
+            add_points("pts_off_to")
     return c
 
 
@@ -270,11 +283,26 @@ def stat(value, source, trust, note=None):
 
 
 def pct(a, b):
-    return round(100 * a / b, 1) if b else None
+    return round(100 * a / b, 1) if b and a is not None else None
 
 
 def ratio(a, b, nd=2):
-    return round(a / b, nd) if b else None
+    return round(a / b, nd) if b and a is not None else None
+
+
+def exact_points(c: Counter, key="pts"):
+    return None if c[key + "_unknown_makes"] else c[key]
+
+
+def point_stat(c: Counter, key, source, trust, note=None):
+    return {**stat(exact_points(c, key), source, trust, note),
+            "known_subtotal": c[key], "unknown_makes": c[key + "_unknown_makes"]}
+
+
+def split_stat(c: Counter, key):
+    subtotal = f"{c[key + 'm']}/{c[key + 'a']}"
+    return {**stat(None if c["fga_value_unknown"] else subtotal, SRC_THREES, FAIR),
+            "known_subtotal": subtotal}
 
 
 def team_report(c: Counter, opp: Counter) -> dict:
@@ -283,23 +311,24 @@ def team_report(c: Counter, opp: Counter) -> dict:
     games = max(1, c["games"])
     r = {
         "games": c["games"],
-        "pts": stat(c["pts"], SRC_THREES, SOLID, "points need 2 vs 3, which is close to Hudl"),
+        "pts": point_stat(c, "pts", SRC_THREES, SOLID, "exact total unavailable if any made FG has unresolved value"),
+        "fga_value_unknown": c["fga_value_unknown"], "fgm_value_unknown": c["fgm_value_unknown"],
         "fg": stat(f"{c['fgm']}/{fga}", SRC_SHOTS, SOLID),
-        "fg2": stat(f"{c['fg2m']}/{c['fg2a']}", SRC_THREES, FAIR),
-        "fg3": stat(f"{c['fg3m']}/{c['fg3a']}", SRC_THREES, FAIR),
+        "fg2": split_stat(c, "fg2"),
+        "fg3": split_stat(c, "fg3"),
         "ft": stat(f"{c['ftm']}/{fta}", SRC_SHOTS, SOLID),
         "fg_pct": stat(pct(c["fgm"], fga), SRC_SHOTS, SOLID),
-        "efg_pct": stat(pct(c["fgm"] + 0.5 * c["fg3m"], fga), SRC_THREES, FAIR),
-        "ts_pct": stat(pct(c["pts"], 2 * (fga + 0.44 * fta)), SRC_THREES, FAIR),
+        "efg_pct": stat(None if c["fgm_value_unknown"] else pct(c["fgm"] + 0.5 * c["fg3m"], fga), SRC_THREES, FAIR),
+        "ts_pct": stat(pct(exact_points(c), 2 * (fga + 0.44 * fta)), SRC_THREES, FAIR),
         "ft_rate": stat(ratio(fta, fga), SRC_SHOTS, SOLID, "FTA per FGA"),
-        "fg3a_rate": stat(ratio(c["fg3a"], fga), SRC_THREES, FAIR, "share of FGA that are 3s"),
+        "fg3a_rate": stat(None if c["fga_value_unknown"] else ratio(c["fg3a"], fga), SRC_THREES, FAIR, "share of FGA that are 3s"),
         "shot_mix": {}, "points_by_zone": {}, "fg_pct_by_zone": {},
     }
     for z in ZONES:
         a = c[f"z_{z}_a"]
         trust = FAIR if z in ("corner3", "above_break3") else ROUGH
         r["shot_mix"][z] = stat(pct(a, fga), SRC_THREES + " (feet position)", trust, f"{a} FGA")
-        r["points_by_zone"][z] = stat(c[f"z_{z}_pts"], SRC_THREES + " (feet position)", trust)
+        r["points_by_zone"][z] = point_stat(c, f"z_{z}_pts", SRC_THREES + " (feet position)", trust)
         r["fg_pct_by_zone"][z] = stat(pct(c[f"z_{z}_m"], a), SRC_THREES + " (feet position)", trust,
                                       f"{c[f'z_{z}_m']} of {a}")
     if c["has_poss"] and opp["has_poss"]:
@@ -311,8 +340,8 @@ def team_report(c: Counter, opp: Counter) -> dict:
                                         "FGA - OREB + TO + 0.44 FTA"),
             "pace": stat(round((poss + opp["poss_tracked"]) / 2 / games, 1), SRC_POSS, ROUGH,
                          f"possessions per team per {GAME_MINUTES} minutes"),
-            "off_ppp": stat(ratio(c["pts"], poss), SRC_THREES + " + " + SRC_POSS, ROUGH, "points per possession"),
-            "def_ppp": stat(ratio(opp["pts"], opp["poss_tracked"]), SRC_THREES + " + " + SRC_POSS, ROUGH,
+            "off_ppp": stat(ratio(exact_points(c), poss), SRC_THREES + " + " + SRC_POSS, ROUGH, "points per possession"),
+            "def_ppp": stat(ratio(exact_points(opp), opp["poss_tracked"]), SRC_THREES + " + " + SRC_POSS, ROUGH,
                             "opponent points per opponent possession"),
             "oreb": stat(c["oreb"], SRC_POSS, ROUGH), "dreb": stat(c["dreb"], SRC_POSS, ROUGH),
             "to": stat(c["to"], SRC_POSS, ROUGH), "stl": stat(c["stl"], SRC_POSS, ROUGH),
@@ -320,10 +349,10 @@ def team_report(c: Counter, opp: Counter) -> dict:
             "oreb_pct": stat(pct(c["oreb"], c["oreb"] + opp["dreb"]), SRC_POSS, ROUGH),
             "dreb_pct": stat(pct(c["dreb"], c["dreb"] + opp["oreb"]), SRC_POSS, ROUGH),
             "to_pct": stat(pct(c["to"], poss), SRC_POSS, ROUGH, "turnovers per possession"),
-            "pts_second_chance": stat(c["pts_second_chance"], SRC_THREES + " + " + SRC_POSS, ROUGH),
-            "pts_transition": stat(c["pts_transition"], SRC_THREES + " + " + SRC_POSS, ROUGH,
+            "pts_second_chance": point_stat(c, "pts_second_chance", SRC_THREES + " + " + SRC_POSS, ROUGH),
+            "pts_transition": point_stat(c, "pts_transition", SRC_THREES + " + " + SRC_POSS, ROUGH,
                                    f"first-chance FG points within {TRANSITION_S:.0f} s of getting the ball"),
-            "pts_off_to": stat(c["pts_off_to"], SRC_THREES + " + " + SRC_POSS, ROUGH),
+            "pts_off_to": point_stat(c, "pts_off_to", SRC_THREES + " + " + SRC_POSS, ROUGH),
             "shot_timing": {t: stat(pct(c[f"tm_{t}_a"], fga), SRC_POSS, ROUGH, f"{c[f'tm_{t}_a']} FGA")
                             for t in TIMING},
         })
@@ -335,8 +364,12 @@ def player_report(c: Counter, team_fga: int) -> dict:
     zones = sorted(((z, c[f"z_{z}_a"]) for z in ZONES if c[f"z_{z}_a"] and z != "unknown"), key=lambda x: -x[1])
     timed = sum(c[f"tm_{t}_a"] for t in TIMING if t != "unknown")
     return {
-        "games": c["games"], "fga": fga, "fgm": c["fgm"], "fg3a": c["fg3a"], "fg3m": c["fg3m"],
-        "fta": c["fta"], "ftm": c["ftm"], "pts": c["pts"],
+        "games": c["games"], "fga": fga, "fgm": c["fgm"],
+        "fg3a": None if c["fga_value_unknown"] else c["fg3a"],
+        "fg3m": None if c["fgm_value_unknown"] else c["fg3m"],
+        "fg3a_known": c["fg3a"], "fg3m_known": c["fg3m"],
+        "fga_value_unknown": c["fga_value_unknown"], "fgm_value_unknown": c["fgm_value_unknown"],
+        "fta": c["fta"], "ftm": c["ftm"], "pts": exact_points(c), "pts_known": c["pts"],
         "fg_pct": pct(c["fgm"], fga), "share_of_team_fga": pct(fga, team_fga),
         "small_sample": fga < SMALL_SAMPLE,
         "favorite_zones": [{"zone": z, "fga": a, "share": pct(a, fga)} for z, a in zones[:3]],
@@ -367,8 +400,8 @@ def build(counts_list: list, team: str | None = None) -> dict:
         out["teams"][tm] = team_report(teams[tm], opp)
         out["players"][tm] = {num: player_report(c, teams[tm]["fga"])
                               for (t, num), c in sorted(players.items(), key=lambda x: num_key(x[0][1])) if t == tm}
-    out["trust_levels"] = {SOLID: "shot attempts, makes and free throws; close to Hudl",
-                           FAIR: "needs 2 vs 3 or a jersey number; mostly right, check odd ones",
+    out["trust_levels"] = {SOLID: "model-drafted shot attempts, makes and free throws; not independently verified",
+                           FAIR: "depends on unverified 2 vs 3 or jersey calls; unresolved values remain unavailable",
                            ROUGH: "needs feet distance or possession tracking; a direction, not a number to quote"}
     return out
 
@@ -393,7 +426,9 @@ def whole(x) -> str:
     return "?" if x is None else f"{round(x)}"
 
 
-def pts_word(n: int) -> str:
+def pts_word(n: int | None, known=0) -> str:
+    if n is None:
+        return f"points unavailable (known subtotal: {known} pts)"
     return f"{n} pt" if n == 1 else f"{n} pts"
 
 
@@ -403,16 +438,22 @@ def scouting_text(doc: dict, team: str, title: str) -> str:
     games = t["games"]
     per = f" over {games} games" if games > 1 else ""
     lines = [title, ""]
-    lines.append(f"Team shooting{per}: {v('pts')} points, FG {v('fg')} ({whole(v('fg_pct'))}%), 3PT {v('fg3')}, "
-                 f"FT {v('ft')}. Effective FG {whole(v('efg_pct'))}%, true shooting {whole(v('ts_pct'))}%.")
-    lines.append(f"{whole(100 * (v('fg3a_rate') or 0))}% of their shots are 3s. They get {v('ft_rate')} free throw "
+    points = f"{v('pts')} points" if v('pts') is not None else pts_word(None, t["pts"]["known_subtotal"])
+    threes = v("fg3") if v("fg3") is not None else f"unavailable (known subtotal: {t['fg3']['known_subtotal']})"
+    efg = f"{whole(v('efg_pct'))}%" if v("efg_pct") is not None else "unavailable"
+    ts = f"{whole(v('ts_pct'))}%" if v("ts_pct") is not None else "unavailable"
+    lines.append(f"Team shooting{per}: {points}, FG {v('fg')} ({whole(v('fg_pct'))}%), 3PT {threes}, "
+                 f"FT {v('ft')}. Effective FG {efg}, true shooting {ts}.")
+    share = (f"{whole(100 * v('fg3a_rate'))}% of their shots are 3s." if v("fg3a_rate") is not None
+             else "Share of shots that are 3s is unavailable.")
+    lines.append(f"{share} They get {v('ft_rate') if v('ft_rate') is not None else 'unavailable'} free throw "
                  f"tries per field goal try.")
     mix = sorted(((z, t["shot_mix"][z]) for z in ZONES if z != "unknown"), key=lambda x: -(x[1]["value"] or 0))
     parts = [f"{ZONE_NAMES[z]} {whole(m['value'])}% ({t['fg_pct_by_zone'][z]['note']})" for z, m in mix if m["value"]]
     lines.append("Where they shoot from (share of shots, makes): " + "; ".join(parts) + ".")
     if "possessions" in t:
         lines.append(f"Rough, from possession tracking: about {whole(v('pace'))} possessions a game, "
-                     f"{v('off_ppp')} points per possession, turnovers on {whole(v('to_pct'))}% of possessions, "
+                     f"{v('off_ppp') if v('off_ppp') is not None else 'unavailable'} points per possession, turnovers on {whole(v('to_pct'))}% of possessions, "
                      f"offensive rebound rate {whole(v('oreb_pct'))}%.")
         tm = t["shot_timing"]
         if tm["early"]["value"] is not None:
@@ -420,15 +461,17 @@ def scouting_text(doc: dict, team: str, title: str) -> str:
                          f"{EARLY_S:.0f} s of a possession, {whole(tm['late']['value'])}% after {LATE_S:.0f} s.")
     lines += ["", "Players (by jersey number, only where the number read was confident):"]
     players = doc["players"][team]
-    ranked = sorted(((n, p) for n, p in players.items() if n != "unknown"), key=lambda x: (-x[1]["fga"], -x[1]["pts"]))
+    ranked = sorted(((n, p) for n, p in players.items() if n != "unknown"), key=lambda x: (-x[1]["fga"], -x[1]["pts_known"]))
     for num, p in ranked:
         if not p["fga"] and not p["fta"]:
             continue
-        s = f"#{num}: {pts_word(p['pts'])}"
+        s = f"#{num}: {pts_word(p['pts'], p['pts_known'])}"
         if p["fga"]:
             s += f", takes {whole(p['share_of_team_fga'])}% of the team's shots, FG {p['fgm']} of {p['fga']}"
         if p["fg3a"]:
             s += f", 3PT {p['fg3m']} of {p['fg3a']}"
+        elif p["fga_value_unknown"]:
+            s += f", 3PT unavailable (known subtotal: {p['fg3m_known']} of {p['fg3a_known']})"
         if p["fta"]:
             s += f", FT {p['ftm']} of {p['fta']}"
         if p["fga"] >= 4:
@@ -445,9 +488,9 @@ def scouting_text(doc: dict, team: str, title: str) -> str:
     unk = players.get("unknown")
     if unk:
         lines.append(f"Unknown player (number not read confidently): {unk['fga']} FGA, {unk['fta']} FTA, "
-                     f"{pts_word(unk['pts'])} ({whole(unk['share_of_team_fga'])}% of shots).")
-    lines += ["", "Shot counts and makes are solid. 2 vs 3 and jersey numbers are mostly right. Zones inside the arc "
-              "and anything from possession tracking are rough."]
+                     f"{pts_word(unk['pts'], unk['pts_known'])} ({whole(unk['share_of_team_fga'])}% of shots).")
+    lines += ["", "Shot counts, makes, point values and jersey numbers are model estimates, not independently verified. "
+              "Zones inside the arc and possession tracking are rough estimates too."]
     return "\n".join(lines) + "\n"
 
 
@@ -488,14 +531,20 @@ def hudl_compare(game: str, gc: dict) -> list:
         def adv(c, o, poss=None):
             fga, fta = c["fga"], c["fta"]
             p = poss if poss is not None else fga - c["oreb"] + c["to"] + 0.44 * fta
-            return {"eFG%": pct(c["fgm"] + 0.5 * c["fg3m"], fga), "TS%": pct(c["pts"], 2 * (fga + 0.44 * fta)),
-                    "FT rate": ratio(fta, fga), "3PA rate": ratio(c["fg3a"], fga),
-                    "poss (formula)": round(p, 1), "pts/poss": ratio(c["pts"], p),
+            return {"eFG%": None if c["fgm_value_unknown"] else pct(c["fgm"] + 0.5 * c["fg3m"], fga),
+                    "TS%": pct(exact_points(c), 2 * (fga + 0.44 * fta)),
+                    "FT rate": ratio(fta, fga), "3PA rate": None if c["fga_value_unknown"] else ratio(c["fg3a"], fga),
+                    "poss (formula)": round(p, 1), "pts/poss": ratio(exact_points(c), p),
                     "OREB%": pct(c["oreb"], c["oreb"] + o["dreb"]), "TO%": pct(c["to"], p)}
         aa, ab = adv(a, oa), adv(b, ob)
         for k, label in (("fg", "FG"), ("fg2", "2PT"), ("fg3", "3PT"), ("ft", "FT")):
-            rows.append((tm, label, f"{a[k + 'm']}/{a[k + 'a']}", f"{b[k + 'm']}/{b[k + 'a']}"))
-        rows.append((tm, "PTS", a["pts"], b["pts"]))
+            value = f"{a[k + 'm']}/{a[k + 'a']}"
+            if k in ("fg2", "fg3") and a["fga_value_unknown"]:
+                value = f"unavailable (known subtotal: {value})"
+            rows.append((tm, label, value, f"{b[k + 'm']}/{b[k + 'a']}"))
+        rows.append((tm, "PTS", exact_points(a), b["pts"]))
+        if a["pts_unknown_makes"]:
+            rows.append((tm, "PTS known subtotal", a["pts"], "-"))
         for k in ("eFG%", "TS%", "FT rate", "3PA rate"):
             rows.append((tm, k, aa[k], ab[k]))
         if a["has_poss"]:
@@ -504,9 +553,9 @@ def hudl_compare(game: str, gc: dict) -> list:
             for k in ("poss (formula)", "pts/poss", "OREB%", "TO%"):
                 rows.append((tm, k + " (rough)", aa[k], ab[k]))
             rows.append((tm, "poss (timeline, rough)", a["poss_tracked"], "-"))
-            rows.append((tm, "2nd chance pts (rough)", a["pts_second_chance"], b["second_chance_pts"]))
-            rows.append((tm, "transition pts (rough)", a["pts_transition"], b["transition_pts"]))
-            rows.append((tm, "pts off TO (rough)", a["pts_off_to"], b["pts_off_to"]))
+            rows.append((tm, "2nd chance pts (rough)", exact_points(a, "pts_second_chance"), b["second_chance_pts"]))
+            rows.append((tm, "transition pts (rough)", exact_points(a, "pts_transition"), b["transition_pts"]))
+            rows.append((tm, "pts off TO (rough)", exact_points(a, "pts_off_to"), b["pts_off_to"]))
         rows.append((tm, "paint pts (rim+paint, rough)", a["z_rim_pts"] + a["z_paint_pts"], b["paint_pts"]))
     return rows
 
@@ -515,7 +564,7 @@ def print_rows(game: str, rows: list) -> None:
     print(f"\n{game}: AIM vs Hudl")
     print(f"  {'team':9} {'stat':30} {'AIM':>8} {'Hudl':>8}")
     for tm, k, a, b in rows:
-        print(f"  {tm:9} {k:30} {str(a):>8} {str(b):>8}")
+        print(f"  {tm:9} {k:30} {str(a) if a is not None else 'unavailable':>8} {str(b) if b is not None else 'unavailable':>8}")
 
 
 # ---------------------------------------------------------------- main

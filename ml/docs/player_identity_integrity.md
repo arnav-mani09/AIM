@@ -87,7 +87,7 @@ conflicts and rejection through `attribute` instead of confident naming.
 ## Parent verification
 
 The parent independently loaded only the original `player_index` function from
-`ec4082e` into the current regression suite: five expected assertion failures,
+`ec4082e` into the current regression suite: six expected assertion failures,
 zero execution errors. No working source was reverted. Evidence:
 `/tmp/aim-player-index-parent-before.log`.
 
