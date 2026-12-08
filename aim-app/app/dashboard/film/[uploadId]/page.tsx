@@ -23,10 +23,15 @@ type Params = {
 
 export default function FilmEditorPage() {
   const params = useParams<Params>();
-  const router = useRouter();
   const searchParams = useSearchParams();
   const teamId = searchParams.get("team");
   const uploadId = Number(params.uploadId);
+
+  return <FilmEditor key={JSON.stringify([teamId, uploadId])} teamId={teamId} uploadId={uploadId} />;
+}
+
+function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: number }) {
+  const router = useRouter();
   const [token, setToken] = useState<string | null>(null);
   const [upload, setUpload] = useState<GameUploadRecord | null>(null);
   const [segments, setSegments] = useState<FilmSegment[]>([]);
@@ -42,11 +47,22 @@ export default function FilmEditorPage() {
   const [formMessage, setFormMessage] = useState("");
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [previewBounds, setPreviewBounds] = useState<{ start: number; end: number } | null>(null);
+  const [publishingIds, setPublishingIds] = useState<Set<number>>(new Set());
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const activeRef = useRef(false);
+  const createPendingRef = useRef(false);
+  const publishPendingRef = useRef(new Set<number>());
   const statusLabel = upload?.status ?? "processing";
   const isReady = statusLabel === "ready";
   const isError = statusLabel === "error";
   const isProcessing = !isReady && !isError;
+
+  useEffect(() => {
+    activeRef.current = true;
+    return () => {
+      activeRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!teamId) {
@@ -66,50 +82,49 @@ export default function FilmEditorPage() {
     if (!token || !teamId) {
       return;
     }
-    setLoading(true);
-    fetchGameUpload(token, Number(teamId), uploadId)
-      .then(async (uploadData) => {
+    let cancelled = false;
+    let inFlight = false;
+    let interval: ReturnType<typeof setInterval> | undefined;
+    const load = async (initial: boolean) => {
+      if (cancelled || inFlight) return;
+      inFlight = true;
+      try {
+        const uploadData = await fetchGameUpload(token, Number(teamId), uploadId);
+        if (cancelled) return;
         setUpload(uploadData);
         setError(null);
+        if (uploadData.status === "error") {
+          clearInterval(interval);
+          interval = undefined;
+        } else if (interval === undefined) {
+          interval = setInterval(() => void load(false), 5000);
+        }
         if (uploadData.status === "ready") {
           const segmentsData = await fetchFilmSegments(token, Number(teamId), uploadId);
-          setSegments(segmentsData);
+          if (!cancelled) {
+            setSegments(segmentsData);
+            clearInterval(interval);
+            interval = undefined;
+          }
         } else {
           setSegments([]);
         }
-      })
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load film"))
-      .finally(() => setLoading(false));
+      } catch (err) {
+        if (!cancelled && initial) {
+          setError(err instanceof Error ? err.message : "Failed to load film");
+        }
+      } finally {
+        inFlight = false;
+        if (!cancelled && initial) setLoading(false);
+      }
+    };
+    setLoading(true);
+    void load(true);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
   }, [token, teamId, uploadId]);
-
-  useEffect(() => {
-    if (!token || !teamId || !upload) return;
-    if (upload.status === "ready" || upload.status === "error") return;
-    const interval = setInterval(() => {
-      fetchGameUpload(token, Number(teamId), uploadId)
-        .then(async (data) => {
-          setUpload(data);
-          if (data.status === "ready") {
-            const segmentsData = await fetchFilmSegments(token, Number(teamId), uploadId);
-            setSegments(segmentsData);
-          }
-        })
-        .catch(() => {
-          /* silent retry */
-        });
-    }, 5000);
-    return () => clearInterval(interval);
-  }, [token, teamId, upload, uploadId]);
-
-  useEffect(() => {
-    if (!token || !teamId) return;
-    if (upload?.status !== "ready") return;
-    fetchFilmSegments(token, Number(teamId), uploadId)
-      .then((segmentData) => setSegments(segmentData))
-      .catch(() => {
-        /* ignore */
-      });
-  }, [token, teamId, upload?.status, uploadId]);
 
   const playable = upload != null && ["processing", "ready"].includes(upload.status);
   const hasProxy = upload?.has_proxy ?? false;
@@ -195,15 +210,16 @@ export default function FilmEditorPage() {
   };
 
   const applySegmentToForm = (segment: FilmSegment) => {
-    handleStartChange(segment.start_second);
-    handleEndChange(segment.end_second);
+    setStartValue(segment.start_second);
+    setEndValue(segment.end_second);
     setLabel(segment.label ?? "");
     setNotes(segment.notes ?? "");
   };
 
   const handleCreateSegment = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!token || !teamId) return;
+    if (!token || !teamId || !activeRef.current || createPendingRef.current) return;
+    createPendingRef.current = true;
     setFormStatus("loading");
     setFormMessage("");
     try {
@@ -213,24 +229,35 @@ export default function FilmEditorPage() {
         label: label || undefined,
         notes: notes || undefined,
       });
+      if (!activeRef.current) return;
       setSegments((prev) => [...prev, segment].sort((a, b) => a.start_second - b.start_second));
       setLabel("");
       setNotes("");
       setFormStatus("success");
       setFormMessage("Segment saved.");
     } catch (err) {
+      if (!activeRef.current) return;
       setFormStatus("error");
       setFormMessage(err instanceof Error ? err.message : "Failed to save segment");
+    } finally {
+      createPendingRef.current = false;
     }
   };
 
   const handlePublish = async (segmentId: number) => {
-    if (!token || !teamId) return;
+    if (!token || !teamId || !activeRef.current || publishPendingRef.current.has(segmentId)) return;
+    publishPendingRef.current.add(segmentId);
+    setPublishingIds(new Set(publishPendingRef.current));
     try {
       const clip = await publishFilmSegment(token, Number(teamId), uploadId, segmentId);
+      if (!activeRef.current) return;
       setClips((prev) => [clip, ...prev]);
     } catch (err) {
+      if (!activeRef.current) return;
       setError(err instanceof Error ? err.message : "Failed to publish clip");
+    } finally {
+      publishPendingRef.current.delete(segmentId);
+      if (activeRef.current) setPublishingIds(new Set(publishPendingRef.current));
     }
   };
 
@@ -346,6 +373,7 @@ export default function FilmEditorPage() {
                         </button>
                         <button
                           onClick={() => handlePublish(segment.id)}
+                          disabled={publishingIds.has(segment.id)}
                           className="rounded-full bg-accent px-3 py-1 font-semibold text-white"
                         >
                           Publish clip

@@ -18,6 +18,12 @@ Consequently, fulfillment is not proof of deletion. The component neither remove
 rows optimistically nor announces success. It renders the parent's `films` as the
 source of truth. Confirmation, API calls, and backend DELETE semantics are unchanged.
 
+Parent integration follow-up: the dashboard now forwards active-scope deletion
+failures to this callback, so the row-level errors are used by the real parent,
+not only mocked callbacks. Cancelled confirmation remains a resolved no-op.
+Late settlements from abandoned scopes are ignored. See
+`DASHBOARD_SCOPE_RELIABILITY.md` for that separate integration and its checks.
+
 ## Implementation
 
 - A synchronous ref-backed per-film lock prevents duplicate actions from the same

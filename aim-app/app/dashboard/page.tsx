@@ -89,8 +89,13 @@ function Dashboard() {
   const [clipLoading, setClipLoading] = useState(false);
   const [clipError, setClipError] = useState<string | null>(null);
   const [filmTeamId, setFilmTeamId] = useState<number | "">("");
+  const dataScope = useMemo(() => ({ token: authToken, teamId: filmTeamId }), [authToken, filmTeamId]);
+  const activeDataScope = useRef<typeof dataScope | null>(null);
+  const [libraryScope, setLibraryScope] = useState<typeof dataScope | null>(null);
+  const [gamesScope, setGamesScope] = useState<typeof dataScope | null>(null);
   const [filmList, setFilmList] = useState<GameUploadRecord[]>([]);
   const [filmListTeamId, setFilmListTeamId] = useState<number | "">("");
+  const [filmListToken, setFilmListToken] = useState<string | null>(null);
   const [filmLoading, setFilmLoading] = useState(false);
   const [filmError, setFilmError] = useState<string | null>(null);
   const [filmStatus, setFilmStatus] = useState<"idle" | "loading" | "error" | "success">("idle");
@@ -121,6 +126,12 @@ function Dashboard() {
   const [gamesError, setGamesError] = useState<string | null>(null);
   const [newGameForm, setNewGameForm] = useState({ matchup: "", scheduledAt: "", location: "" });
   const [newGameStatus, setNewGameStatus] = useState<"idle" | "loading">("idle");
+  const gameSubmitOwner = useRef<typeof dataScope | null>(null);
+
+  useEffect(() => {
+    activeDataScope.current = dataScope;
+    return () => { activeDataScope.current = null; };
+  }, [dataScope]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -150,9 +161,14 @@ function Dashboard() {
 
   useEffect(() => {
     const version = ++filmRequestVersion.current;
+    setLibraryScope(dataScope);
+    setClipList([]);
+    setFilmError(null);
+    setClipError(null);
     if (!authToken || filmTeamId === "") {
       setFilmList([]);
-      setClipList([]);
+      setFilmLoading(false);
+      setClipLoading(false);
       return;
     }
     setFilmLoading(true);
@@ -162,6 +178,7 @@ function Dashboard() {
         if (version !== filmRequestVersion.current) return;
         setFilmList(uploads);
         setFilmListTeamId(filmTeamId);
+        setFilmListToken(authToken);
         setFilmError(null);
         setClipList(clips);
         setClipError(null);
@@ -178,7 +195,7 @@ function Dashboard() {
         setClipLoading(false);
       });
     return () => { filmRequestVersion.current += 1; };
-  }, [authToken, filmTeamId, filmRefreshTick]);
+  }, [authToken, filmTeamId, filmRefreshTick, dataScope]);
 
   const filmsAwaitingServer = filmList.some((film) => ["importing", "processing", "pending"].includes(film.status));
   useEffect(() => {
@@ -188,36 +205,54 @@ function Dashboard() {
   }, [authToken, filmTeamId, filmsAwaitingServer]);
 
   useEffect(() => {
+    let active = true;
+    setGamesScope(dataScope);
+    setGamesList([]);
+    setGamesError(null);
+    setNewGameStatus("idle");
     if (!authToken || filmTeamId === "") {
-      setGamesList([]);
+      setGamesLoading(false);
       return;
     }
     setGamesLoading(true);
     fetchGames(authToken, filmTeamId)
       .then((data) => {
+        if (!active) return;
         setGamesList(data);
         setGamesError(null);
       })
-      .catch((error) => setGamesError(error instanceof Error ? error.message : "Unable to load games"))
-      .finally(() => setGamesLoading(false));
-  }, [authToken, filmTeamId]);
+      .catch((error) => {
+        if (!active) return;
+        setGamesError(error instanceof Error ? error.message : "Unable to load games");
+      })
+      .finally(() => {
+        if (active) setGamesLoading(false);
+      });
+    return () => { active = false; };
+  }, [authToken, filmTeamId, dataScope]);
 
   const handleCreateGame = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!authToken || filmTeamId === "" || !newGameForm.matchup || !newGameForm.scheduledAt) return;
+    if (!authToken || filmTeamId === "" || !newGameForm.matchup || !newGameForm.scheduledAt
+        || activeDataScope.current !== dataScope || gameSubmitOwner.current === dataScope) return;
+    gameSubmitOwner.current = dataScope;
     setNewGameStatus("loading");
+    setGamesError(null);
     try {
       const game = await createGame(authToken, filmTeamId, {
         matchup: newGameForm.matchup,
         scheduled_at: new Date(newGameForm.scheduledAt).toISOString(),
         location: newGameForm.location || undefined,
       });
+      if (activeDataScope.current !== dataScope) return;
       setGamesList((prev) => [game, ...prev]);
       setNewGameForm({ matchup: "", scheduledAt: "", location: "" });
     } catch (error) {
+      if (activeDataScope.current !== dataScope) return;
       setGamesError(error instanceof Error ? error.message : "Failed to create game");
     } finally {
-      setNewGameStatus("idle");
+      if (gameSubmitOwner.current === dataScope) gameSubmitOwner.current = null;
+      if (activeDataScope.current === dataScope) setNewGameStatus("idle");
     }
   };
 
@@ -261,6 +296,7 @@ function Dashboard() {
       });
       setFilmList((prev) => [upload, ...(filmListTeamId === job.teamId ? prev : []).filter((item) => item.id !== upload.id)]);
       setFilmListTeamId(job.teamId);
+      setFilmListToken(authToken);
       setFilmRefreshTick((value) => value + 1);
       setPendingFilm(null);
       setFilmProgress(null);
@@ -333,6 +369,7 @@ function Dashboard() {
         });
         setFilmList((prev) => [upload, ...(filmListTeamId === filmTeamId ? prev : []).filter((item) => item.id !== upload.id)]);
         setFilmListTeamId(filmTeamId);
+        setFilmListToken(authToken);
         setFilmRefreshTick((value) => value + 1);
         setFilmStatus("success");
         setFilmFeedback("Import queued. You can leave this page; AIM will transfer the video and prepare it in the background.");
@@ -414,6 +451,7 @@ function Dashboard() {
         const upload = result.upload;
         setFilmList((prev) => [upload, ...(filmListTeamId === job.teamId ? prev : []).filter((item) => item.id !== upload.id)]);
         setFilmListTeamId(job.teamId);
+        setFilmListToken(authToken);
         setFilmStatus(upload.status === "error" ? "error" : "success");
         setFilmFeedback(upload.status === "error"
           ? "Your film was already received and has been kept in your library, but processing needs attention. You do not need to upload it again."
@@ -500,25 +538,32 @@ function Dashboard() {
   };
 
   const handleDeleteUpload = async (uploadId: number) => {
-    if (!authToken || filmTeamId === "") return;
+    if (!authToken || filmTeamId === "" || activeDataScope.current !== dataScope) return;
     if (!window.confirm("Remove this film from the library?")) {
       return;
     }
     try {
       await deleteGameFilm(authToken, filmTeamId, uploadId);
+      if (activeDataScope.current !== dataScope) return;
+      filmRequestVersion.current += 1;
       setFilmList((prev) => prev.filter((upload) => upload.id !== uploadId));
+      setFilmRefreshTick((value) => value + 1);
     } catch (error) {
-      setFilmStatus("error");
-      setFilmFeedback(error instanceof Error ? error.message : "Failed to delete film");
+      if (activeDataScope.current !== dataScope) return;
+      throw error instanceof Error ? error : new Error("Failed to delete film");
     }
   };
 
   const handleDeleteClip = async (clipId: number) => {
-    if (!authToken || filmTeamId === "") return;
+    if (!authToken || filmTeamId === "" || activeDataScope.current !== dataScope) return;
     try {
       await deleteClip(authToken, filmTeamId, clipId);
+      if (activeDataScope.current !== dataScope) return;
+      filmRequestVersion.current += 1;
       setClipList((prev) => prev.filter((clip) => clip.id !== clipId));
+      setFilmRefreshTick((value) => value + 1);
     } catch (error) {
+      if (activeDataScope.current !== dataScope) return;
       alert(error instanceof Error ? error.message : "Failed to delete clip");
     }
   };
@@ -714,10 +759,10 @@ function Dashboard() {
           </section>
 
           <FilmLibrary
-            films={filmListTeamId === filmTeamId ? filmList : []}
+            films={filmListTeamId === filmTeamId && filmListToken === authToken ? filmList : []}
             teamId={filmTeamId}
-            loading={filmLoading}
-            error={filmError}
+            loading={libraryScope !== dataScope || filmLoading}
+            error={libraryScope === dataScope ? filmError : null}
             onDelete={handleDeleteUpload}
             onRefresh={() => setFilmRefreshTick((value) => value + 1)}
           />
@@ -740,7 +785,7 @@ function Dashboard() {
               </div>
               {filmTeamId === "" ? (
                 <p className="mt-2 text-sm text-subtext">Select a team to view clips.</p>
-              ) : clipLoading ? (
+              ) : libraryScope !== dataScope || clipLoading ? (
                 <p className="mt-2 text-sm text-subtext">Loading clips…</p>
               ) : clipError ? (
                 <p className="mt-2 text-sm text-red-500">{clipError}</p>
@@ -862,7 +907,7 @@ function Dashboard() {
             <p className="text-sm font-semibold text-ink">Team games</p>
             {filmTeamId === "" ? (
               <p className="mt-2 text-sm text-subtext">Select a team to view games.</p>
-            ) : gamesLoading ? (
+            ) : gamesScope !== dataScope || gamesLoading ? (
               <p className="mt-2 text-sm text-subtext">Loading games…</p>
             ) : gamesError ? (
               <p className="mt-2 text-sm text-red-500">{gamesError}</p>
