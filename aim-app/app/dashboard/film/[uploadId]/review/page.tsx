@@ -54,7 +54,6 @@ function clock(seconds: number) {
 
 export default function ReviewPage() {
   const params = useParams<{ uploadId: string }>();
-  const router = useRouter();
   const searchParams = useSearchParams();
   const uploadId = Number(params.uploadId);
   const teamParam = searchParams.get("team");
@@ -62,6 +61,24 @@ export default function ReviewPage() {
   // Development only: ?mock=1 opens the screen with fake shots, no login needed.
   const mockOnly = process.env.NODE_ENV === "development" && searchParams.get("mock") === "1";
 
+  return (
+    <ReviewScope
+      key={JSON.stringify([params.uploadId, teamParam, mockOnly])}
+      uploadId={uploadId}
+      teamId={teamId}
+      teamParam={teamParam}
+      mockOnly={mockOnly}
+    />
+  );
+}
+
+function ReviewScope({ uploadId, teamId, teamParam, mockOnly }: {
+  uploadId: number;
+  teamId: number;
+  teamParam: string | null;
+  mockOnly: boolean;
+}) {
+  const router = useRouter();
   const [token, setToken] = useState<string | null>(null);
   const [data, setData] = useState<ReviewData | null>(null);
   const [events, setEvents] = useState<ShotEvent[]>([]);
@@ -111,7 +128,12 @@ export default function ReviewPage() {
       });
   }, [token, teamId, uploadId]);
 
-  useEffect(load, [load]);
+  useEffect(() => {
+    load();
+    return () => {
+      loadVersionRef.current += 1;
+    };
+  }, [load]);
 
   // Films uploaded before the shot finder existed (or after it improves) need it run again.
   const rerun = useCallback(() => {
@@ -339,10 +361,12 @@ export default function ReviewPage() {
   // Keyboard shortcuts. Ignored while typing in a box.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+      if (e.defaultPrevented || e.isComposing) return;
+      const target = e.target;
+      if (target instanceof Element && target.closest("input, textarea, select, button, a[href], video, audio, [role='button'], [role='link'], [role='textbox'], [role='combobox'], [contenteditable]:not([contenteditable='false'])")) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const key = e.key.toLowerCase();
+      if (e.repeat && key !== "j" && key !== "k") return;
       if (key === " ") {
         const video = videoRef.current;
         if (video) {
