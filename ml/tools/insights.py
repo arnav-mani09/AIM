@@ -52,6 +52,11 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+if __package__:
+    from .shot_evidence import ShotEvidenceIndex
+else:
+    from shot_evidence import ShotEvidenceIndex
+
 ROOT = Path(__file__).resolve().parents[2]
 TRACKS = ROOT / "ml" / "data" / "tracks"
 JERSEYS = ROOT / "ml" / "data" / "jerseys"
@@ -95,16 +100,20 @@ def load_game(game: str) -> dict:
     threes = json.loads(Path(f"{stem}.threes.json").read_text())
     arcs = threes.get("arcs", {})
     ps_path = Path(f"{stem}.player_stats.json")
-    by_t = {}
+    attributions = []
     if ps_path.exists():
-        by_t = {round(a["t"], 2): a for a in json.loads(ps_path.read_text())["shots"]}
+        attributions = json.loads(ps_path.read_text())["shots"]
+    evidence = ShotEvidenceIndex(attributions, threes["shots"])
+    matched_attributions = []
     poss_path = Path(f"{stem}.possession.json")
     poss = json.loads(poss_path.read_text()) if poss_path.exists() else None
     shots = []
     for s in threes["shots"]:
         if s.get("kind") not in ("FG", "FT") or s.get("team") not in TEAMS:
             continue
-        a = by_t.get(round(s["t"], 2), {})
+        a = evidence.match(s)
+        if a:
+            matched_attributions.append((a, s["team"]))
         conf = a.get("confidence", 0.0)
         player = a.get("player") if a.get("player") and conf >= PLAYER_CONF else None
         shot = {"t": s["t"], "team": s["team"], "kind": s["kind"], "made": bool(s["made"]),
@@ -127,12 +136,13 @@ def load_game(game: str) -> dict:
     if pj.exists():
         # Team group (0/1) to Valley/Opponent, learned from player_stats' keys like "1#25".
         group_team = {}
-        for a in by_t.values():
+        for a, team in matched_attributions:
             if a.get("player_key"):
-                group_team[a["player_key"].split("#")[0]] = a["team"]
+                group_team.setdefault(a["player_key"].split("#")[0], set()).add(team)
         for key, p in json.loads(pj.read_text()).items():
-            team = group_team.get(str(p["team"]))
-            if team:
+            teams = group_team.get(str(p["team"]), set())
+            if len(teams) == 1:
+                team = next(iter(teams))
                 players_seen[(team, p["number"])] = round(p.get("seconds", 0.0))
     return {"game": game, "shots": shots, "poss": poss, "players_seen": players_seen}
 

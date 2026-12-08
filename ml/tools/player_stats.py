@@ -39,6 +39,11 @@ from pathlib import Path
 
 import yaml
 
+if __package__:
+    from .shot_evidence import ShotEvidenceIndex
+else:
+    from shot_evidence import ShotEvidenceIndex
+
 sys.path.insert(0, str(Path(__file__).parent))
 from shot_split import jersey_groups  # noqa: E402
 
@@ -291,7 +296,7 @@ def attribute(tracks_path: Path, video: Path | None = None):
     split = json.loads(tracks_path.with_name(stem + ".split.json").read_text())["shots"]
     threes_path = tracks_path.with_name(stem + ".threes.json")
     threes = json.loads(threes_path.read_text())["shots"] if threes_path.exists() else []
-    by_t = {round(s["t"], 2): s for s in threes}
+    evidence = ShotEvidenceIndex(threes, split)
     players = json.loads((JERSEYS / f"{stem}.players-all.json").read_text())
     track_player = player_index(players)
     check = ColorCheck(video, g.doc) if video else None
@@ -300,7 +305,7 @@ def attribute(tracks_path: Path, video: Path | None = None):
     for shot in split:
         if shot["kind"] not in ("FG", "FT"):
             continue
-        three = by_t.get(round(shot["t"], 2), {})
+        three = evidence.match(shot)
         team_group = group_of_team[shot["team"]]
         team_players = {k: p for k, p in players.items() if p["team"] == team_group}
         tid, how, box_t, box = find_shooter(g, shot, three, team_group, check)
