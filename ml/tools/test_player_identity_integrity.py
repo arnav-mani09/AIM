@@ -90,6 +90,8 @@ class PlayerIdentityIntegrityTests(unittest.TestCase):
             (root / "games.yaml").write_text("games:\n  - id: synthetic\n")
             (root / "synthetic.v4.split.json").write_text(json.dumps({"shots": [
                 {"t": 5.0, "team": "Valley", "kind": "FG", "made": True}]}))
+            (root / "synthetic.v4.threes.json").write_text(json.dumps({"shots": [
+                {"t": 5.0, "team": "Valley", "kind": "FG", "made": True, "points": 2}]}))
             (root / "synthetic.v4.players-all.json").write_text(json.dumps(players))
             with patch.object(player_stats, "GAMES", root / "games.yaml"), \
                     patch.object(player_stats, "JERSEYS", root), \

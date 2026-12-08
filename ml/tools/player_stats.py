@@ -318,12 +318,13 @@ def attribute(tracks_path: Path, video: Path | None = None):
                 player, step, conf = cand, f"on court ({n} candidates)", round(min(0.5, 0.15 + 0.35 / max(1, n - 1)), 2)
         if how == "nearest to ball":
             conf *= 0.85
-        pts = 0
-        if shot["made"]:
-            pts = 1 if shot["kind"] == "FT" else (three.get("points") or 2)
+        value = 1 if shot["kind"] == "FT" else three.get("points")
+        if shot["kind"] == "FG" and value is not None and value not in (2, 3):
+            raise ValueError(f"unsupported FG points: {value!r}")
+        pts = value if shot["made"] else 0
         out.append({
             "t": shot["t"], "team": shot["team"], "kind": shot["kind"], "made": shot["made"],
-            "points_value": 1 if shot["kind"] == "FT" else (three.get("points") or 2),
+            "points_value": value,
             "pts": pts, "shooter_track": tid, "shooter_from": how,
             "player": players[player]["number"] if player else None, "player_key": player,
             "step": step, "confidence": round(conf, 2), "box": [round(v) for v in box[1:5]] if box else None,
@@ -333,8 +334,12 @@ def attribute(tracks_path: Path, video: Path | None = None):
 
 
 def box_score(attrs):
+    """Recorded counts; unresolved FG values leave exact points/splits unavailable."""
     table = defaultdict(lambda: Counter())
     for a in attrs:
+        value = 1 if a["kind"] == "FT" else a.get("points_value")
+        if a["kind"] != "FT" and value is not None and value not in (2, 3):
+            raise ValueError(f"unsupported FG points: {value!r}")
         row = table[(a["team"], a["player"] or "unknown")]
         if a["kind"] == "FT":
             row["fta"] += 1
@@ -342,10 +347,22 @@ def box_score(attrs):
         else:
             row["fga"] += 1
             row["fgm"] += a["made"]
-            if a["points_value"] == 3:
+            if value == 3:
                 row["fg3a"] += 1
                 row["fg3m"] += a["made"]
-        row["pts"] += a["pts"]
+            if value is None:
+                row["fga_value_unknown"] += 1
+                row["fgm_value_unknown"] += a["made"]
+        row["pts"] += value if a["made"] and value is not None else 0
+    for row in table.values():
+        if row["fga_value_unknown"]:
+            row["pts_known"] = row["pts"]
+            row["fg3a_known"] = row["fg3a"]
+            row["fg3m_known"] = row["fg3m"]
+            row["fg3a"] = None
+            if row["fgm_value_unknown"]:
+                row["pts"] = None
+                row["fg3m"] = None
     return table
 
 
@@ -456,8 +473,11 @@ def main():
     steps = Counter(a["step"].split(" (")[0] for a in attrs)
     print(f"{len(attrs)} shots; by step: {dict(steps)}")
     for r in rows:
-        print(f"  {r['team']:8} #{r['number']:>7}: FG {r['fgm']}/{r['fga']}  3PT {r['fg3m']}/{r['fg3a']}"
-              f"  FT {r['ftm']}/{r['fta']}  PTS {r['pts']}")
+        threes = f"{r['fg3m']}/{r['fg3a']}" if r["fg3a"] is not None else (
+            f"unavailable (known subtotal {r['fg3m_known']}/{r['fg3a_known']})")
+        points = r["pts"] if r["pts"] is not None else f"unavailable (known subtotal {r['pts_known']})"
+        print(f"  {r['team']:8} #{r['number']:>7}: FG {r['fgm']}/{r['fga']}  3PT {threes}"
+              f"  FT {r['ftm']}/{r['fta']}  PTS {points}")
     print("wrote", out)
     if args.check:
         rep = compare(attrs, game_id)
