@@ -184,10 +184,16 @@ def find_shooter(g: Game, shot, three, team_group, check=None):
 
 
 def player_index(players: dict):
+    """Index track ownership, rejecting tracks assigned to different player keys."""
     track_player = {}
     for key, p in players.items():
         for t in p["tracks"]:
-            track_player[str(t)] = key
+            tid = str(t)
+            if tid in track_player and track_player[tid] != key:
+                raise ValueError(
+                    f"Track {tid} belongs to multiple players: {track_player[tid]!r} and {key!r}"
+                )
+            track_player[tid] = key
     return track_player
 
 
