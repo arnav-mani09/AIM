@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { GameUploadRecord } from "@/lib/teamApi";
 import { formatLocalDateTime } from "@/lib/dateTime";
@@ -15,10 +15,41 @@ type Props = {
   onRefresh: () => void;
 };
 
-export default function FilmLibrary({ films, teamId, loading, error, onDelete, onRefresh }: Props) {
+export default function FilmLibrary(props: Props) {
+  return <TeamFilmLibrary key={props.teamId} {...props} />;
+}
+
+function TeamFilmLibrary({ films, teamId, loading, error, onDelete, onRefresh }: Props) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
-  const [removing, setRemoving] = useState<number | null>(null);
+  const pendingDeletes = useRef(new Set<number>());
+  const [removing, setRemoving] = useState(new Set<number>());
+  const [deleteErrors, setDeleteErrors] = useState<Record<number, string>>({});
+
+  async function removeFilm(uploadId: number) {
+    if (teamId === "" || pendingDeletes.current.has(uploadId)) return;
+    pendingDeletes.current.add(uploadId);
+    setRemoving(new Set(pendingDeletes.current));
+    setDeleteErrors((previous) => {
+      const next = { ...previous };
+      delete next[uploadId];
+      return next;
+    });
+    try {
+      await onDelete(uploadId);
+    } catch (error) {
+      setDeleteErrors((previous) => ({
+        ...previous,
+        [uploadId]: error instanceof Error && error.message
+          ? error.message
+          : "Could not remove this film. Please try again.",
+      }));
+    } finally {
+      pendingDeletes.current.delete(uploadId);
+      setRemoving(new Set(pendingDeletes.current));
+    }
+  }
+
   const visible = films.filter((film) => {
     const matches = `${film.title} ${film.game_matchup ?? ""}`.toLowerCase().includes(query.trim().toLowerCase());
     return matches && (filter === "all" || (filter === "ready" ? film.status === "ready" : film.status !== "ready"));
@@ -84,11 +115,9 @@ export default function FilmLibrary({ films, teamId, loading, error, onDelete, o
                   <Link href={`/dashboard/film/${film.id}?team=${teamId}`} className="font-semibold text-accent hover:underline">{film.status === "ready" ? "Open game" : "View status"}<span aria-hidden="true"> →</span></Link>
                   {film.status === "ready" && <Link href={`/dashboard/film/${film.id}/review?team=${teamId}`} className="text-subtext hover:text-ink">Stats & plays</Link>}
                   {film.game_id && <Link href={`/dashboard/games/${film.game_id}/breakdown?team=${teamId}`} className="text-subtext hover:text-ink">Shot breakdown</Link>}
-                  <button type="button" disabled={removing !== null} aria-label={`Remove ${film.title}`} onClick={async () => {
-                    setRemoving(film.id);
-                    try { await onDelete(film.id); } finally { setRemoving(null); }
-                  }} className="ml-auto text-xs text-subtext hover:text-red-700 disabled:opacity-50">{removing === film.id ? "Removing…" : "Remove"}</button>
+                  <button type="button" disabled={removing.has(film.id)} aria-label={`Remove ${film.title}`} aria-busy={removing.has(film.id)} aria-describedby={deleteErrors[film.id] ? `film-delete-error-${teamId}-${film.id}` : undefined} onClick={() => removeFilm(film.id)} className="ml-auto text-xs text-subtext hover:text-red-700 disabled:opacity-50">{removing.has(film.id) ? "Removing…" : "Remove"}</button>
                 </div>
+                {deleteErrors[film.id] && <p id={`film-delete-error-${teamId}-${film.id}`} role="alert" className="mt-3 break-words text-sm text-red-700">{deleteErrors[film.id]}</p>}
               </li>
             ))}
           </ul>

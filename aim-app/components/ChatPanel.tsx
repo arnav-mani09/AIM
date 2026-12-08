@@ -2,7 +2,7 @@
 
 // Ask AIM about a game in plain words. Times in answers are buttons that jump the film there.
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 
 import { askChat, ChatCitation, ChatTurn, splitAnswer } from "@/lib/chatApi";
 
@@ -18,25 +18,41 @@ function clock(seconds: number) {
   return `${m}:${s}`;
 }
 
-export default function ChatPanel({
-  token,
-  teamId,
-  uploadId,
-  onSeek,
-}: {
+type ChatPanelProps = {
   token: string | null;
   teamId: number;
   uploadId?: number;
   onSeek?: (t: number) => void;
-}) {
+};
+
+export default function ChatPanel(props: ChatPanelProps) {
+  return <ScopedChatPanel key={JSON.stringify([props.token, props.teamId, props.uploadId])} {...props} />;
+}
+
+function ScopedChatPanel({
+  token,
+  teamId,
+  uploadId,
+  onSeek,
+}: ChatPanelProps) {
   const [turns, setTurns] = useState<Shown[]>([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const activeRequest = useRef<AbortController | null>(null);
+  const draftRevision = useRef(0);
+
+  useEffect(() => () => {
+    activeRequest.current?.abort();
+    activeRequest.current = null;
+  }, []);
 
   const ask = async (question: string) => {
     const text = question.trim();
-    if (!text || busy || !token) return;
+    if (!text || activeRequest.current || !token) return;
+    const request = new AbortController();
+    activeRequest.current = request;
+    const submittedRevision = draftRevision.current;
     const next: Shown[] = [...turns, { role: "user", content: text }];
     setTurns(next);
     setDraft("");
@@ -48,14 +64,22 @@ export default function ChatPanel({
         teamId,
         next.map(({ role, content }) => ({ role, content })),
         uploadId,
+        request.signal,
       );
+      if (activeRequest.current !== request || request.signal.aborted) return;
       setTurns([...next, { role: "assistant", content: reply.answer, citations: reply.citations }]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "The assistant couldn't answer just now. Try again.");
+      if (activeRequest.current !== request || request.signal.aborted) return;
+      if (!(err instanceof Error && err.name === "AbortError")) {
+        setError(err instanceof Error ? err.message : "The assistant couldn't answer just now. Try again.");
+      }
       setTurns(turns);
-      setDraft(text);
+      if (draftRevision.current === submittedRevision) setDraft(text);
     } finally {
-      setBusy(false);
+      if (activeRequest.current === request) {
+        activeRequest.current = null;
+        setBusy(false);
+      }
     }
   };
 
@@ -65,7 +89,7 @@ export default function ChatPanel({
   };
 
   return (
-    <section className="section-card flex flex-col gap-4">
+    <section aria-label="Ask AIM" aria-busy={busy} className="section-card flex flex-col gap-4">
       <div>
         <h2 className="text-xl font-semibold text-ink">{uploadId ? "Ask about this game" : "Ask about your games"}</h2>
         <p className="text-sm text-subtext">
@@ -109,6 +133,7 @@ export default function ChatPanel({
                         onClick={() => onSeek?.(part.cite.t)}
                         disabled={!onSeek || part.cite.upload_id !== uploadId}
                         title="Watch this shot"
+                        aria-label={`Watch shot at ${clock(part.cite.t)}`}
                         className="mx-1 rounded-full bg-white px-2 py-0.5 text-base font-semibold text-accent underline disabled:no-underline"
                       >
                         {clock(part.cite.t)}
@@ -117,16 +142,20 @@ export default function ChatPanel({
                   )}
             </div>
           ))}
-          {busy && <p className="text-subtext">Thinking…</p>}
+          {busy && <p role="status" className="text-subtext">Thinking…</p>}
         </div>
       )}
 
-      {error && <p className="text-red-600">{error}</p>}
+      {error && <p role="alert" className="text-red-600">{error}</p>}
 
       <form onSubmit={onSubmit} className="flex flex-col gap-2 sm:flex-row">
         <input
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
+          aria-label="Question for AIM"
+          onChange={(e) => {
+            draftRevision.current += 1;
+            setDraft(e.target.value);
+          }}
           placeholder="Type a question, like: who scored the most for us?"
           maxLength={1000}
           className="flex-1 rounded-2xl border border-stroke px-4 py-3 text-lg"

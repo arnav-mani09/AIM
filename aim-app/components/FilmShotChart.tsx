@@ -88,6 +88,7 @@ export function FilmShotChart({
 }) {
   const [team, setTeam] = useState<TeamSide>("valley");
   const [hoverId, setHoverId] = useState<number | null>(null);
+  const [focusId, setFocusId] = useState<number | null>(null);
 
   const { placed, unplaced, zones, makes } = useMemo(() => {
     const fg = events.filter((e) => e.team === team && e.status !== "deleted" && e.shot_type !== "ft");
@@ -108,7 +109,8 @@ export function FilmShotChart({
     };
   }, [events, team]);
 
-  const hovered = placed.find((e) => e.id === hoverId) ?? null;
+  const activeId = focusId ?? hoverId;
+  const hovered = placed.find((e) => e.id === activeId) ?? null;
 
   return (
     <section className="section-card flex flex-col gap-4">
@@ -121,7 +123,7 @@ export function FilmShotChart({
               : "No shot spots for this team yet"}
           </p>
         </div>
-        <div className="flex gap-2 text-sm">
+        <div role="group" aria-label="Shot chart team" className="flex gap-2 text-sm">
           {(
             [
               ["valley", "Valley"],
@@ -130,6 +132,8 @@ export function FilmShotChart({
           ).map(([value, label]) => (
             <button
               key={value}
+              type="button"
+              aria-pressed={team === value}
               onClick={() => setTeam(value)}
               className={`rounded-full px-4 py-2 font-semibold ${
                 team === value ? "bg-accent text-white" : "border border-stroke text-ink"
@@ -146,22 +150,34 @@ export function FilmShotChart({
           <svg
             viewBox={`0 0 ${W} ${H}`}
             className="w-full rounded-xl border border-stroke bg-white"
-            role="img"
+            role="group"
             aria-label={`${team === "valley" ? "Valley" : "Opponent"} shot chart: ${makes} makes of ${placed.length} field goals`}
           >
             <Court />
             {placed.map((e) => {
               const cx = sx(e.x);
               const cy = sy(e.y);
-              const active = e.id === hoverId;
+              const active = e.id === activeId;
               return (
                 <g
                   key={e.id}
-                  className="cursor-pointer"
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`${e.made ? "Made" : "Missed"} ${e.shot_type === "fg3" ? "3" : "2"}-point shot at ${formatClock(e.t)}${e.player_number != null ? ` by number ${e.player_number}` : ""}. Watch shot.`}
+                  className="cursor-pointer focus:outline-none"
                   onClick={() => onPick(e)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      onPick(e);
+                    }
+                  }}
+                  onFocus={() => setFocusId(e.id)}
+                  onBlur={() => setFocusId((id) => (id === e.id ? null : id))}
                   onMouseEnter={() => setHoverId(e.id)}
                   onMouseLeave={() => setHoverId((id) => (id === e.id ? null : id))}
                 >
+                  {active && <circle cx={cx} cy={cy} r={15} fill="none" stroke="currentColor" strokeWidth={2} />}
                   {e.made ? (
                     <circle cx={cx} cy={cy} r={active ? 9 : 7} fill="#1a4d84" stroke="#ffffff" strokeWidth={2} />
                   ) : (

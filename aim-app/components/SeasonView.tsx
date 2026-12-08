@@ -36,12 +36,23 @@ function coverageCounts(season: SeasonSummary, category: PlayCategory): Category
 }
 
 export function SeasonView({ token, teamId }: { token: string; teamId: number }) {
+  const [attempt, setAttempt] = useState(0);
+  return (
+    <ScopedSeasonView
+      key={JSON.stringify([token, teamId, attempt])}
+      token={token}
+      teamId={teamId}
+      onRetry={() => setAttempt((current) => current + 1)}
+    />
+  );
+}
+
+function ScopedSeasonView({ token, teamId, onRetry }: { token: string; teamId: number; onRetry: () => void }) {
   const router = useRouter();
   const [season, setSeason] = useState<SeasonSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    // The page remounts this per team (key={teamId}), so state starts empty for each team.
     let live = true;
     fetchSeason(token, teamId)
       .then((data) => live && setSeason(data))
@@ -51,7 +62,12 @@ export function SeasonView({ token, teamId }: { token: string; teamId: number })
     };
   }, [token, teamId]);
 
-  if (error) return <p role="alert" className="dashboard-empty text-red-700">{error}</p>;
+  if (error) return (
+    <div className="dashboard-empty">
+      <p role="alert" className="text-red-700">{error}</p>
+      <button type="button" className="mt-3 font-semibold text-accent" onClick={onRetry}>Try again</button>
+    </div>
+  );
   if (!season) return <p role="status" className="dashboard-empty text-subtext">Loading season…</p>;
 
   const reviewHref = (uploadId: number) => `/dashboard/film/${uploadId}/review?team=${teamId}`;

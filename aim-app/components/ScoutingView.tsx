@@ -12,11 +12,21 @@ import { formatLocalDateTime } from "@/lib/dateTime";
 import { fetchInsights, Insights } from "@/lib/insightsApi";
 
 export function ScoutingView({ token, teamId }: { token: string; teamId: number }) {
+  const [attempt, setAttempt] = useState(0);
+  return (
+    <ScopedScoutingView
+      key={JSON.stringify([token, teamId, attempt])}
+      token={token}
+      teamId={teamId}
+      onRetry={() => setAttempt((current) => current + 1)}
+    />
+  );
+}
+
+function ScopedScoutingView({ token, teamId, onRetry }: { token: string; teamId: number; onRetry: () => void }) {
   const [season, setSeason] = useState<Insights | null>(null);
   const [seasonError, setSeasonError] = useState<string | null>(null);
   const [picked, setPicked] = useState<number[]>([]);
-  const [scout, setScout] = useState<{ key: string; data: Insights } | null>(null);
-  const [scoutError, setScoutError] = useState<string | null>(null);
   const [view, setView] = useState<"opponent" | "us">("opponent");
 
   useEffect(() => {
@@ -30,23 +40,12 @@ export function ScoutingView({ token, teamId }: { token: string; teamId: number 
   }, [token, teamId]);
 
   const key = [...picked].sort((a, b) => a - b).join(",");
-  useEffect(() => {
-    if (!key) return;
-    let live = true;
-    const ids = key.split(",").map(Number);
-    fetchInsights(token, teamId, ids)
-      .then((data) => {
-        if (!live) return;
-        setScout({ key, data });
-        setScoutError(null);
-      })
-      .catch((err) => live && setScoutError(err instanceof Error ? err.message : "Couldn't load the report."));
-    return () => {
-      live = false;
-    };
-  }, [token, teamId, key]);
-
-  if (seasonError) return <p role="alert" className="dashboard-empty text-red-700">{seasonError}</p>;
+  if (seasonError) return (
+    <div className="dashboard-empty">
+      <p role="alert" className="text-red-700">{seasonError}</p>
+      <button type="button" className="mt-3 font-semibold text-accent" onClick={onRetry}>Try again</button>
+    </div>
+  );
   if (!season) return <p role="status" className="dashboard-empty text-subtext">Loading games…</p>;
 
   if (season.games.length === 0) {
@@ -68,7 +67,6 @@ export function ScoutingView({ token, teamId }: { token: string; teamId: number 
 
   const toggle = (id: number) =>
     setPicked((now) => (now.includes(id) ? now.filter((x) => x !== id) : [...now, id]));
-  const report = key && scout?.key === key ? scout.data : null;
 
   return (
     <div className="flex flex-col gap-6">
@@ -136,21 +134,8 @@ export function ScoutingView({ token, teamId }: { token: string; teamId: number 
             <p className="dashboard-empty text-subtext">
               Pick one or more games above to see the opponent&apos;s tendencies.
             </p>
-          ) : scoutError ? (
-            <p role="alert" className="dashboard-empty text-red-700">{scoutError}</p>
-          ) : !report ? (
-            <p role="status" className="dashboard-empty text-subtext">Building the report…</p>
           ) : (
-            <section className="section-card">
-              <p className="dashboard-eyebrow">Scouting report</p>
-              <h2 className="text-xl font-semibold text-ink">Opponent tendencies</h2>
-              <p className="mb-4 text-sm text-subtext">
-                From {report.games.length} {report.games.length === 1 ? "game" : "games"}.
-                {report.skipped > 0 && ` ${report.skipped} picked film${report.skipped === 1 ? " is" : "s are"} still processing.`}{" "}
-                Built from the shots AIM found plus your fixes.
-              </p>
-              <TeamInsightsCard team={report.teams.opponent} name="Opponent" comingSoon={report.coming_soon} />
-            </section>
+            <OpponentReport key={key} token={token} teamId={teamId} selection={key} />
           )}
         </>
       ) : (
@@ -165,5 +150,47 @@ export function ScoutingView({ token, teamId }: { token: string; teamId: number 
         </section>
       )}
     </div>
+  );
+}
+
+function OpponentReport({ token, teamId, selection }: { token: string; teamId: number; selection: string }) {
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<{ attempt: number; data?: Insights; error?: string } | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    fetchInsights(token, teamId, selection.split(",").map(Number))
+      .then((data) => live && setResult({ attempt, data }))
+      .catch((error) => live && setResult({
+        attempt,
+        error: error instanceof Error ? error.message : "Couldn't load the report.",
+      }));
+    return () => { live = false; };
+  }, [token, teamId, selection, attempt]);
+
+  if (result?.attempt !== attempt) {
+    return <p role="status" className="dashboard-empty text-subtext">Building the report…</p>;
+  }
+  if (result.error) return (
+    <div className="dashboard-empty">
+      <p role="alert" className="text-red-700">{result.error}</p>
+      <button type="button" className="mt-3 font-semibold text-accent" onClick={() => setAttempt((current) => current + 1)}>
+        Try again
+      </button>
+    </div>
+  );
+  const report = result.data;
+  if (!report) return null;
+  return (
+    <section className="section-card">
+      <p className="dashboard-eyebrow">Scouting report</p>
+      <h2 className="text-xl font-semibold text-ink">Opponent tendencies</h2>
+      <p className="mb-4 text-sm text-subtext">
+        From {report.games.length} {report.games.length === 1 ? "game" : "games"}.
+        {report.skipped > 0 && ` ${report.skipped} picked film${report.skipped === 1 ? " is" : "s are"} still processing.`}{" "}
+        Built from the shots AIM found plus your fixes.
+      </p>
+      <TeamInsightsCard team={report.teams.opponent} name="Opponent" comingSoon={report.coming_soon} />
+    </section>
   );
 }
