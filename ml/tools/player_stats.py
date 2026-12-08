@@ -126,9 +126,9 @@ class ColorCheck:
         import cv2
         import numpy as np
         self.cv2, self.np = cv2, np
-        self.cap = cv2.VideoCapture(str(video))
         # Same feature as shot_split.jersey_groups: brightness counts for half.
         self.centers = [np.array([0.5 * c[0], c[1], c[2]]) for c in doc["group_centers_lab"]]
+        self.cap = cv2.VideoCapture(str(video))
 
     def group(self, t, box):
         """0 or 1 when the torso clearly matches one group's color, else None."""
@@ -139,7 +139,10 @@ class ColorCheck:
             return None
         x0, y0, x1, y1 = (int(v) for v in box[1:5])
         w, h = x1 - x0, y1 - y0
-        torso = img[max(0, y0 + int(0.15 * h)):y0 + int(0.5 * h), max(0, x0 + int(0.25 * w)):x1 - int(0.25 * w)]
+        image_h, image_w = img.shape[:2]
+        top, bottom = (min(image_h, max(0, value)) for value in (y0 + int(0.15 * h), y0 + int(0.5 * h)))
+        left, right = (min(image_w, max(0, value)) for value in (x0 + int(0.25 * w), x1 - int(0.25 * w)))
+        torso = img[top:bottom, left:right]
         if torso.size == 0:
             return None
         lab = cv2.cvtColor(torso, cv2.COLOR_BGR2LAB).reshape(-1, 3).astype(float)
@@ -301,41 +304,45 @@ def attribute(tracks_path: Path, video: Path | None = None):
     track_player = player_index(players)
     check = ColorCheck(video, g.doc) if video else None
 
-    out = []
-    for shot in split:
-        if shot["kind"] not in ("FG", "FT"):
-            continue
-        three = evidence.match(shot)
-        team_group = group_of_team[shot["team"]]
-        team_players = {k: p for k, p in players.items() if p["team"] == team_group}
-        tid, how, box_t, box = find_shooter(g, shot, three, team_group, check)
-        when = box_t if box_t is not None else shot["t"] - 1.0
-        player, step, conf = None, "unknown", 0.0
-        if tid and tid in track_player and players[track_player[tid]]["team"] == team_group:
-            player, step, conf = track_player[tid], "own number", 0.85
-        elif tid:
-            nb = neighbour_player(g, tid, team_group, track_player)
-            if nb and players[nb]["team"] == team_group:
-                player, step, conf = nb, "neighbour track", 0.6
-        if player is None:
-            cand, score, n = on_court_player(g, when, box, team_group, team_players, track_player)
-            if cand:
-                player, step, conf = cand, f"on court ({n} candidates)", round(min(0.5, 0.15 + 0.35 / max(1, n - 1)), 2)
-        if how == "nearest to ball":
-            conf *= 0.85
-        value = 1 if shot["kind"] == "FT" else three.get("points")
-        if shot["kind"] == "FG" and value is not None and value not in (2, 3):
-            raise ValueError(f"unsupported FG points: {value!r}")
-        pts = value if shot["made"] else 0
-        out.append({
-            "t": shot["t"], "team": shot["team"], "kind": shot["kind"], "made": shot["made"],
-            "points_value": value,
-            "pts": pts, "shooter_track": tid, "shooter_from": how,
-            "player": players[player]["number"] if player else None, "player_key": player,
-            "step": step, "confidence": round(conf, 2), "box": [round(v) for v in box[1:5]] if box else None,
-            "box_t": box_t if box_t is not None else when,
-        })
-    return out
+    try:
+        out = []
+        for shot in split:
+            if shot["kind"] not in ("FG", "FT"):
+                continue
+            three = evidence.match(shot)
+            team_group = group_of_team[shot["team"]]
+            team_players = {k: p for k, p in players.items() if p["team"] == team_group}
+            tid, how, box_t, box = find_shooter(g, shot, three, team_group, check)
+            when = box_t if box_t is not None else shot["t"] - 1.0
+            player, step, conf = None, "unknown", 0.0
+            if tid and tid in track_player and players[track_player[tid]]["team"] == team_group:
+                player, step, conf = track_player[tid], "own number", 0.85
+            elif tid:
+                nb = neighbour_player(g, tid, team_group, track_player)
+                if nb and players[nb]["team"] == team_group:
+                    player, step, conf = nb, "neighbour track", 0.6
+            if player is None:
+                cand, score, n = on_court_player(g, when, box, team_group, team_players, track_player)
+                if cand:
+                    player, step, conf = cand, f"on court ({n} candidates)", round(min(0.5, 0.15 + 0.35 / max(1, n - 1)), 2)
+            if how == "nearest to ball":
+                conf *= 0.85
+            value = 1 if shot["kind"] == "FT" else three.get("points")
+            if shot["kind"] == "FG" and value is not None and value not in (2, 3):
+                raise ValueError(f"unsupported FG points: {value!r}")
+            pts = value if shot["made"] else 0
+            out.append({
+                "t": shot["t"], "team": shot["team"], "kind": shot["kind"], "made": shot["made"],
+                "points_value": value,
+                "pts": pts, "shooter_track": tid, "shooter_from": how,
+                "player": players[player]["number"] if player else None, "player_key": player,
+                "step": step, "confidence": round(conf, 2), "box": [round(v) for v in box[1:5]] if box else None,
+                "box_t": box_t if box_t is not None else when,
+            })
+        return out
+    finally:
+        if check is not None:
+            check.cap.release()
 
 
 def box_score(attrs):
