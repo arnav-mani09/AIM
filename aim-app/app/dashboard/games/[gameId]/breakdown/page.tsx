@@ -7,6 +7,7 @@ import Link from "next/link";
 import {
   GameRecord,
   PlayerRecord,
+  PossessionPayload,
   PossessionRecord,
   ShotChartRecord,
   ShotZone,
@@ -72,7 +73,8 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
   const [selectedZone, setSelectedZone] = useState<ShotZone | null>(null);
   const [selectedPlayerId, setSelectedPlayerId] = useState<number | "">("");
   const [made, setMade] = useState<"made" | "missed">("made");
-  const [value, setValue] = useState<2 | 3>(2);
+  const [value, setValue] = useState<number | null>(2);
+  const [valueChosen, setValueChosen] = useState(false);
   const [videoSecond, setVideoSecond] = useState<number | null>(null);
   const [notes, setNotes] = useState("");
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -156,6 +158,7 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
     setSelectedPlayerId("");
     setMade("made");
     setValue(2);
+    setValueChosen(false);
     setVideoSecond(null);
     setNotes("");
     setEditingId(null);
@@ -164,6 +167,7 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
   const handleSelectZone = (zone: ShotZone) => {
     setSelectedZone(zone);
     setValue(THREE_POINT_ZONES.has(zone) ? 3 : 2);
+    setValueChosen(true);
   };
 
   const handleUseCurrentTime = () => {
@@ -177,7 +181,8 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
     setSelectedZone((possession.shot_zone as ShotZone) ?? null);
     setSelectedPlayerId(possession.player_id ?? "");
     setMade(possession.shot_made ? "made" : "missed");
-    setValue((possession.shot_value as 2 | 3) ?? 2);
+    setValue(possession.shot_value ?? null);
+    setValueChosen(false);
     setVideoSecond(possession.video_start_second ?? null);
     setNotes(possession.outcome ?? "");
   };
@@ -230,23 +235,23 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!token || !teamId || !selectedZone) {
+    if (!token || !teamId || (!editingId && !selectedZone)) {
       setFormStatus("error");
       setFormMessage("Tap a zone on the court diagram first.");
       return;
     }
-    if (selectedPlayerId === "") {
+    if (!editingId && selectedPlayerId === "") {
       setFormStatus("error");
       setFormMessage("Select who took the shot — shots need a player to show up in the team chart.");
       return;
     }
     setFormStatus("loading");
     setFormMessage("");
-    const payload = {
-      player_id: selectedPlayerId,
+    const payload: PossessionPayload = {
+      player_id: selectedPlayerId === "" ? undefined : selectedPlayerId,
       shot_made: made === "made",
-      shot_zone: selectedZone,
-      shot_value: value,
+      shot_zone: selectedZone ?? undefined,
+      ...((!editingId || valueChosen) && (value === 2 || value === 3) ? { shot_value: value } : {}),
       video_start_second: videoSecond ?? undefined,
       outcome: notes || undefined,
     };
@@ -376,7 +381,7 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
                 <div className="flex gap-2">
                   <button
                     type="button"
-                    onClick={() => setValue(2)}
+                    onClick={() => { setValue(2); setValueChosen(true); }}
                     className={`flex-1 rounded-xl border px-3 py-2 font-semibold ${
                       value === 2 ? "border-accent bg-accent text-white" : "border-stroke text-ink"
                     }`}
@@ -385,7 +390,7 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
                   </button>
                   <button
                     type="button"
-                    onClick={() => setValue(3)}
+                    onClick={() => { setValue(3); setValueChosen(true); }}
                     className={`flex-1 rounded-xl border px-3 py-2 font-semibold ${
                       value === 3 ? "border-accent bg-accent text-white" : "border-stroke text-ink"
                     }`}
@@ -393,6 +398,12 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
                     3 pt
                   </button>
                 </div>
+                {value !== 2 && value !== 3 && (
+                  <p className="text-xs text-subtext">
+                    {value === null ? "Unknown shot value." : `Unsupported shot value (${value}).`}{" "}
+                    Preserved unless you choose 2 pt, 3 pt, or a court zone.
+                  </p>
+                )}
               </div>
 
               <label className="flex flex-col gap-2 text-sm">
@@ -493,7 +504,10 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
                         <div>
                           <p className="font-semibold text-ink">
                             {possession.player_name ?? "Unassigned"} —{" "}
-                            {possession.shot_made ? "Made" : "Missed"} {possession.shot_value}pt
+                            {possession.shot_made ? "Made" : "Missed"}{" "}
+                            {possession.shot_value === 2 || possession.shot_value === 3
+                              ? `${possession.shot_value}pt`
+                              : possession.shot_value == null ? "Unknown shot value" : `Unsupported shot value (${possession.shot_value})`}
                           </p>
                           <p className="text-xs text-subtext">
                             {possession.shot_zone ? ZONE_TITLES[possession.shot_zone] : ""}

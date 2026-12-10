@@ -104,6 +104,30 @@ class GameBoundariesTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["player_id"], second.id)
 
+    def test_unrelated_possession_edits_preserve_missing_and_unsupported_values(self):
+        for value in (None, 0, 1, 4):
+            with self.subTest(value=value):
+                possession = self.possession(self.player.id)
+                possession.shot_value = value
+                possession.shot_made = True
+                possession.shot_zone = "paint"
+                self.db.commit()
+                url = f"{self.base}/{self.game.id}/possessions/{possession.id}"
+                for payload in ({"outcome": "Notes only"}, {"shot_made": False}, {"review_status": "confirmed"}):
+                    response = self.client.patch(url, json=payload)
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertEqual(response.json()["shot_value"], value)
+                    self.db.refresh(possession)
+                    self.assertEqual(possession.shot_value, value)
+
+    def test_deliberate_possession_value_choice_replaces_unknown(self):
+        possession = self.possession(self.player.id)
+        url = f"{self.base}/{self.game.id}/possessions/{possession.id}"
+        for value in (3, 2):
+            response = self.client.patch(url, json={"shot_value": value})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["shot_value"], value)
+
     def test_delete_cannot_remove_opponents_or_unassigned_stat(self):
         foreign = self.possession(self.foreign.id)
         unassigned = self.possession(None)
