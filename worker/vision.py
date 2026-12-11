@@ -6,6 +6,7 @@ the backend can name the two teams once it knows their colors.
 """
 
 import subprocess
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -19,6 +20,7 @@ CLASSES = {0: "ball", 1: "player", 2: "referee", 3: "rim"}
 PLAYER = 1
 MAX_HEIGHT = 1080  # the detector was trained on 1080p frames
 PAD_VALUE = 114.0  # YOLOX pads with gray
+DECODER_EXIT_TIMEOUT = 5
 
 
 def load_model(weights: Path, device: str = "cuda"):
@@ -55,6 +57,39 @@ def output_size(width: int, height: int) -> tuple[int, int]:
     return round(width * out_h / height / 2) * 2, out_h
 
 
+def _close_decoder(proc, stop: bool) -> int:
+    cleanup_error = None
+    try:
+        proc.stdout.close()
+    except Exception as exc:
+        cleanup_error = exc
+    if stop:
+        try:
+            if proc.poll() is None:
+                proc.terminate()
+        except ProcessLookupError:
+            pass
+        except Exception as exc:
+            cleanup_error = cleanup_error or exc
+    try:
+        returncode = proc.wait(timeout=DECODER_EXIT_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
+        except Exception as exc:
+            cleanup_error = cleanup_error or exc
+        try:
+            proc.wait(timeout=DECODER_EXIT_TIMEOUT)
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError("Video decoder did not exit after forced shutdown") from exc
+        raise RuntimeError("Video decoder shutdown timed out") from cleanup_error
+    if cleanup_error is not None:
+        raise cleanup_error
+    return returncode
+
+
 def read_frames(path: Path, fps: int, width: int, height: int):
     """Yield (seconds, BGR frame) at `fps`, scaled to output_size()."""
     out_w, out_h = output_size(width, height)
@@ -79,12 +114,12 @@ def read_frames(path: Path, fps: int, width: int, height: int):
             yield index / fps, np.frombuffer(buffer, np.uint8).reshape(out_h, out_w, 3)
             index += 1
     finally:
+        had_error = sys.exc_info()[0] is not None
         try:
-            proc.stdout.close()
-        finally:
-            if not exhausted and proc.poll() is None:
-                proc.terminate()
-            returncode = proc.wait()
+            returncode = _close_decoder(proc, stop=not exhausted)
+        except Exception:
+            if not had_error:
+                raise
     if returncode != 0:
         raise RuntimeError("Video decoder failed")
     if index == 0:

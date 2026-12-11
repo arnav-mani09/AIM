@@ -148,7 +148,7 @@ class FrameDecodeTest(unittest.TestCase):
         stream = Mock()
         stream.read.side_effect = chunks
         return SimpleNamespace(stdout=stream, wait=Mock(return_value=returncode),
-                               poll=Mock(return_value=None), terminate=Mock())
+                               poll=Mock(return_value=None), terminate=Mock(), kill=Mock())
 
     def decode(self, process):
         with patch.object(vision.subprocess, "Popen", return_value=process):
@@ -213,6 +213,64 @@ class FrameDecodeTest(unittest.TestCase):
             frames.close()
         process.terminate.assert_not_called()
         process.wait.assert_called_once()
+
+    def test_early_close_kills_decoder_that_ignores_termination(self):
+        process = self.process([bytes(6)])
+        process.wait.side_effect = [vision.subprocess.TimeoutExpired("ffmpeg", 5), -9]
+        with patch.object(vision.subprocess, "Popen", return_value=process):
+            frames = vision.read_frames(Path("synthetic.mp4"), 10, 2, 1)
+            next(frames)
+            frames.close()
+        process.terminate.assert_called_once_with()
+        process.kill.assert_called_once_with()
+        self.assertEqual(process.wait.call_count, 2)
+        self.assertTrue(all(call.kwargs.get("timeout") == 5 for call in process.wait.call_args_list))
+
+    def test_hung_decoder_after_eof_is_not_success(self):
+        process = self.process([bytes(6), b""])
+        process.wait.side_effect = [vision.subprocess.TimeoutExpired("ffmpeg", 5), 0]
+        with self.assertRaisesRegex(RuntimeError, "decoder"):
+            self.decode(process)
+        process.kill.assert_called_once_with()
+        self.assertEqual(process.wait.call_count, 2)
+
+    def test_second_wait_timeout_is_bounded_and_not_success(self):
+        process = self.process([bytes(6), b""])
+        process.wait.side_effect = vision.subprocess.TimeoutExpired("ffmpeg", 5)
+        with self.assertRaisesRegex(RuntimeError, "decoder"):
+            self.decode(process)
+        process.kill.assert_called_once_with()
+        self.assertEqual(process.wait.call_count, 2)
+
+    def test_close_failure_does_not_replace_primary_read_error(self):
+        process = self.process([OSError("primary read failure")])
+        process.stdout.close.side_effect = OSError("secondary close failure")
+        with self.assertRaisesRegex(OSError, "primary read failure"):
+            self.decode(process)
+        process.terminate.assert_called_once_with()
+        process.wait.assert_called_once_with(timeout=5)
+
+    def test_process_exit_race_does_not_replace_primary_read_error(self):
+        process = self.process([OSError("primary read failure")])
+        process.terminate.side_effect = ProcessLookupError("already exited")
+        with self.assertRaisesRegex(OSError, "primary read failure"):
+            self.decode(process)
+        process.wait.assert_called_once_with(timeout=5)
+
+    def test_close_failure_still_reaps_and_rejects_normal_completion(self):
+        process = self.process([bytes(6), b""])
+        process.stdout.close.side_effect = OSError("close failure")
+        with self.assertRaisesRegex(OSError, "close failure"):
+            self.decode(process)
+        process.wait.assert_called_once_with(timeout=5)
+
+    def test_kill_exit_race_still_reaps_and_preserves_primary_error(self):
+        process = self.process([OSError("primary read failure")])
+        process.wait.side_effect = [vision.subprocess.TimeoutExpired("ffmpeg", 5), -9]
+        process.kill.side_effect = ProcessLookupError("already exited")
+        with self.assertRaisesRegex(OSError, "primary read failure"):
+            self.decode(process)
+        self.assertEqual(process.wait.call_count, 2)
 
 
 if __name__ == "__main__":
