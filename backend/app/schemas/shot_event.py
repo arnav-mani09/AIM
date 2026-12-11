@@ -1,9 +1,12 @@
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from app.services.point_value_provenance import resolve_point_value
 
 Team = Literal["valley", "opponent"]
-ShotType = Literal["fg2", "fg3", "ft"]
+ShotType = Literal["fg2", "fg3", "fg_unknown", "ft"]
+PointValueSource = Literal["model", "manual", "legacy_unresolved"]
+ValueCoverage = Literal["complete", "partial", "unavailable"]
 PlayType = Literal["oreb", "dreb", "to"]  # team offensive / defensive rebound, turnover
 Status = Literal["draft", "confirmed", "fixed", "deleted"]
 
@@ -14,6 +17,7 @@ class ShotEventRead(BaseModel):
     t: float
     team: Team
     shot_type: ShotType
+    point_value_source: PointValueSource | None = None
     made: bool
     confidence: float
     player_number: int | None = None
@@ -34,10 +38,12 @@ class ShotEventRead(BaseModel):
         """Read the court spot out of the model's original call (original.detail), so it needs no
         columns of its own."""
         if isinstance(data, dict):
-            return data
+            return {**data, **resolve_point_value(data)}
         detail = ((getattr(data, "original", None) or {}).get("detail")) or {}
         fields = {k: getattr(data, k, None) for k in cls.model_fields if k not in ("x", "y", "zone")}
-        return {**fields, "x": detail.get("court_x"), "y": detail.get("court_y"), "zone": detail.get("zone")}
+        value = resolve_point_value(data)
+        return {**fields, **value, "x": detail.get("court_x"), "y": detail.get("court_y"),
+                "zone": None if value["shot_type"] == "fg_unknown" else detail.get("zone")}
 
 
 class PlayEventRead(BaseModel):
@@ -95,7 +101,16 @@ class TeamLine(BaseModel):
     fg3a: int
     ftm: int
     fta: int
-    pts: int
+    pts: int | None
+    pts_known: int
+    fg2a: int
+    fg2m: int
+    fg_unknown_a: int
+    fg_unknown_m: int
+    point_coverage: ValueCoverage
+    fg_value_coverage: ValueCoverage
+    point_coverage_games: dict[ValueCoverage, int] = Field(default_factory=dict)
+    fg_value_coverage_games: dict[ValueCoverage, int] = Field(default_factory=dict)
     oreb: int | None = None
     dreb: int | None = None
     reb: int | None = None

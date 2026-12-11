@@ -33,6 +33,12 @@ def _covered_insights(shots, ready, by_upload):
     matched_complete = rebound_complete and known["rebounds"] == known["turnovers"] and all(
         coverage[upload_id]["turnovers"] == "complete" for upload_id in known["turnovers"])
     for team, report in reports.items():
+        for key in ("point_coverage", "fg_value_coverage"):
+            report[f"{key}_games"] = dict.fromkeys(("complete", "partial", "unavailable"), 0)
+        for upload in ready:
+            line = shot_events.box_score(by_upload[upload.id])[team]
+            for key in ("point_coverage", "fg_value_coverage"):
+                report[f"{key}_games"][line[key]] += 1
         other = "opponent" if team == "valley" else "valley"
         rebounds = counts["rebounds"][team]
         theirs = counts["rebounds"][other]

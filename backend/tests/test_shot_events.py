@@ -25,14 +25,14 @@ from app.models import GameUpload, ShotEvent, Team, User  # noqa: E402
 from app.services import chat, shot_events  # noqa: E402
 
 DRAFT = {
-    "version": 1, "teams_guessed": True, "window": {"start": 10, "end": 100},
+    "version": 5, "teams_guessed": True, "window": {"start": 10, "end": 100},
     "events": [
-        {"type": "shot", "t": 12.5, "team": "valley", "shot_type": "fg2", "made": True, "confidence": 0.8,
+        {"type": "shot", "t": 12.5, "team": "valley", "shot_type": "fg2", "point_value_source": "model", "made": True, "confidence": 0.8,
          "player_number": None, "rim": [1, 2, 3, 4], "parts": {"attempt": 0.8},
          "detail": {"evidence": 2, "court_x": -6.5, "court_y": 12.0, "zone": "mid_range_left"}},
-        {"type": "shot", "t": 30.0, "team": "opponent", "shot_type": "ft", "made": False, "confidence": 0.6,
+        {"type": "shot", "t": 30.0, "team": "opponent", "shot_type": "ft", "point_value_source": "model", "made": False, "confidence": 0.6,
          "player_number": None, "rim": [1, 2, 3, 4], "parts": {"attempt": 0.6}, "detail": {}},
-        {"type": "shot", "t": 44.0, "team": "valley", "shot_type": "fg2", "made": False, "confidence": 0.5,
+        {"type": "shot", "t": 44.0, "team": "valley", "shot_type": "fg2", "point_value_source": "model", "made": False, "confidence": 0.5,
          "player_number": None, "rim": None, "parts": {}, "detail": {}},
     ],
 }
@@ -49,7 +49,7 @@ def play(kind, t, team, confidence=0.75, hidden=False):
 
 # The same film after the event step learned rebounds and turnovers (steals and assists hidden).
 DRAFT_PLAYS = {
-    **DRAFT, "version": 4, "possession": {"method": "v2", "film_read": True},
+    **DRAFT, "possession": {"method": "v2", "film_read": True},
     "events": DRAFT["events"] + [
         play("dreb", 45.0, "opponent"), play("oreb", 50.0, "valley"), play("to", 60.0, "valley"),
         play("to", 70.0, "opponent"), play("stl", 60.0, "opponent", 0.5, True), play("ast", 12.0, "valley", 0.4, True),
@@ -99,11 +99,15 @@ class ShotEventsTest(unittest.TestCase):
         self.assertTrue(body["teams_guessed"])
         self.assertEqual([e["t"] for e in body["events"]], [12.5, 30.0, 44.0])
         self.assertEqual(set(body["events"][0]), {"id", "type", "t", "team", "shot_type", "made", "confidence",
-                                                  "player_number", "status", "x", "y", "zone"})
+                                                  "player_number", "status", "x", "y", "zone", "point_value_source"})
         self.assertEqual((body["events"][0]["x"], body["events"][0]["y"], body["events"][0]["zone"]),
                          (-6.5, 12.0, "mid_range_left"))
         self.assertIsNone(body["events"][1]["x"])
         self.assertEqual(body["box_score"]["valley"], {"fgm": 1, "fga": 2, "fg3m": 0, "fg3a": 0, "ftm": 0, "fta": 0, "pts": 2,
+                                                       "fg2a": 2, "fg2m": 1, "pts_known": 2,
+                                                       "fg_unknown_a": 0, "fg_unknown_m": 0,
+                                                       "point_coverage": "complete", "fg_value_coverage": "complete",
+                                                       "point_coverage_games": {}, "fg_value_coverage_games": {},
                                                        "oreb": None, "dreb": None, "reb": None, "to": None})
         self.assertEqual((body["plays"], body["has_plays"]), ([], False))  # drafted before plays existed
         self.assertEqual(body["box_score"]["opponent"]["fta"], 1)
@@ -597,6 +601,106 @@ class ShotEventsTest(unittest.TestCase):
         score = shot_events.box_score([], coverage)
         self.assertEqual(score["valley"]["reb"], 0)
         self.assertIsNone(score["valley"]["to"])
+
+    def test_unknown_made_value_is_consistent_across_every_stat_view(self):
+        result = deepcopy(DRAFT)
+        result["events"][0]["shot_type"] = "fg_unknown"
+        result["events"][2].update(shot_type="fg3", made=True)
+        self._load_result(result)
+        self._assert_totals_across_views({"valley": {
+            "pts": None, "pts_known": 3, "fgm": 2, "fga": 2, "fg2a": 0,
+            "fg3m": 1, "fg_unknown_a": 1, "fg_unknown_m": 1,
+            "point_coverage": "partial", "fg_value_coverage": "partial",
+        }})
+        report = self.client.get(f"/api/v1/teams/{self.team_id}/insights").json()["teams"]["valley"]
+        for key in ("pts_per_game", "efg_pct", "ts_pct", "fg3_pct", "fg3a_rate"):
+            self.assertIsNone(report[key], key)
+        zone = next(zone for zone in report["zones"] if zone["zone"] == "fg_unknown")
+        self.assertEqual((zone["attempts"], zone["makes"], zone["points_known"]), (1, 1, 0))
+        self.assertIsNone(zone["points"])
+        self.assertIn("3 known points", " ".join(report["lines"]))
+
+    def test_unknown_miss_preserves_exact_points_but_not_full_sample_three_rate(self):
+        result = deepcopy(DRAFT)
+        result["events"][2]["shot_type"] = "fg_unknown"
+        self._load_result(result)
+        self._assert_totals_across_views({"valley": {
+            "pts": 2, "pts_known": 2, "fg_unknown_a": 1, "fg_unknown_m": 0,
+            "point_coverage": "complete", "fg_value_coverage": "partial",
+        }})
+        report = self.client.get(f"/api/v1/teams/{self.team_id}/insights").json()["teams"]["valley"]
+        self.assertEqual((report["efg_pct"], report["ts_pct"]), (50.0, 50.0))
+        self.assertIsNone(report["fg3_pct"])
+        self.assertIsNone(report["fg3a_rate"])
+
+    def test_legacy_value_does_not_become_known_from_confirmation_team_or_outcome(self):
+        result = deepcopy(DRAFT)
+        result["version"] = 4
+        for event in result["events"]:
+            event.pop("point_value_source")
+        self._load_result(result)
+        event = self.client.get(self.base).json()["events"][0]
+        self.assertEqual((event["shot_type"], event["point_value_source"]), ("fg_unknown", "legacy_unresolved"))
+        db = self.Session()
+        original = deepcopy(db.get(ShotEvent, event["id"]).original)
+        db.close()
+        for patch in ({"status": "confirmed"}, {"team": "opponent"}, {"made": False}, {"made": True}):
+            response = self.client.patch(f"{self.base}/{event['id']}", json=patch)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["shot_type"], "fg_unknown")
+            self.assertEqual(response.json()["point_value_source"], "legacy_unresolved")
+        self._assert_totals_across_views({"opponent": {"pts": None, "pts_known": 0, "fg_unknown_m": 1}})
+        db = self.Session()
+        self.assertEqual(db.get(ShotEvent, event["id"]).original, original)
+        db.close()
+
+    def test_explicit_same_stored_value_is_a_manual_resolution(self):
+        result = deepcopy(DRAFT)
+        result["version"] = 1
+        for event in result["events"]:
+            event.pop("point_value_source")
+        self._load_result(result)
+        event = self.client.get(self.base).json()["events"][0]
+        response = self.client.patch(f"{self.base}/{event['id']}", json={"shot_type": "fg2"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual((response.json()["shot_type"], response.json()["point_value_source"], response.json()["status"]),
+                         ("fg2", "manual", "fixed"))
+        self._assert_totals_across_views({"valley": {"pts": 2, "pts_known": 2, "fg_unknown_m": 0, "fg_unknown_a": 1}})
+        self._load_result({"version": 5, "events": []})
+        self.assertEqual(self.client.get(self.base).json()["events"][0]["point_value_source"], "manual")
+
+    def test_deleted_unknown_value_restores_without_promotion(self):
+        result = deepcopy(DRAFT)
+        result["events"][0]["shot_type"] = "fg_unknown"
+        self._load_result(result)
+        event = self.client.get(self.base).json()["events"][0]
+        self.client.patch(f"{self.base}/{event['id']}", json={"status": "deleted"})
+        self._assert_totals_across_views({"valley": {"pts": 0, "fg_unknown_a": 0}})
+        response = self.client.patch(f"{self.base}/{event['id']}", json={"status": "confirmed"})
+        self.assertEqual(response.json()["shot_type"], "fg_unknown")
+        self._assert_totals_across_views({"valley": {"pts": None, "fg_unknown_m": 1}})
+        self.client.post(f"{self.base}/swap-teams")
+        self._assert_totals_across_views({"opponent": {"pts": None, "fg_unknown_m": 1}})
+
+    def test_successful_empty_and_unavailable_extraction_are_distinct(self):
+        self._load_result({"version": 5, "events": []})
+        self._assert_totals_across_views({"valley": {"pts": 0, "pts_known": 0, "point_coverage": "complete"}})
+        db = self.Session()
+        db.get(GameUpload, self.upload_id).events_status = "error"
+        db.commit()
+        db.close()
+        self._assert_totals_across_views({"valley": {"pts": None, "point_coverage": "unavailable"}})
+
+    def test_versioned_value_provenance_rejected_before_replacement(self):
+        from pydantic import ValidationError
+
+        for version, source in ((5, None), (4, "model"), (5, "manual")):
+            result = deepcopy(DRAFT)
+            result["version"] = version
+            result["events"][0]["point_value_source"] = source
+            with self.subTest(version=version, source=source), self.assertRaises(ValidationError):
+                self._load_result(result)
+            self.assertEqual(len(self.client.get(self.base).json()["events"]), 3)
 
     def test_film_route_exposes_independent_coverage_and_deleted_observations(self):
         created = self.client.post(f"/api/v1/teams/{self.team_id}/film/{self.upload_id}/plays",

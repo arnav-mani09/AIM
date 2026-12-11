@@ -182,7 +182,7 @@ class CaptureLifecycleTest(SyntheticGeometryCase):
             result = self.worker_result()
             capture.release.assert_called_once_with()
         self.assertEqual(result["three_point"], "failed: RuntimeError")
-        self.assertEqual(result["events"][0]["shot_type"], "fg2")
+        self.assertEqual(result["events"][0]["shot_type"], "fg_unknown")
         self.assertEqual(self.shot, before)
 
 
@@ -208,7 +208,7 @@ class GeometryIntegrityContracts(SyntheticGeometryCase):
                     events = {event["t"]: event for event in result["events"]}
                     self.assertEqual(events[10.0]["shot_type"], "fg3")
                     self.assertEqual(events[10.0]["parts"]["shot_type"], 0.85)
-                    self.assertEqual(events[20.0]["shot_type"], "fg2")
+                    self.assertEqual(events[20.0]["shot_type"], "fg_unknown")
                     self.assertEqual(events[20.0]["parts"]["shot_type"], 0.5)
                     self.assertEqual(events[20.0]["detail"]["arc_source"], "invalid rim")
                     for key in ("court_x", "court_y", "zone", "margin"):

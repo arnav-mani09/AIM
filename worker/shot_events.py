@@ -13,7 +13,7 @@ Steps 1 to 3 use the tracks alone; step 4 also needs the film:
    them it's a guess the coach can flip with one click (teams_guessed).
 4. 2s and 3s: ml/tools/three_point.py, from the shooter's feet and the 3-point arc it finds in
    the film. It reads only the frames at each shot's takeoff (seeking, not the whole film), so
-   the film can be a signed R2 link. Without film every field goal is "fg2" with a low
+   the film can be a signed R2 link. Without film every field goal is "fg_unknown" with a low
    shot-type confidence kept out of the call's confidence, so it doesn't flatten the review order.
 5. Team rebounds and turnovers: worker/possession_events.py (ml/tools/possession.py version 2),
    from who holds the ball, with each holder's jersey read from the film (front to back, about
@@ -55,8 +55,7 @@ JERSEY_BGR = {
     "purple": (120, 40, 100),
 }
 
-EVENTS_VERSION = 4   # 2: field goals labeled 2 or 3 from the film. 3: court spot and zone per field goal.
-                     # 4: team rebounds and turnovers (steals and assists hidden)
+EVENTS_VERSION = 5
 PLAY_TYPES = ("oreb", "dreb", "to")  # non-shot events the site shows and counts
 
 
@@ -81,8 +80,10 @@ def _validate_events(events: list[dict], span: tuple, allowed_types: tuple) -> N
         if type(event.get("made")) is not bool:
             raise ValueError("Invalid extracted event outcome")
         if event["type"] == "shot":
-            if event.get("shot_type") not in ("fg2", "fg3", "ft"):
+            if event.get("shot_type") not in ("fg2", "fg3", "fg_unknown", "ft"):
                 raise ValueError("Invalid extracted shot value")
+            if event.get("point_value_source") != "model":
+                raise ValueError("Invalid extracted point value source")
         elif event.get("shot_type") != "none" or event["made"]:
             raise ValueError("Non-shot event carries a shooting call")
         for value in event.get("parts", {}).values():
@@ -151,7 +152,7 @@ def confidence_parts(s: dict, team_sure: float, guessed: bool) -> dict:
 
 def shot_type_confidence(s: dict) -> float | None:
     """How sure the 2 or 3 call is, from how far the feet were from the line. None when there was
-    no call (no takeoff found, so it stays a 2 by default)."""
+    no point-value call was made)."""
     if s.get("points") is None:
         return None
     margin = s.get("margin")
@@ -172,14 +173,22 @@ def box_score(events: list[dict], plays_known: bool | dict[str, str] = True) -> 
     for team in ("valley", "opponent"):
         mine = [e for e in events if e["team"] == team and e.get("status") != "deleted" and not e.get("hidden")]
         shots = [e for e in mine if e.get("type", "shot") == "shot"]
-        fg = [e for e in shots if e["shot_type"] in ("fg2", "fg3")]
+        fg = [e for e in shots if e["shot_type"] in ("fg2", "fg3", "fg_unknown")]
+        unknown = [e for e in shots if e["shot_type"] == "fg_unknown"]
         fg3 = [e for e in shots if e["shot_type"] == "fg3"]
         ft = [e for e in shots if e["shot_type"] == "ft"]
         made = lambda xs: sum(1 for e in xs if e["made"])  # noqa: E731
         fgm, fg3m, ftm = made(fg), made(fg3), made(ft)
+        unknown_m = made(unknown)
+        pts_known = 2 * (fgm - unknown_m) + fg3m + ftm
+        point_coverage = "partial" if pts_known else "unavailable"
+        fg_value_coverage = "partial" if len(fg) > len(unknown) else "unavailable"
         plays = {k: sum(1 for e in mine if e.get("type") == k) for k in PLAY_TYPES}
         out[team] = {"fgm": fgm, "fga": len(fg), "fg3m": fg3m, "fg3a": len(fg3),
-                     "ftm": ftm, "fta": len(ft), "pts": 2 * fgm + fg3m + ftm,
+                     "ftm": ftm, "fta": len(ft), "pts": None if unknown_m else pts_known,
+                     "pts_known": pts_known, "fg_unknown_a": len(unknown), "fg_unknown_m": unknown_m,
+                     "point_coverage": point_coverage if unknown_m else "complete",
+                     "fg_value_coverage": fg_value_coverage if unknown else "complete",
                      "oreb": plays["oreb"], "dreb": plays["dreb"], "reb": plays["oreb"] + plays["dreb"],
                      "to": plays["to"]}
         coverage = plays_known if isinstance(plays_known, dict) else dict.fromkeys(
@@ -194,7 +203,7 @@ def box_score(events: list[dict], plays_known: bool | dict[str, str] = True) -> 
 def build_events(doc: dict, valley_jersey: str | None = None, opponent_jersey: str | None = None,
                  video: str | None = None, possession: bool = True) -> dict:
     """video: the film (a path or a link) for 2s and 3s and for holders' jerseys. Without it field
-    goals stay "fg2" and rebounds and turnovers use the tracker's team split (lower confidence).
+    goals stay "fg_unknown" and rebounds and turnovers use the tracker's team split (lower confidence).
     possession=False skips rebounds and turnovers."""
     window = game_window.find_window(doc)
     span = (window["start"], window["end"]) if window.get("found") else (0.0, doc["frames"][-1][0])
@@ -216,7 +225,7 @@ def build_events(doc: dict, valley_jersey: str | None = None, opponent_jersey: s
             labeled = classified
             fg = [s for s in labeled if s["kind"] == "FG"]
             three_point = f"ran: {sum(s.get('points') is None for s in fg)} of {len(fg)} field goals without a takeoff"
-        except Exception as exc:  # a bad film link shouldn't lose the shots; they stay 2s
+        except Exception as exc:
             three_point = f"failed: {type(exc).__name__}"
             for s in labeled:
                 s.pop("points", None)
@@ -240,9 +249,9 @@ def build_events(doc: dict, valley_jersey: str | None = None, opponent_jersey: s
             shot_type, type_sure = "ft", 1.0
         else:
             type_sure = shot_type_confidence(s)
-            shot_type = "fg3" if s.get("points") == 3 else "fg2"
+            shot_type = {2: "fg2", 3: "fg3", None: "fg_unknown"}[s.get("points")]
             if type_sure is None and three_point.startswith("ran"):
-                type_sure = 0.5   # film read but no shooter found: a 2 by default, worth a look
+                type_sure = 0.5
             if type_sure is not None:
                 parts["shot_type"] = type_sure   # counts toward the call's confidence
         events.append({
@@ -250,6 +259,7 @@ def build_events(doc: dict, valley_jersey: str | None = None, opponent_jersey: s
             "t": round(float(s["t"]), 2),
             "team": s["team"].lower(),
             "shot_type": shot_type,
+            "point_value_source": "model",
             "made": s["made"],
             "confidence": min(parts.values()),
             "player_number": None,

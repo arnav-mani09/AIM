@@ -32,6 +32,7 @@ let events: ShotEvent[] = seed.map(([t, team, shot_type, made, confidence], i) =
   t,
   team,
   shot_type,
+  point_value_source: "model",
   made,
   confidence,
   player_number: null,
@@ -77,7 +78,7 @@ export async function mockPatchEvent(eventId: number, patch: EventPatch | PlayPa
   }
   const index = events.findIndex((e) => e.id === eventId);
   if (index < 0) throw new Error("That shot no longer exists.");
-  events[index] = { ...events[index], ...patch };
+  events[index] = { ...events[index], ...patch, ...( "shot_type" in patch ? { point_value_source: "manual" as const } : {}) };
   return { ...events[index] };
 }
 
@@ -98,6 +99,7 @@ export async function mockAddShot(shot: NewShot): Promise<ShotEvent> {
     id: nextId++,
     type: "shot",
     ...shot,
+    point_value_source: "manual",
     confidence: 1,
     player_number: null,
     status: "fixed",

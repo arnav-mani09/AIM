@@ -1,6 +1,7 @@
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from app.schemas.shot_event import ValueCoverage
 
 
 class ZoneRow(BaseModel):
@@ -10,13 +11,25 @@ class ZoneRow(BaseModel):
     makes: int
     fg_pct: float | None = None
     share: float | None = None  # percent of the team's field goal tries
-    points: int
+    points: int | None
+    points_known: int
+    fg_unknown_a: int
+    fg_unknown_m: int
+    point_coverage: ValueCoverage
+    fg_value_coverage: ValueCoverage
     small_sample: bool
 
 
 class TeamInsights(BaseModel):
     games: int
-    pts: int
+    pts: int | None
+    pts_known: int
+    fg_unknown_a: int
+    fg_unknown_m: int
+    point_coverage: ValueCoverage
+    fg_value_coverage: ValueCoverage
+    point_coverage_games: dict[ValueCoverage, int] = Field(default_factory=dict)
+    fg_value_coverage_games: dict[ValueCoverage, int] = Field(default_factory=dict)
     fgm: int
     fga: int
     fg2m: int

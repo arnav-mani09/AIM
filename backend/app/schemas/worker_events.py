@@ -13,7 +13,8 @@ class WorkerEvent(BaseModel):
     type: Literal["shot", "oreb", "dreb", "to", "ast", "stl"] = "shot"
     t: float = Field(strict=True, ge=0, allow_inf_nan=False)
     team: Literal["valley", "opponent"]
-    shot_type: Literal["fg2", "fg3", "ft", "none"] | None = None
+    shot_type: Literal["fg2", "fg3", "fg_unknown", "ft", "none"] | None = None
+    point_value_source: Literal["model"] | None = None
     made: bool | None = Field(default=None, strict=True)
     confidence: float = Field(strict=True, ge=0, le=1, allow_inf_nan=False)
     player_number: int | None = Field(default=None, strict=True)
@@ -22,7 +23,7 @@ class WorkerEvent(BaseModel):
     @model_validator(mode="after")
     def consistent_call(self):
         if self.type == "shot":
-            if self.shot_type not in ("fg2", "fg3", "ft") or self.made is None:
+            if self.shot_type not in ("fg2", "fg3", "fg_unknown", "ft") or self.made is None:
                 raise ValueError("Shots require an explicit kind and outcome")
         elif self.shot_type not in (None, "none") or self.made not in (None, False):
             raise ValueError("Non-shot events cannot carry a shooting call")
@@ -30,7 +31,21 @@ class WorkerEvent(BaseModel):
 
 
 class WorkerEventsPayload(BaseModel):
+    version: int | None = Field(default=None, strict=True)
     events: list[WorkerEvent] = Field(strict=True)
+
+    @model_validator(mode="after")
+    def value_provenance(self):
+        for event in self.events:
+            if event.type != "shot":
+                if event.point_value_source is not None:
+                    raise ValueError("Non-shot events cannot carry point value provenance")
+            elif self.version is not None and self.version >= 5:
+                if event.point_value_source != "model":
+                    raise ValueError("Version 5 shots require model value provenance")
+            elif event.point_value_source is not None:
+                raise ValueError("Legacy workers cannot assert explicit value provenance")
+        return self
 
 
 class WorkerEventsResult(WorkerEventsPayload):

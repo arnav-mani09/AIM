@@ -627,13 +627,18 @@ def _events_response(db: Session, upload: GameUpload) -> ShotEventsRead:
         .all()
     )
     coverage = shot_events.play_coverage(upload, events)
+    status = shot_events.review_status(upload)
+    box = shot_events.box_score(events, coverage)
+    if status != "ready":
+        for line in box.values():
+            line.update(pts=None, point_coverage="unavailable", fg_value_coverage="unavailable")
     return ShotEventsRead(
-        status=shot_events.review_status(upload),
+        status=status,
         events=[e for e in events if e.type == shot_events.SHOT],
         plays=[e for e in events if shot_events.is_play(e)],
         has_plays=shot_events.has_plays(upload, events),
         play_coverage=coverage,
-        box_score=shot_events.box_score(events, coverage),
+        box_score=box,
         teams_guessed=bool((upload.events_info or {}).get("teams_guessed")),
     )
 
@@ -716,7 +721,7 @@ def add_shot_event(
     """A shot the model missed, added by the coach."""
     upload = _get_upload(db, team_id, upload_id)
     _check_event_time(upload, payload.t)
-    event = ShotEvent(upload_id=upload_id, type="shot", confidence=1.0, status="fixed", original=None,
+    event = ShotEvent(upload_id=upload_id, type="shot", confidence=1.0, status="fixed", original=None, point_value_source="manual",
                       updated_by_id=current_user.id, **payload.model_dump())
     db.add(event)
     db.commit()

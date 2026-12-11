@@ -82,6 +82,8 @@ class BoxScoreTest(unittest.TestCase):
         ]
         self.assertEqual(shot_events.box_score(events)["valley"],
                          {"fgm": 2, "fga": 3, "fg3m": 1, "fg3a": 2, "ftm": 1, "fta": 1, "pts": 6,
+                          "pts_known": 6, "fg_unknown_a": 0, "fg_unknown_m": 0,
+                          "point_coverage": "complete", "fg_value_coverage": "complete",
                           "oreb": 0, "dreb": 0, "reb": 0, "to": 0})
 
 
@@ -133,13 +135,20 @@ class AdapterIntegrityTest(unittest.TestCase):
                 "warmup_dropped": 0, "dead_ball_dropped": 0}
         result = {"events": plays or [], "info": possession_info or {}}
         possession = SimpleNamespace(build_possession=lambda *args: result)
+
+        def classify(doc, labeled, video):
+            for event in labeled:
+                if event["kind"] == "FG":
+                    event.setdefault("points", 2)
+
         with patch.object(shot_events.game_window, "find_window", return_value={"found": False}), \
                 patch.object(shot_events.shot_rules, "find_shots", return_value=[]), \
                 patch.object(shot_events, "group_names", return_value=({0: "Valley", 1: "Opponent"}, True)), \
                 patch.object(shot_events.shot_split, "split", return_value=(
                     [shot] if labeled is None else labeled, info)), \
-                patch.dict(sys.modules, {"possession_events": possession}):
-            return shot_events.build_events({"frames": [[60.0]]})
+                patch.dict(sys.modules, {"possession_events": possession}), \
+                patch("three_point.classify", side_effect=classify):
+            return shot_events.build_events({"frames": [[60.0]]}, video="synthetic.mp4")
 
     def test_invalid_shots_fail_closed_instead_of_becoming_persisted_calls(self):
         shot = {"t": 10.0, "kind": "FG", "team": "Valley", "made": True}
@@ -224,7 +233,7 @@ class TracksAndSplitContractTest(unittest.TestCase):
 
 
 class ShotClassificationFailureTest(unittest.TestCase):
-    def build(self, classify):
+    def build(self, classify, video="synthetic.mp4", possession_result=None):
         self.labeled = [
             {"t": 10.0, "kind": "FG", "team": "Valley", "made": True, "shooter_track": 7},
             {"t": 20.0, "kind": "FG", "team": "Opponent", "made": False, "shooter_track": 8},
@@ -235,7 +244,7 @@ class ShotClassificationFailureTest(unittest.TestCase):
 
         def build_possession(doc, labeled, *args):
             self.possession_labeled = labeled
-            return {"events": [], "info": {}}
+            return possession_result if possession_result is not None else {"events": [], "info": {}}
 
         possession = SimpleNamespace(build_possession=build_possession)
         with patch.object(shot_events.game_window, "find_window", return_value={"found": False}), \
@@ -244,7 +253,7 @@ class ShotClassificationFailureTest(unittest.TestCase):
                 patch.dict(sys.modules, {"possession_events": possession}), \
                 patch("three_point.classify", side_effect=classify):
             return shot_events.build_events({"frames": [[40.0]], "frame_size": [1920, 1080]},
-                                            video="synthetic.mp4")
+                                            video=video)
 
     def test_partial_failure_does_not_publish_geometry_or_changed_shooter(self):
         def fail(doc, labeled, video):
@@ -254,7 +263,7 @@ class ShotClassificationFailureTest(unittest.TestCase):
 
         result = self.build(fail)
         event = result["events"][0]
-        self.assertEqual(event["shot_type"], "fg2")
+        self.assertEqual(event["shot_type"], "fg_unknown")
         self.assertTrue(result["three_point"].startswith("failed:"))
         self.assertEqual(event["parts"]["shot_type"], 0.3)
         self.assertEqual(event["detail"]["shooter_track"], 7)
@@ -262,7 +271,8 @@ class ShotClassificationFailureTest(unittest.TestCase):
             self.assertIsNone(event["detail"][key], key)
         self.assertNotIn("points", self.labeled[0])
         self.assertEqual(self.possession_labeled, self.labeled)
-        self.assertEqual(result["box_score"]["valley"]["pts"], 3)
+        self.assertIsNone(result["box_score"]["valley"]["pts"])
+        self.assertEqual(result["box_score"]["valley"]["pts_known"], 1)
 
     def test_failed_classifier_diagnostics_do_not_store_exception_payload(self):
         private = "https://film.example/private.mp4?signature=synthetic-private-token"
@@ -276,7 +286,7 @@ class ShotClassificationFailureTest(unittest.TestCase):
             self.assertNotIn(secret, serialized)
         self.assertIn("OSError", result["three_point"])
         self.assertTrue(result["three_point"].startswith("failed:"))
-        self.assertEqual(result["events"][0]["shot_type"], "fg2")
+        self.assertEqual(result["events"][0]["shot_type"], "fg_unknown")
 
     def test_real_classifier_partial_failure_is_rolled_back(self):
         import three_point
@@ -289,7 +299,7 @@ class ShotClassificationFailureTest(unittest.TestCase):
                 patch.object(three_point, "no_takeoff_points", return_value=3):
             result = self.build(classify)
         self.assertTrue(result["three_point"].startswith("failed:"))
-        self.assertEqual(result["events"][0]["shot_type"], "fg2")
+        self.assertEqual(result["events"][0]["shot_type"], "fg_unknown")
         self.assertIsNone(result["events"][0]["detail"]["arc_source"])
         self.assertNotIn("points", self.labeled[0])
 
@@ -308,6 +318,123 @@ class ShotClassificationFailureTest(unittest.TestCase):
         self.assertEqual(self.possession_labeled[0]["shooter_track"], 99)
         self.assertEqual(self.possession_labeled[0]["points"], 3)
         self.assertEqual(result["box_score"]["valley"]["pts"], 4)
+
+
+class UnknownPointAvailabilityTest(unittest.TestCase):
+    build = ShotClassificationFailureTest.build
+
+    def test_no_film_never_defaults_to_two(self):
+        def forbidden(*args):
+            self.fail("classifier must not run without film")
+
+        result = self.build(forbidden, video=None)
+        self.assertEqual([event["shot_type"] for event in result["events"]],
+                         ["fg_unknown", "fg_unknown", "ft"])
+        self.assertEqual(result["three_point"], "not run")
+        self.assertIsNone(result["box_score"]["valley"]["pts"])
+
+    def test_successful_unresolved_and_known_call_remain_distinct(self):
+        def classify(doc, labeled, video):
+            labeled[0].update(points=None, arc_source="invalid rim")
+            labeled[1].update(points=3, margin=None)
+
+        result = self.build(classify)
+        self.assertEqual([event["shot_type"] for event in result["events"]],
+                         ["fg_unknown", "fg3", "ft"])
+        self.assertEqual(result["events"][0]["parts"]["shot_type"], 0.5)
+        self.assertEqual(result["events"][1]["parts"]["shot_type"], 0.6)
+        self.assertEqual(self.possession_labeled[0]["points"], None)
+        self.assertEqual(result["play_coverage"], {"rebounds": "complete", "turnovers": "complete"})
+
+    def test_reruns_keep_per_shot_source_and_version(self):
+        for points in (None, 2, 3):
+            def classify(doc, labeled, video):
+                labeled[0]["points"] = points
+
+            with self.subTest(points=points):
+                result = self.build(classify)
+                self.assertEqual(result["version"], 5)
+                self.assertTrue(all(event["point_value_source"] == "model" for event in result["events"]))
+                self.assertNotIn("points", self.labeled[0])
+                self.assertEqual(result["events"][0]["shot_type"],
+                                 {None: "fg_unknown", 2: "fg2", 3: "fg3"}[points])
+
+    def test_invalid_classifier_values_outcomes_and_times_fail_closed(self):
+        for changes in ({"points": 4}, {"points": "2"}, {"points": True},
+                        {"points": []}, {"points": {}},
+                        {"points": float("nan")}, {"points": float("inf")},
+                        {"made": 1}, {"t": -1}, {"t": float("nan")}):
+            def classify(doc, labeled, video):
+                labeled[0].update(changes)
+
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                self.build(classify)
+
+    def test_supported_missing_margin_heuristics_remain_known(self):
+        for points in (2, 3):
+            def classify(doc, labeled, video):
+                labeled[0].update(points=points, margin=None, take=None, arc_source="no takeoff")
+
+            with self.subTest(points=points):
+                result = self.build(classify)
+                event = result["events"][0]
+                self.assertEqual(event["shot_type"], f"fg{points}")
+                self.assertEqual(event["parts"]["shot_type"], 0.6)
+                self.assertEqual(result["box_score"]["valley"]["pts"], points + 1)
+
+    def test_unknown_points_do_not_establish_or_remove_play_coverage(self):
+        plays = [{"type": kind, "t": 11.0, "team": "valley", "shot_type": "none",
+                  "made": False, "confidence": 0.5} for kind in ("oreb", "to", "ast", "stl")]
+        for error in (None, "incomplete"):
+            with self.subTest(error=error):
+                result = self.build(None, video=None, possession_result={
+                    "events": plays, "info": {"error": error} if error else {}})
+                expected = "unavailable" if error else "complete"
+                self.assertEqual(result["play_coverage"], dict.fromkeys(("rebounds", "turnovers"), expected))
+                line = result["box_score"]["valley"]
+                self.assertIsNone(line["pts"])
+                self.assertEqual(line["pts_known"], 1)
+                self.assertEqual((line["oreb"], line["to"]), (None, None) if error else (1, 1))
+                for event in result["events"]:
+                    if event["type"] != "shot":
+                        self.assertNotIn("point_value_source", event)
+                        if event["type"] in ("ast", "stl"):
+                            self.assertTrue(event["hidden"])
+                self.assertEqual(result["box_score"]["opponent"]["pts"], 0)
+                self.assertEqual(result["box_score"]["opponent"]["point_coverage"], "complete")
+
+    def test_box_score_point_and_value_coverage_truth_table(self):
+        for made in (False, True):
+            for known in ([], [{"team": "valley", "shot_type": "fg2", "made": False}],
+                          [{"team": "valley", "shot_type": "fg3", "made": True}],
+                          [{"team": "valley", "shot_type": "ft", "made": True}]):
+                with self.subTest(made=made, known=known):
+                    events = known + [{"team": "valley", "shot_type": "fg_unknown", "made": made}]
+                    line = shot_events.box_score(events, False)["valley"]
+                    points = sum({"fg2": 2, "fg3": 3, "ft": 1}[event["shot_type"]]
+                                 for event in known if event["made"])
+                    self.assertEqual(line["pts_known"], points)
+                    self.assertEqual(line["pts"], None if made else points)
+                    self.assertEqual(line["point_coverage"],
+                                     ("partial" if points else "unavailable") if made else "complete")
+                    self.assertEqual(line["fg_value_coverage"],
+                                     "partial" if any(event["shot_type"] != "ft" for event in known)
+                                     else "unavailable")
+                    self.assertEqual((line["fg_unknown_a"], line["fg_unknown_m"]), (1, int(made)))
+                    self.assertEqual(line["fga"], 1 + sum(event["shot_type"] != "ft" for event in known))
+                    self.assertEqual(line["fgm"], int(made) + sum(
+                        event["made"] and event["shot_type"] != "ft" for event in known))
+                    self.assertEqual(line["fg3a"], sum(event["shot_type"] == "fg3" for event in known))
+                    self.assertEqual(line["fg3m"], sum(
+                        event["shot_type"] == "fg3" and event["made"] for event in known))
+                    self.assertIsNone(line["reb"])
+
+    def test_hidden_deleted_unknowns_do_not_poison_exact_points(self):
+        events = [{"team": "valley", "shot_type": "fg_unknown", "made": True, **flags}
+                  for flags in ({"hidden": True}, {"status": "deleted"})]
+        for line in shot_events.box_score(events).values():
+            self.assertEqual((line["pts"], line["pts_known"], line["fga"], line["fg_unknown_m"]), (0, 0, 0, 0))
+            self.assertEqual((line["point_coverage"], line["fg_value_coverage"]), ("complete", "complete"))
 
 
 class CourtSpotTest(unittest.TestCase):

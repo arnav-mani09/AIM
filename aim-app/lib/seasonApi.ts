@@ -2,6 +2,7 @@
 // totals and every shot for the season shot chart, from one call (GET /api/v1/teams/{team}/season).
 
 import type { ShotEvent, TeamLine, TeamSide } from "./reviewApi";
+import { normalizeLine, normalizeShot } from "./reviewApi";
 
 export type PlayCoverageState = "complete" | "partial" | "unavailable";
 export type PlayCategory = "rebounds" | "turnovers";
@@ -52,7 +53,15 @@ export async function fetchSeason(token: string, teamId: number): Promise<Season
     const detail = await response.json().catch(() => ({}));
     throw new Error(detail.detail ?? "Couldn't load the season. Please try again.");
   }
-  return response.json() as Promise<SeasonSummary>;
+  const data = await response.json() as SeasonSummary;
+  return {
+    ...data,
+    shots: data.shots.map(normalizeShot) as SeasonShot[],
+    games: data.games.map((game) => ({ ...game, box_score: {
+      valley: normalizeLine(game.box_score.valley), opponent: normalizeLine(game.box_score.opponent),
+    } })),
+    totals: { valley: normalizeLine(data.totals.valley, data.games.length > 0), opponent: normalizeLine(data.totals.opponent, data.games.length > 0) },
+  };
 }
 
 /** "45%" from makes and attempts, or "-" when there were no attempts. */

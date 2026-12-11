@@ -153,7 +153,7 @@ class PointValueProvenanceTest(unittest.TestCase):
 
     def test_existing_orm_without_provenance_attribute_and_unset_original(self):
         event = ShotEvent(shot_type="fg2")
-        self.assertFalse(hasattr(event, "point_value_source"))
+        self.assertNotIn("point_value_source", event.__dict__)
         self.assert_call(event, "fg_unknown", "legacy_unresolved")
         event.original = None
         self.assert_call(event, "fg2", "manual")

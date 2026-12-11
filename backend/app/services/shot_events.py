@@ -13,6 +13,8 @@ from sqlalchemy.orm import Session
 from app.models.game_upload import GameUpload
 from app.models.shot_event import ShotEvent
 from app.schemas.worker_events import WorkerEventsPayload
+from app.services.point_value_provenance import canonical_shot
+from app.services.point_values import point_summary
 
 CALL_FIELDS = ("made", "team", "shot_type", "player_number", "t")
 PLAY_FIELDS = ("team", "t")
@@ -71,12 +73,7 @@ def box_score(events, plays_known: bool | dict[str, str] = True) -> dict:
     for team in ("valley", "opponent"):
         mine = [e for e in events if _get(e, "team") == team and _get(e, "status") != "deleted"]
         shots = [e for e in mine if (_get(e, "type") or SHOT) == SHOT]
-        fg = [e for e in shots if _get(e, "shot_type") in ("fg2", "fg3")]
-        fg3 = [e for e in shots if _get(e, "shot_type") == "fg3"]
-        ft = [e for e in shots if _get(e, "shot_type") == "ft"]
-        fgm, fg3m, ftm = (sum(1 for e in xs if _get(e, "made")) for xs in (fg, fg3, ft))
-        line = {"fgm": fgm, "fga": len(fg), "fg3m": fg3m, "fg3a": len(fg3),
-                "ftm": ftm, "fta": len(ft), "pts": 2 * fgm + fg3m + ftm}
+        line = point_summary(canonical_shot(event) for event in shots)
         coverage = plays_known if isinstance(plays_known, dict) else dict.fromkeys(
             ("rebounds", "turnovers"), "complete" if plays_known else "unavailable")
         n = {kind: sum(1 for event in mine if _get(event, "type") == kind) for kind in PLAY_TYPES}
@@ -103,13 +100,14 @@ def review_status(upload: GameUpload) -> str:
 
 def _row(upload: GameUpload, e: dict, version) -> ShotEvent:
     kind = e.get("type", SHOT)
-    call = {k: e.get(k) for k in ("type", "t", "team", "shot_type", "made", "confidence", "player_number")}
+    call = {k: e.get(k) for k in ("type", "t", "team", "shot_type", "made", "confidence", "player_number", "point_value_source")}
     return ShotEvent(
         upload_id=upload.id, type=kind, t=e["t"], team=e["team"],
         shot_type=e.get("shot_type") or PLAY_SHOT_TYPE, made=bool(e.get("made", False)),
         confidence=e["confidence"], player_number=e.get("player_number"), status="draft",
         original={**call, "parts": e.get("parts"), "detail": e.get("detail"), "version": version},
         rim=e.get("rim"),
+        point_value_source=e.get("point_value_source") if kind == SHOT and version is not None and version >= 5 else None,
     )
 
 
@@ -169,6 +167,9 @@ def apply_patch(event: ShotEvent, patch: dict, user_id: int | None) -> ShotEvent
     (confirm, delete, restore). Deleting always wins. For a rebound, switching the team also
     switches offensive and defensive: the shooting team didn't change."""
     changed = False
+    if event.type == SHOT and "shot_type" in patch:
+        changed = event.point_value_source != "manual"
+        event.point_value_source = "manual"
     fields = PLAY_FIELDS if is_play(event) else CALL_FIELDS
     for k in fields:
         if k in patch and getattr(event, k) != patch[k]:

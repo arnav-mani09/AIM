@@ -70,6 +70,11 @@ def point_summary(events: Iterable[object]) -> PointSummary:
         counts[attempt_field] += 1
         counts[make_field] += int(made)
 
+    return summary_from_counts(counts)
+
+
+def summary_from_counts(counts: Mapping[str, int]) -> PointSummary:
+    """Recompute availability from additive counts, never nullable point totals."""
     pts_known = 2 * counts["fg2m"] + 3 * counts["fg3m"] + counts["ftm"]
     point_coverage: Coverage = "complete"
     if counts["fg_unknown_m"]:

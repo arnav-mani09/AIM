@@ -46,6 +46,7 @@ class ReadinessTest(unittest.TestCase):
         self.assertTrue(self.statements[0].startswith("SELECT"))
         self.assertIn("LIMIT", self.statements[0])
         self.assertIn("film_upload_request", self.statements[0])
+        self.assertIn("shot_event.point_value_source", self.statements[0])
         self.assertFalse(self.db.in_transaction())
 
     def test_missing_replay_table_is_not_ready(self):
@@ -73,6 +74,19 @@ class ReadinessTest(unittest.TestCase):
         self.assertNotIn("import_job_id", response.text)
         self.assertNotIn("SELECT", response.text)
         self.assertFalse(self.db.in_transaction())
+
+    def test_missing_shot_value_column_is_not_ready(self):
+        with self.engine.begin() as connection:
+            connection.execute(text("ALTER TABLE shot_event DROP COLUMN point_value_source"))
+        response = self.client.get("/ready")
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn("point_value_source", response.text)
+        self.assertFalse(self.db.in_transaction())
+
+    def test_missing_shot_table_is_not_ready(self):
+        with self.engine.begin() as connection:
+            connection.execute(text("DROP TABLE shot_event"))
+        self.assertEqual(self.client.get("/ready").status_code, 503)
 
     def test_missing_film_table_is_not_ready(self):
         with self.engine.begin() as connection:

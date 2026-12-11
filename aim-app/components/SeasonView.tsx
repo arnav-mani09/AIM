@@ -12,6 +12,7 @@ import { useRouter } from "next/navigation";
 import { FilmShotChart } from "@/components/FilmShotChart";
 import { formatLocalDateTime } from "@/lib/dateTime";
 import type { TeamLine, TeamSide } from "@/lib/reviewApi";
+import { classifiedThreeText, pointText, pointsPerGame, threePct, pointCoverageText } from "@/lib/reviewApi";
 import { fetchSeason, pct, CategoryCoverageCounts, PlayCategory, SeasonGame, SeasonSummary } from "@/lib/seasonApi";
 
 const TEAMS: Array<[TeamSide, string]> = [
@@ -103,7 +104,7 @@ function ScopedSeasonView({ token, teamId, onRetry }: { token: string; teamId: n
       <div className="grid gap-3 sm:grid-cols-3" aria-label="Season overview">
         {[
           ["Games with stats", season.games.length.toString()],
-          ["Valley points / game", (season.totals.valley.pts / season.games.length).toFixed(1)],
+          ["Valley points / game", pointsPerGame(season.totals.valley, season.games.length)],
           ["Valley field goal %", pct(season.totals.valley.fgm, season.totals.valley.fga)],
         ].map(([label, value]) => (
           <div key={label} className="dashboard-card">
@@ -196,16 +197,16 @@ function SeasonTotals({ season }: { season: SeasonSummary }) {
             return (
               <tr key={side} className="border-t border-stroke text-ink">
                 <td className="py-3 font-semibold">{name}</td>
-                <td className="font-bold">{line.pts}</td>
-                <td>{(line.pts / games).toFixed(1)}</td>
+                <td className="font-bold" title={pointCoverageText(line)}>{pointText(line)}<p className="max-w-xs text-xs font-normal text-subtext">{pointCoverageText(line)}</p></td>
+                <td>{pointsPerGame(line, games)}</td>
                 <td>
                   {line.fgm}/{line.fga}
                 </td>
                 <td>{pct(line.fgm, line.fga)}</td>
                 <td>
-                  {line.fg3m}/{line.fg3a}
+                  {classifiedThreeText(line)}
                 </td>
-                <td>{pct(line.fg3m, line.fg3a)}</td>
+                <td>{threePct(line)}</td>
                 <td>
                   {line.ftm}/{line.fta}
                 </td>
@@ -246,7 +247,7 @@ function GameRow({ game, reviewHref }: { game: SeasonGame; reviewHref: string })
           </span>
           <span className="flex items-center gap-3">
             <span className="text-base font-semibold text-ink">
-              Valley {valley.pts} - {opponent.pts} Opponent
+              Valley {pointText(valley)} - {pointText(opponent)} Opponent
             </span>
             <span
               className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
@@ -304,7 +305,7 @@ function BoxTable({ valley, opponent }: { valley: TeamLine; opponent: TeamLine }
               {line.fgm}/{line.fga} ({pct(line.fgm, line.fga)})
             </td>
             <td>
-              {line.fg3m}/{line.fg3a} ({pct(line.fg3m, line.fg3a)})
+              {classifiedThreeText(line)} ({threePct(line)})
             </td>
             <td>
               {line.ftm}/{line.fta} ({pct(line.ftm, line.fta)})
@@ -313,7 +314,7 @@ function BoxTable({ valley, opponent }: { valley: TeamLine; opponent: TeamLine }
             <td>{num(line.dreb)}</td>
             <td>{num(line.reb)}</td>
             <td>{num(line.to)}</td>
-            <td className="font-bold">{line.pts}</td>
+            <td className="font-bold" title={pointCoverageText(line)}>{pointText(line)}<p className="max-w-xs text-xs font-normal text-subtext">{pointCoverageText(line)}</p></td>
           </tr>
         ))}
       </tbody>

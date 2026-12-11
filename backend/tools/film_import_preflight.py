@@ -72,6 +72,7 @@ def migration_heads(root):
     revisions = {}
     import_columns = set()
     replay_columns = set()
+    value_columns = set()
     for path in sorted((root / "backend/alembic/versions").glob("*.py")):
         tree = read_tree(path)
         values = literals(tree)
@@ -106,10 +107,21 @@ def migration_heads(root):
                             and column.func.attr == "Column" and column.args
                             and isinstance(column.args[0], ast.Constant)):
                         replay_columns.add(column.args[0].value)
+        if revision == "0018":
+            for node in ast.walk(tree):
+                if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                        and node.func.attr == "add_column" and len(node.args) >= 2):
+                    table, column = node.args[:2]
+                    if (isinstance(table, ast.Constant) and table.value == "shot_event"
+                            and isinstance(column, ast.Call) and column.args
+                            and isinstance(column.args[0], ast.Constant)):
+                        value_columns.add(column.args[0].value)
     if not {"import_job_id", "import_started_at"} <= import_columns:
         raise ValueError("Missing import migration")
     if not {"team_id", "uploaded_by_id", "client_request_id", "fingerprint", "upload_id"} <= replay_columns:
         raise ValueError("Missing durable upload replay migration")
+    if "point_value_source" not in value_columns:
+        raise ValueError("Missing shot point value provenance migration")
     visited = set()
 
     def visit(revision, active):
@@ -250,9 +262,9 @@ def build_report(environment, root=ROOT, check_database=False):
     heads = []
     try:
         heads = migration_heads(root)
-        add("local_migrations", "verified", "Local migration graph has one head, import columns in revision 0016 and upload replay columns in revision 0017; nothing applied.")
+        add("local_migrations", "verified", "Local migration graph has one head, import columns in revision 0016, upload replay columns in revision 0017 and shot value provenance in revision 0018; nothing applied.")
     except (OSError, SyntaxError, ValueError, TypeError, RecursionError):
-        add("local_migrations", "invalid", "Restore a complete single-head migration chain including import columns in revision 0016 and upload replay columns in revision 0017.", True)
+        add("local_migrations", "invalid", "Restore a complete single-head migration chain including import columns in revision 0016, upload replay columns in revision 0017 and shot value provenance in revision 0018.", True)
     try:
         worker_contract(root, enabled, detection, value("MODAL_FILM_APP"))
         add("local_worker", "verified", "Required decorated worker entrypoints and app name match local configuration; static inspection only.")

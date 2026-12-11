@@ -265,7 +265,7 @@ class FilmUploadCreationTest(unittest.TestCase):
         first = self.client.post(self.url, json=self.payload).json()
         upload = self.db.get(GameUpload, first["upload"]["id"])
         reserved = dict(upload.events_info["film_upload_request"])
-        result = {"version": "v1", "events": [{"t": 1.0, "team": "valley", "shot_type": "fg2",
+        result = {"version": 1, "events": [{"t": 1.0, "team": "valley", "shot_type": "fg2",
                                                 "made": True, "confidence": 0.9}],
                   "film_upload_request": {"id": str(uuid4()), "sha256": "worker-forgery"}}
         for stage in ("initial", "draft replacement", "reviewed", "swapped"):

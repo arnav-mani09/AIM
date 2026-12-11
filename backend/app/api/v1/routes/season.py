@@ -13,10 +13,11 @@ from app.models.shot_event import ShotEvent
 from app.schemas.season import SeasonGame, SeasonShot, SeasonSummary
 from app.schemas.shot_event import ShotEventRead
 from app.services import shot_events
+from app.services.point_values import summary_from_counts
 
 router = APIRouter(prefix="/teams/{team_id}/season", tags=["season"])
 
-LINE_KEYS = ("fgm", "fga", "fg3m", "fg3a", "ftm", "fta", "pts")
+LINE_KEYS = ("fgm", "fga", "fg2m", "fg2a", "fg3m", "fg3a", "ftm", "fta", "fg_unknown_a", "fg_unknown_m")
 PLAY_KEYS = ("oreb", "dreb", "reb", "to")
 
 
@@ -48,6 +49,9 @@ def read_season(
             events_by_upload[e.upload_id].append(e)
 
     totals = {team: {**dict.fromkeys(LINE_KEYS, 0), **dict.fromkeys(PLAY_KEYS)} for team in ("valley", "opponent")}
+    for line in totals.values():
+        for key in ("point_coverage_games", "fg_value_coverage_games"):
+            line[key] = dict.fromkeys(("complete", "partial", "unavailable"), 0)
     games, shots = [], []
     plays_games = 0
     category_counts = {
@@ -63,6 +67,8 @@ def read_season(
             category_counts[category][state] += 1
         box = shot_events.box_score(events, coverage)
         for team, line in box.items():
+            for key in ("point_coverage", "fg_value_coverage"):
+                totals[team][f"{key}_games"][line[key]] += 1
             for k in LINE_KEYS:
                 totals[team][k] += line[k]
             for k in PLAY_KEYS:
@@ -85,6 +91,10 @@ def read_season(
         shots.extend(
             SeasonShot(**ShotEventRead.model_validate(e).model_dump(), upload_id=u.id) for e in counted
         )
+    for line in totals.values():
+        line.update(summary_from_counts(line))
+        if not ready:
+            line.update(pts=None, point_coverage="unavailable", fg_value_coverage="unavailable")
     return SeasonSummary(
         games=games, totals=totals, pending=pending, shots=shots,
         plays_games=plays_games, play_coverage=category_counts,

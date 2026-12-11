@@ -4,8 +4,8 @@
 
 `GET /health` remains a database-independent liveness and deployed-commit check.
 `GET /ready` separately verifies that the configured database can resolve every
-mapped `game_upload` and `film_upload_request` column using one zero-row SELECT
-with an explicit outer join. Missing columns, missing
+mapped `game_upload`, `film_upload_request` and `shot_event` column using one zero-row SELECT
+with explicit outer joins. This includes the revision `0018` point-value provenance column. Missing columns, missing
 tables, connectivity failures and transaction-cleanup failures produce a safe,
 uncached HTTP 503 without exposing SQL, endpoints, source links or credentials.
 The check rolls back and does not read film rows, run migrations or invoke workers.
@@ -78,7 +78,7 @@ local Modal profile might work, but the tool never reads it. A token pair is onl
 
 Local checks inspect the Settings declaration, migration graph (one complete
 head, including revision `0016` and its import columns plus revision `0017` and
-its durable upload replay columns), decorated worker
+its durable upload replay columns plus revision `0018` and its shot value provenance column), decorated worker
 entrypoints, worker app/config alignment, import environment contract and local
 downloader availability. Detection requires `detect_players` and `make_events`
 in addition to `make_proxy`. Enabled imports also require `import_film`.
@@ -91,10 +91,17 @@ checks does not claim import readiness or an all-feature release pass. An empty
 allowlist is permitted in this scope, but a supplied malformed list is flagged.
 Database/import migration availability is checked even with imports disabled:
 the shared upload model and keyed intake depend on those columns/tables.
-Revision `0017` must be applied through the normal release process before the
+Revisions through `0018` must be applied through the normal release process before the
 new backend serves traffic. Drain old writers during rollout; they do not
 preserve tombstones on deletion. The checker does not apply migrations or
 prove the live database has the declared keys, constraints or permissions.
+
+The unknown-point contract also requires a coordinated backend, frontend and
+version-5 event worker release. Apply the additive nullable column first, serve
+compatible readers before publishing `fg_unknown`, and do not allow older
+readers to consume new event kinds. See [point-value-availability.md](point-value-availability.md)
+for compatibility and rollback restrictions. No deployment or migration is
+performed by the source push or this checker.
 
 Exit codes are deterministic:
 

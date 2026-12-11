@@ -145,7 +145,7 @@ class PreflightTest(unittest.TestCase):
 
     def test_local_head_and_missing_import_migration(self):
         root = self.fixture_root()
-        self.assertEqual(preflight.migration_heads(root), ["0017"])
+        self.assertEqual(preflight.migration_heads(root), ["0018"])
         (root / "backend/alembic/versions/0016_film_import.py").unlink()
         report = self.report(root=root)
         self.assertEqual(self.check(report, "local_migrations")["status"], "invalid")
@@ -181,6 +181,17 @@ class PreflightTest(unittest.TestCase):
                 (root / "backend/alembic/versions/extra.py").write_text(contents)
                 self.assertEqual(self.report(root=root)["exit_code"], 1)
 
+    def test_missing_value_provenance_migration_blocks_release(self):
+        for remove_file in (True, False):
+            with self.subTest(remove_file=remove_file):
+                root = self.fixture_root()
+                path = root / "backend/alembic/versions/0018_shot_point_value_source.py"
+                if remove_file:
+                    path.unlink()
+                else:
+                    path.write_text(path.read_text().replace('"point_value_source"', '"wrong_column"'))
+                self.assertEqual(self.check(self.report(root=root), "local_migrations")["status"], "invalid")
+
     def test_missing_settings_cannot_silently_certify_defaults(self):
         root = self.fixture_root()
         (root / "backend/app/core/config.py").unlink()
@@ -204,7 +215,7 @@ class PreflightTest(unittest.TestCase):
         self.assertEqual(self.report(root=root)["exit_code"], 1)
 
     def test_explicit_database_flag_only_and_head_comparison(self):
-        for actual, expected in ((["0017"], 0), (["0016"], 1), (["0015"], 1), ([], 1), (["0017", "extra"], 1)):
+        for actual, expected in ((["0018"], 0), (["0017"], 1), (["0016"], 1), (["0015"], 1), ([], 1), (["0018", "extra"], 1)):
             with self.subTest(actual=actual), patch.object(preflight, "database_heads", return_value=actual) as query:
                 report = self.report(check_database=True)
                 self.assertEqual(report["exit_code"], expected)

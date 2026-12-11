@@ -28,6 +28,7 @@ class ShotEvent(Base):
     # "draft" (model's call, not reviewed), "confirmed", "fixed" or "deleted"
     status = Column(String, nullable=False, default="draft", server_default="draft")
     original = Column(JSON, nullable=True)
+    point_value_source = Column(String, nullable=True)
     rim = Column(JSON, nullable=True)  # rim box [x0, y0, x1, y1] in the tracks frame
     updated_by_id = Column(Integer, ForeignKey("user.id"), nullable=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)

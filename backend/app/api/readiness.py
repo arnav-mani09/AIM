@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_db_session
 from app.models.game_upload import GameUpload
 from app.models.film_upload_request import FilmUploadRequest
+from app.models.shot_event import ShotEvent
 
 router = APIRouter(tags=["health"])
 
@@ -15,7 +16,9 @@ def film_database_readiness(db: Session = Depends(get_db_session)):
     try:
         film = GameUpload.__table__
         replay = FilmUploadRequest.__table__
-        db.execute(select(film, replay).select_from(film.outerjoin(replay, replay.c.upload_id == film.c.id)).limit(0))
+        shots = ShotEvent.__table__
+        tables = film.outerjoin(replay, replay.c.upload_id == film.c.id).outerjoin(shots, shots.c.upload_id == film.c.id)
+        db.execute(select(film, replay, shots).select_from(tables).limit(0))
         db.rollback()
     except Exception:
         try:

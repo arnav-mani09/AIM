@@ -27,10 +27,10 @@ from app.services import shot_events  # noqa: E402
 
 def shot(t, team, shot_type, made, **detail):
     return {"type": "shot", "t": t, "team": team, "shot_type": shot_type, "made": made, "confidence": 0.7,
-            "player_number": None, "rim": None, "parts": {}, "detail": detail}
+            "player_number": None, "rim": None, "parts": {}, "detail": detail, "point_value_source": "model"}
 
 
-GAME_ONE = {"events": [
+GAME_ONE = {"version": 5, "events": [
     shot(10, "valley", "fg2", True, court_x=1.0, court_y=2.0, zone="restricted_area"),
     shot(20, "valley", "fg3", True, court_x=-20.0, court_y=5.0, zone="corner_three_left"),
     shot(30, "opponent", "fg2", False),
@@ -40,7 +40,7 @@ GAME_ONE = {"events": [
     {"type": "to", "t": 35, "team": "valley", "shot_type": "none", "made": False, "confidence": 0.6},
     {"type": "stl", "t": 35, "team": "opponent", "shot_type": "none", "made": False, "confidence": 0.5, "hidden": True},
 ], "possession": {"method": "v2", "film_read": True}}
-GAME_TWO = {"events": [
+GAME_TWO = {"version": 5, "events": [
     shot(5, "valley", "fg2", False),
     shot(15, "opponent", "fg3", True),
     shot(25, "valley", "fg2", True),  # deleted by the coach below
@@ -107,6 +107,9 @@ class SeasonTest(unittest.TestCase):
         games = {g["upload_id"]: g for g in body["games"]}
         self.assertEqual(games[self.one_id]["box_score"]["valley"],
                          {"fgm": 2, "fga": 2, "fg3m": 1, "fg3a": 1, "ftm": 1, "fta": 1, "pts": 6,
+                          "fg2a": 1, "fg2m": 1, "pts_known": 6, "fg_unknown_a": 0, "fg_unknown_m": 0,
+                          "point_coverage": "complete", "fg_value_coverage": "complete",
+                          "point_coverage_games": {}, "fg_value_coverage_games": {},
                           "oreb": 1, "dreb": 0, "reb": 1, "to": 1})
         # Game two was drafted before rebounds and turnovers existed: None, not 0.
         self.assertEqual((games[self.one_id]["has_plays"], games[self.two_id]["has_plays"]), (True, False))
@@ -116,14 +119,43 @@ class SeasonTest(unittest.TestCase):
         self.assertEqual((games[self.two_id]["shots"], games[self.two_id]["reviewed"]), (2, 1))
         self.assertEqual(body["totals"]["valley"],
                          {"fgm": 2, "fga": 3, "fg3m": 1, "fg3a": 1, "ftm": 1, "fta": 1, "pts": 6,
+                          "fg2a": 2, "fg2m": 1, "pts_known": 6, "fg_unknown_a": 0, "fg_unknown_m": 0,
+                          "point_coverage": "complete", "fg_value_coverage": "complete",
+                          "point_coverage_games": {"complete": 2, "partial": 0, "unavailable": 0},
+                          "fg_value_coverage_games": {"complete": 2, "partial": 0, "unavailable": 0},
                           "oreb": 1, "dreb": 0, "reb": 1, "to": 1})
         self.assertEqual(body["totals"]["opponent"],
                          {"fgm": 1, "fga": 2, "fg3m": 1, "fg3a": 1, "ftm": 0, "fta": 0, "pts": 3,
+                          "fg2a": 1, "fg2m": 0, "pts_known": 3, "fg_unknown_a": 0, "fg_unknown_m": 0,
+                          "point_coverage": "complete", "fg_value_coverage": "complete",
+                          "point_coverage_games": {"complete": 2, "partial": 0, "unavailable": 0},
+                          "fg_value_coverage_games": {"complete": 2, "partial": 0, "unavailable": 0},
                           "oreb": 0, "dreb": 1, "reb": 1, "to": 0})
         self.assertEqual(len(body["shots"]), 6)
         spot = next(s for s in body["shots"] if s["zone"] == "corner_three_left")
         self.assertEqual((spot["x"], spot["y"], spot["upload_id"]), (-20.0, 5.0, self.one_id))
         self.assertTrue(all(s["status"] != "deleted" for s in body["shots"]))
+
+    def test_mixed_game_unknown_values_keep_known_subtotals_and_coverage_cohorts(self):
+        db = self.Session()
+        event = db.query(ShotEvent).filter_by(upload_id=self.one_id, t=10).one()
+        event.point_value_source = None
+        event.original = {"shot_type": "fg2", "version": 4, "parts": {"shot_type": 0.3}}
+        db.commit()
+        db.close()
+        body = self.client.get(f"/api/v1/teams/{self.team_id}/season").json()
+        line = body["totals"]["valley"]
+        self.assertEqual((line["pts"], line["pts_known"], line["fgm"], line["fga"]), (None, 4, 2, 3))
+        self.assertEqual((line["fg_unknown_a"], line["fg_unknown_m"]), (1, 1))
+        self.assertEqual(line["point_coverage_games"], {"complete": 1, "partial": 1, "unavailable": 0})
+        self.assertEqual(line["fg_value_coverage_games"], {"complete": 1, "partial": 1, "unavailable": 0})
+        games = {game["upload_id"]: game for game in body["games"]}
+        self.assertIsNone(games[self.one_id]["box_score"]["valley"]["pts"])
+        self.assertEqual(games[self.two_id]["box_score"]["valley"]["pts"], 0)
+        report = self.client.get(f"/api/v1/teams/{self.team_id}/insights").json()["teams"]["valley"]
+        for key in ("pts", "pts_known", "fg_unknown_a", "fg_unknown_m", "point_coverage_games", "fg_value_coverage_games"):
+            self.assertEqual(report[key], line[key], key)
+        self.assertIsNone(report["pts_per_game"])
 
     def test_other_team_is_blocked(self):
         self.assertEqual(self.client.get(f"/api/v1/teams/{self.other_id}/season").status_code, 403)
@@ -135,7 +167,7 @@ class SeasonTest(unittest.TestCase):
         db.close()
         body = self.client.get(f"/api/v1/teams/{self.team_id}/season").json()
         self.assertEqual((body["games"], body["shots"], body["pending"]), ([], [], 0))
-        self.assertEqual(body["totals"]["valley"]["pts"], 0)
+        self.assertIsNone(body["totals"]["valley"]["pts"])
 
     def reset_play_data(self):
         db = self.Session()

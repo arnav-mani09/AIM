@@ -6,7 +6,74 @@
 import { mockAddPlay, mockAddShot, mockFetchEvents, mockPatchEvent, mockSwapTeams } from "./reviewMock";
 
 export type TeamSide = "valley" | "opponent";
-export type ShotType = "fg2" | "fg3" | "ft";
+export type ShotType = "fg2" | "fg3" | "fg_unknown" | "ft";
+export type PointValueSource = "model" | "manual" | "legacy_unresolved" | null;
+export type PointAvailability = {
+  pts_known?: number;
+  fg_unknown_a?: number;
+  fg_unknown_m?: number;
+  point_coverage?: CoverageState;
+  fg_value_coverage?: CoverageState;
+  point_coverage_games?: Partial<Record<CoverageState, number>>;
+  fg_value_coverage_games?: Partial<Record<CoverageState, number>>;
+};
+
+export function normalizeShot(event: ShotEvent): ShotEvent {
+  return event.shot_type === "fg_unknown" || (event.shot_type !== "ft" && event.point_value_source !== "model" && event.point_value_source !== "manual")
+    ? { ...event, shot_type: "fg_unknown", zone: null }
+    : event;
+}
+
+export function shotLabel(type: ShotType): string {
+  return { fg2: "2-point FG", fg3: "3-point FG", fg_unknown: "FG — value unavailable", ft: "FT" }[type];
+}
+
+export function pointText(line: PointAvailability & { pts: number | null }): string {
+  if (line.pts != null && line.point_coverage === "complete") return `${line.pts}`;
+  return line.pts_known == null ? "Unavailable" : `Unavailable (${line.pts_known} known points)`;
+}
+
+export function pointCoverageText(line: PointAvailability): string {
+  const cohort = (label: string, counts: PointAvailability["point_coverage_games"]) => counts && Object.keys(counts).length
+    ? ` ${label} games: ${counts.complete ?? 0} complete / ${counts.partial ?? 0} partial / ${counts.unavailable ?? 0} unavailable.` : "";
+  return `Point values: ${line.point_coverage ?? "unavailable"}; FG values: ${line.fg_value_coverage ?? "unavailable"}. ${line.fg_unknown_m ?? "Unavailable"} made / ${line.fg_unknown_a ?? "unavailable"} attempted FG with value unavailable. Classified 2PT/3PT counts are subtotals.${cohort("Point", line.point_coverage_games)}${cohort("FG value", line.fg_value_coverage_games)} Coverage describes recorded values, not full-film accuracy.`;
+}
+
+export function pointsPerGame(line: PointAvailability & { pts: number | null }, games: number): string {
+  return line.pts != null && line.point_coverage === "complete" && games > 0 ? (line.pts / games).toFixed(1) : "Unavailable";
+}
+
+export function threePct(line: TeamLine): string {
+  return line.fg_value_coverage !== "complete" || line.fg3a == null || line.fg3m == null ? "Unavailable" : line.fg3a > 0 ? `${Math.round(line.fg3m / line.fg3a * 100)}%` : "-";
+}
+
+export function classifiedThreeText(line: TeamLine): string {
+  return line.fg3m == null || line.fg3a == null ? "Unavailable" : `${line.fg3m}/${line.fg3a} classified`;
+}
+
+export function normalizeLine<T extends TeamLine>(line: T, ready = true): T {
+  const classified = line.fg_value_coverage !== undefined;
+  return {
+    ...line,
+    pts: ready && line.point_coverage === "complete" ? line.pts : null,
+    pts_known: ready ? line.pts_known : undefined,
+    point_coverage: ready ? line.point_coverage ?? "unavailable" : "unavailable",
+    fg_value_coverage: ready ? line.fg_value_coverage ?? "unavailable" : "unavailable",
+    fg2a: classified ? line.fg2a : undefined,
+    fg2m: classified ? line.fg2m : undefined,
+    fg3a: classified ? line.fg3a : undefined,
+    fg3m: classified ? line.fg3m : undefined,
+    fg_unknown_a: line.fg_unknown_a ?? (line.fg_value_coverage === "complete" ? 0 : line.fga),
+    fg_unknown_m: line.fg_unknown_m ?? (line.fg_value_coverage === "complete" ? 0 : line.fgm),
+  };
+}
+
+function normalizeReview(data: ReviewData): ReviewData {
+  return { ...data, events: data.events.map(normalizeShot), box_score: data.box_score ? {
+    valley: normalizeLine(data.box_score.valley, data.status === "ready"),
+    opponent: normalizeLine(data.box_score.opponent, data.status === "ready"),
+  } : null };
+}
 export type EventStatus = "draft" | "confirmed" | "fixed" | "deleted";
 /** Team offensive rebound, defensive rebound, turnover. */
 export type PlayType = "oreb" | "dreb" | "to";
@@ -29,6 +96,7 @@ export type ShotEvent = {
   t: number;
   team: TeamSide;
   shot_type: ShotType;
+  point_value_source?: PointValueSource;
   made: boolean;
   confidence: number;
   player_number: number | null;
@@ -41,14 +109,16 @@ export type ShotEvent = {
   zone?: string | null;
 };
 
-export type TeamLine = {
+export type TeamLine = PointAvailability & {
   fgm: number;
   fga: number;
-  fg3m: number;
-  fg3a: number;
+  fg3m?: number;
+  fg3a?: number;
   ftm: number;
   fta: number;
-  pts: number;
+  fg2a?: number;
+  fg2m?: number;
+  pts: number | null;
   /** Team rebounds and turnovers. Null for a film drafted before AIM found them (rerun to add). */
   oreb?: number | null;
   dreb?: number | null;
@@ -130,7 +200,7 @@ export function fetchReviewEvents(token: string, teamId: number, uploadId: numbe
   return withMock(async () => {
     const result = await call<ReviewData>(eventsPath(teamId, uploadId), token);
     loadedReal = true;
-    return result;
+    return normalizeReview(result);
   }, mockFetchEvents, !loadedReal);
 }
 
@@ -142,7 +212,7 @@ export function patchReviewEvent(
   patch: EventPatch,
 ): Promise<ShotEvent> {
   return withMock(
-    () => call<ShotEvent>(`${eventsPath(teamId, uploadId)}/${eventId}`, token, { method: "PATCH", body: JSON.stringify(patch) }),
+    async () => normalizeShot(await call<ShotEvent>(`${eventsPath(teamId, uploadId)}/${eventId}`, token, { method: "PATCH", body: JSON.stringify(patch) })),
     () => mockPatchEvent(eventId, patch),
   );
 }
@@ -174,7 +244,7 @@ export function addReviewPlay(token: string, teamId: number, uploadId: number, p
 
 export function addReviewShot(token: string, teamId: number, uploadId: number, shot: NewShot): Promise<ShotEvent> {
   return withMock(
-    () => call<ShotEvent>(eventsPath(teamId, uploadId), token, { method: "POST", body: JSON.stringify(shot) }),
+    async () => normalizeShot(await call<ShotEvent>(eventsPath(teamId, uploadId), token, { method: "POST", body: JSON.stringify(shot) })),
     () => mockAddShot(shot),
   );
 }
@@ -182,7 +252,7 @@ export function addReviewShot(token: string, teamId: number, uploadId: number, s
 /** Find the shots again from the film's tracks. Shots a coach already reviewed are kept. */
 export function rerunReviewEvents(token: string, teamId: number, uploadId: number): Promise<ReviewData> {
   return withMock(
-    () => call<ReviewData>(`${eventsPath(teamId, uploadId)}/rerun`, token, { method: "POST" }),
+    async () => normalizeReview(await call<ReviewData>(`${eventsPath(teamId, uploadId)}/rerun`, token, { method: "POST" })),
     mockFetchEvents,
   );
 }
@@ -190,7 +260,7 @@ export function rerunReviewEvents(token: string, teamId: number, uploadId: numbe
 /** Flip Valley and Opponent on every shot, for when AIM picked the wrong team. */
 export function swapReviewTeams(token: string, teamId: number, uploadId: number): Promise<ReviewData> {
   return withMock(
-    () => call<ReviewData>(`${eventsPath(teamId, uploadId)}/swap-teams`, token, { method: "POST" }),
+    async () => normalizeReview(await call<ReviewData>(`${eventsPath(teamId, uploadId)}/swap-teams`, token, { method: "POST" })),
     mockSwapTeams,
   );
 }
@@ -209,7 +279,7 @@ export function playCoverage(data: ReviewData | null | undefined, plays: PlayEve
   };
 }
 
-export function boxScore(events: ShotEvent[], plays: PlayEvent[] = [], availability: boolean | PlayCoverage = false): Record<TeamSide, TeamLine> {
+export function boxScore(events: ShotEvent[], plays: PlayEvent[] = [], availability: boolean | PlayCoverage = false, ready = true): Record<TeamSide, TeamLine> {
   const coverage = typeof availability === "boolean"
     ? { rebounds: availability, turnovers: availability }
     : { rebounds: availability.rebounds !== "unavailable", turnovers: availability.turnovers !== "unavailable" };
@@ -221,6 +291,13 @@ export function boxScore(events: ShotEvent[], plays: PlayEvent[] = [], availabil
     ftm: 0,
     fta: 0,
     pts: 0,
+    pts_known: 0,
+    fg2a: 0,
+    fg2m: 0,
+    fg_unknown_a: 0,
+    fg_unknown_m: 0,
+    point_coverage: "complete",
+    fg_value_coverage: "complete",
     oreb: coverage.rebounds ? 0 : null,
     dreb: coverage.rebounds ? 0 : null,
     reb: coverage.rebounds ? 0 : null,
@@ -236,24 +313,35 @@ export function boxScore(events: ShotEvent[], plays: PlayEvent[] = [], availabil
       if (p.type !== "to") line.reb = (line.reb ?? 0) + 1;
     }
   }
-  for (const e of events) {
+  for (const raw of events) {
+    const e = normalizeShot(raw);
     if (e.status === "deleted") continue;
     const line = lines[e.team];
     if (e.shot_type === "ft") {
       line.fta += 1;
       if (e.made) {
         line.ftm += 1;
-        line.pts += 1;
+        line.pts_known! += 1;
       }
       continue;
     }
     line.fga += 1;
-    if (e.shot_type === "fg3") line.fg3a += 1;
+    if (e.shot_type === "fg3") line.fg3a! += 1;
+    if (e.shot_type === "fg2") line.fg2a! += 1;
+    if (e.shot_type === "fg_unknown") line.fg_unknown_a! += 1;
     if (e.made) {
       line.fgm += 1;
-      line.pts += e.shot_type === "fg3" ? 3 : 2;
-      if (e.shot_type === "fg3") line.fg3m += 1;
+      if (e.shot_type === "fg2") { line.pts_known! += 2; line.fg2m! += 1; }
+      if (e.shot_type === "fg3") line.pts_known! += 3;
+      if (e.shot_type === "fg_unknown") line.fg_unknown_m! += 1;
+      if (e.shot_type === "fg3") line.fg3m! += 1;
     }
+  }
+  for (const line of Object.values(lines)) {
+    line.pts = ready && !line.fg_unknown_m ? line.pts_known! : null;
+    line.point_coverage = !ready ? "unavailable" : !line.fg_unknown_m ? "complete" : line.pts_known! > 0 ? "partial" : "unavailable";
+    line.fg_value_coverage = !ready ? "unavailable" : !line.fg_unknown_a ? "complete" : line.fga > line.fg_unknown_a! ? "partial" : "unavailable";
+    if (!ready) line.pts_known = undefined;
   }
   return lines;
 }

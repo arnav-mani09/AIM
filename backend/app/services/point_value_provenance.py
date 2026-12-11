@@ -1,4 +1,4 @@
-"""Read-only point-value provenance projection; not connected to production totals."""
+"""Read-only point-value provenance projection for persisted and transported shots."""
 
 from math import isfinite
 
@@ -82,3 +82,16 @@ def resolve_point_value(event) -> dict:
         else:
             kind, source = "fg_unknown", "legacy_unresolved"
     return {"shot_type": kind, "point_value_source": source}
+
+
+def canonical_shot(event) -> dict:
+    """Project value evidence without changing a row or its immutable original."""
+    fields = ("type", "status", "made", "team", "t", "player_number", "x", "y")
+    result = {name: value for name in fields if (value := _read(event, name)) is not _MISSING}
+    original = _read(event, "original")
+    detail = original.get("detail") if isinstance(original, dict) else None
+    if isinstance(detail, dict):
+        result.setdefault("x", detail.get("court_x"))
+        result.setdefault("y", detail.get("court_y"))
+    result.update(resolve_point_value(event))
+    return result

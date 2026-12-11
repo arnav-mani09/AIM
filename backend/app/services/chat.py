@@ -17,6 +17,8 @@ from app.core.config import get_settings
 from app.models.game_upload import GameUpload
 from app.models.shot_event import ShotEvent
 from app.services import shot_events
+from app.services.point_value_provenance import resolve_point_value, canonical_shot
+from app.services.point_values import point_summary
 
 MAX_TURNS = 6  # tool rounds per question
 MAX_HISTORY = 20  # messages kept from the conversation
@@ -29,9 +31,15 @@ SYSTEM = """You are AIM's assistant for high school basketball coaches. Coaches 
 
 Facts you must keep straight:
 - "Valley" is the coach's team. The other team is always "Opponent".
-- Stats come from AIM's drafted shots: made or missed, team, 2-pointer (fg2), 3-pointer (fg3) or free throw (ft), \
+- Stats come from AIM's drafted shots: made or missed, team, 2-pointer (fg2), 3-pointer (fg3), unclassified field goal (fg_unknown) or free throw (ft), \
 the time in the film, and sometimes the shooter's jersey number. A coach may have reviewed and fixed them.
 - Field goals (FG) include both 2s and 3s. Points = 2 per made 2, 3 per made 3, 1 per made free throw.
+- fg_unknown still counts as an FG attempt and, if made, an FG make. Never assign it two or three points. \
+Null pts means an exact total is unavailable; pts_known is only the labeled known-value subtotal. \
+Use fg_unknown_a and fg_unknown_m to explain unresolved attempts and makes. Never replace null with zero, \
+infer 2PT counts by subtracting threes from all FG, or present classified 2PT/3PT subtotals as full-sample splits. \
+point_coverage and fg_value_coverage describe recorded value availability, not accuracy or full-game detection completeness. \
+Unknown misses alone can preserve exact points, but full-sample 3PT percentages remain unavailable.
 - AIM also drafts team rebounds (offensive and defensive) and team turnovers, per team only, not per player \
 (get_box_score has them; null means unavailable for that category). play_coverage distinguishes complete extraction \
 from partial observations: partial counts (including zero after deletion) are not full-game totals. \
@@ -77,7 +85,7 @@ TOOLS = [
                 "upload_id": {"type": "integer"},
                 "team": {"type": ["string", "null"], "description": "\"valley\", \"opponent\", or null for both"},
                 "made": {"type": ["boolean", "null"]},
-                "shot_type": {"type": ["string", "null"], "description": "\"fg2\", \"fg3\", \"ft\", or null for all"},
+                "shot_type": {"type": ["string", "null"], "description": "\"fg2\", \"fg3\", \"fg_unknown\", \"ft\", or null for all"},
                 "player_number": {"type": ["integer", "null"]},
                 "start_seconds": {"type": ["number", "null"], "description": "Film time from, in seconds"},
                 "end_seconds": {"type": ["number", "null"], "description": "Film time to, in seconds"},
@@ -141,12 +149,9 @@ def _live_events(db: Session, upload_id: int, kinds=(shot_events.SHOT,)) -> list
 
 
 def _line(events) -> dict:
-    fg = [e for e in events if e.shot_type in ("fg2", "fg3")]
-    fg3 = [e for e in events if e.shot_type == "fg3"]
-    ft = [e for e in events if e.shot_type == "ft"]
-    fgm, fg3m, ftm = (sum(1 for e in xs if e.made) for xs in (fg, fg3, ft))
-    return {"fg": f"{fgm}/{len(fg)}", "fg3": f"{fg3m}/{len(fg3)}", "ft": f"{ftm}/{len(ft)}",
-            "pts": 2 * fgm + fg3m + ftm}
+    counts = point_summary(canonical_shot(event) for event in events)
+    return {**counts, "fg": f"{counts['fgm']}/{counts['fga']}",
+            "fg3": f"{counts['fg3m']}/{counts['fg3a']}", "ft": f"{counts['ftm']}/{counts['fta']}"}
 
 
 def _box(db: Session, upload: GameUpload) -> dict:
@@ -168,6 +173,9 @@ def _box(db: Session, upload: GameUpload) -> dict:
             "players": [{"number": n, **_line(xs)} for n, xs in sorted(players.items())],
             "shots_without_number": sum(1 for e in mine if e.player_number is None),
         }
+        if shot_events.review_status(upload) != "ready":
+            for line in (teams[team], *teams[team]["players"]):
+                line.update(pts=None, point_coverage="unavailable", fg_value_coverage="unavailable")
     return {
         "upload_id": upload.id, "title": upload.title,
         "shots_status": shot_events.review_status(upload),
@@ -184,11 +192,13 @@ def run_tool(db: Session, team_id: int, name: str, args: dict) -> dict:
                    .order_by(GameUpload.uploaded_at.desc()).limit(50).all())
         games = []
         for u in uploads:
-            score = shot_events.box_score(_live_events(db, u.id))
+            score = _box(db, u)
             games.append({"upload_id": u.id, "title": u.title,
                           "uploaded": u.uploaded_at.date().isoformat() if u.uploaded_at else None,
                           "shots_status": shot_events.review_status(u),
-                          "valley_pts": score["valley"]["pts"], "opponent_pts": score["opponent"]["pts"]})
+                          "valley_pts": score["valley"]["pts"], "opponent_pts": score["opponent"]["pts"],
+                          **{f"{team}_{key}": score[team][key] for team in ("valley", "opponent")
+                             for key in ("pts_known", "fg_unknown_a", "fg_unknown_m", "point_coverage", "fg_value_coverage")}})
         return {"games": games}
 
     if name == "get_box_score":
@@ -203,13 +213,13 @@ def run_tool(db: Session, team_id: int, name: str, args: dict) -> dict:
         filters = {k: args.get(k) for k in ("team", "made", "shot_type", "player_number")}
         for key, want in filters.items():
             if want is not None:
-                rows = [e for e in rows if getattr(e, key) == want]
+                rows = [e for e in rows if (resolve_point_value(e)[key] if key == "shot_type" else getattr(e, key)) == want]
         if args.get("start_seconds") is not None:
             rows = [e for e in rows if e.t >= args["start_seconds"]]
         if args.get("end_seconds") is not None:
             rows = [e for e in rows if e.t <= args["end_seconds"]]
         return {"matched": len(rows), "shots": [
-            {"id": e.id, "t": round(e.t, 1), "team": e.team, "shot_type": e.shot_type, "made": e.made,
+            {"id": e.id, "t": round(e.t, 1), "team": e.team, **resolve_point_value(e), "made": e.made,
              "player_number": e.player_number, "status": e.status} for e in rows[:SHOT_LIMIT]]}
 
     if name == "compare_games":

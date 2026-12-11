@@ -69,8 +69,9 @@ class ChatTest(unittest.TestCase):
                                  detection_status="done", events_status="done")
         db.add_all([self.game, self.theirs])
         db.flush()
-        shot_events.load_events(db, self.game, {"events": SHOTS})
-        shot_events.load_events(db, self.theirs, {"events": SHOTS[:1]})
+        modern = [{**event, "point_value_source": "model"} for event in SHOTS]
+        shot_events.load_events(db, self.game, {"version": 5, "events": modern})
+        shot_events.load_events(db, self.theirs, {"version": 5, "events": modern[:1]})
         db.commit()
         self.team_id, self.other_team_id, self.user_id = mine.id, other.id, user.id
         self.game_id, self.their_id = self.game.id, self.theirs.id
@@ -93,7 +94,11 @@ class ChatTest(unittest.TestCase):
         self.assertEqual(box["valley"]["fg3"], "1/1")
         self.assertEqual(box["valley"]["ft"], "1/1")
         self.assertEqual(box["valley"]["pts"], 4)
-        self.assertEqual(box["valley"]["players"], [{"number": 21, "fg": "1/2", "fg3": "1/1", "ft": "0/0", "pts": 3}])
+        self.assertEqual(len(box["valley"]["players"]), 1)
+        player = box["valley"]["players"][0]
+        self.assertEqual({key: player[key] for key in ("number", "fg", "fg3", "ft", "pts")},
+                         {"number": 21, "fg": "1/2", "fg3": "1/1", "ft": "0/0", "pts": 3})
+        self.assertEqual((player["pts_known"], player["fg_unknown_a"], player["point_coverage"]), (3, 0, "complete"))
         self.assertEqual(box["valley"]["shots_without_number"], 1)
         self.assertEqual(box["opponent"]["pts"], 2)
         self.assertEqual(box["reviewed_by_coach"], 0)

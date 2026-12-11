@@ -17,6 +17,9 @@ import {
   addReviewPlay,
   addReviewShot,
   boxScore,
+  pointText,
+  pointCoverageText,
+  classifiedThreeText,
   EventPatch,
   fetchReviewEvents,
   forceMock,
@@ -41,7 +44,7 @@ type Filter = "all" | "unsure" | "unreviewed";
 
 const UNSURE_BELOW = 0.7;
 const LEAD_IN_SECONDS = 3;
-const SHOT_LABEL: Record<ShotType, string> = { fg2: "2", fg3: "3", ft: "FT" };
+const SHOT_LABEL: Record<ShotType, string> = { fg2: "2", fg3: "3", fg_unknown: "FG — value unavailable", ft: "FT" };
 const TEAM_LABEL = { valley: "Valley", opponent: "Opponent" } as const;
 
 function clock(seconds: number) {
@@ -212,7 +215,7 @@ function ReviewScope({ uploadId, teamId, teamParam, mockOnly }: {
   const reviewed = events.filter((e) => e.status !== "draft").length;
   const coverage = useMemo(() => playCoverage(data, plays), [data, plays]);
   const hasPlays = coverage.rebounds !== "unavailable" || coverage.turnovers !== "unavailable";
-  const lines = useMemo(() => boxScore(events, plays, coverage), [events, plays, coverage]);
+  const lines = useMemo(() => boxScore(events, plays, coverage, data?.status === "ready"), [events, plays, coverage, data?.status]);
 
   const playFrom = useCallback((t: number) => {
     const video = videoRef.current;
@@ -302,7 +305,7 @@ function ReviewScope({ uploadId, teamId, teamParam, mockOnly }: {
       const created = await addReviewShot(token, teamId, uploadId, {
         t,
         team: selected?.team ?? "valley",
-        shot_type: "fg2",
+        shot_type: "fg_unknown",
         made: false,
       });
       setEvents((all) => [...all, created]);
@@ -658,7 +661,7 @@ function BoxScore({ valley, opponent, coverage }: { valley: TeamLine; opponent: 
                 {line.fgm}/{line.fga}
               </td>
               <td>
-                {line.fg3m}/{line.fg3a}
+                {classifiedThreeText(line)}
               </td>
               <td>
                 {line.ftm}/{line.fta}
@@ -667,7 +670,7 @@ function BoxScore({ valley, opponent, coverage }: { valley: TeamLine; opponent: 
               <td>{line.dreb ?? "-"}</td>
               <td>{line.reb ?? "-"}</td>
               <td>{line.to ?? "-"}</td>
-              <td className="text-2xl font-bold text-ink">{line.pts}</td>
+              <td className="text-2xl font-bold text-ink" title={pointCoverageText(line)}>{pointText(line)}<p className="max-w-xs text-xs font-normal text-subtext">{pointCoverageText(line)}</p></td>
             </tr>
           ))}
         </tbody>
@@ -765,7 +768,7 @@ function ShotEditor({
         </Choice>
       </div>
       <div className="flex gap-2">
-        {(["fg2", "fg3", "ft"] as const).map((type) => (
+        {(["fg2", "fg3", "ft", "fg_unknown"] as const).map((type) => (
           <Choice key={type} on={event.shot_type === type} onClick={() => onFix({ shot_type: type })}>
             {SHOT_LABEL[type]}
           </Choice>

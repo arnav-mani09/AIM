@@ -30,6 +30,8 @@ from __future__ import annotations
 
 import math
 from collections import Counter
+from app.services.point_value_provenance import canonical_shot
+from app.services.point_values import point_summary, summary_from_counts
 
 TEAMS = ("valley", "opponent")
 
@@ -38,11 +40,11 @@ PAINT_FT = 13.75        # free throw line distance (a distance cut, not the lane
 CORNER_Y_FT = 8.0       # a 3 with the feet this close to the baseline line is a corner 3
 MAX_SHOT_FT = 40.0      # farther than this: the feet were found in the wrong place
 
-ZONES = ("rim", "paint", "midrange", "corner3", "above_break3", "unknown")
+ZONES = ("rim", "paint", "midrange", "corner3", "above_break3", "unknown", "fg_unknown")
 ZONE_NAMES = {"rim": "at the rim", "paint": "in the paint", "midrange": "midrange",
               "corner3": "corner 3s", "above_break3": "above-the-break 3s", "unknown": "unknown spot"}
 ZONE_TITLES = {"rim": "At the rim", "paint": "Paint", "midrange": "Midrange", "corner3": "Corner 3",
-               "above_break3": "Above-the-break 3", "unknown": "No spot"}
+               "above_break3": "Above-the-break 3", "unknown": "No spot", "fg_unknown": "FG value unclassified"}
 
 TEAM_SMALL_SAMPLE = 20  # fewer field goal tries than this: treat the numbers as hints
 ZONE_SMALL_SAMPLE = 5   # fewer tries than this in a zone: small sample
@@ -76,28 +78,18 @@ def zone_of(x: float | None, y: float | None, three: bool) -> str:
 def count_shots(shots) -> Counter:
     """Raw counts for one team's shots. Each shot is a dict (or row) with shot_type, made, x, y
     and status; deleted shots are skipped."""
-    c = Counter()
-    for s in shots:
-        if _get(s, "status") == "deleted":
+    canonical = [canonical_shot(shot) for shot in shots]
+    c = Counter(point_summary(canonical))
+    zones = {zone: [] for zone in ZONES}
+    for shot in canonical:
+        if shot.get("status") == "deleted" or shot["shot_type"] == "ft":
             continue
-        made = int(bool(_get(s, "made")))
-        kind = _get(s, "shot_type")
-        if kind == "ft":
-            c["fta"] += 1
-            c["ftm"] += made
-            c["pts"] += made
-            continue
-        three = kind == "fg3"
-        value = 3 if three else 2
-        c["fga"] += 1
-        c["fgm"] += made
-        c["fg3a" if three else "fg2a"] += 1
-        c["fg3m" if three else "fg2m"] += made
-        c["pts"] += value * made
-        z = zone_of(_get(s, "x"), _get(s, "y"), three)
-        c[f"z_{z}_a"] += 1
-        c[f"z_{z}_m"] += made
-        c[f"z_{z}_pts"] += value * made
+        zone = "fg_unknown" if shot["shot_type"] == "fg_unknown" else zone_of(
+            shot.get("x"), shot.get("y"), shot["shot_type"] == "fg3")
+        zones[zone].append(shot)
+    for zone, events in zones.items():
+        for key, value in point_summary(events).items():
+            c[f"z_{zone}_{key}"] = value
     return c
 
 
@@ -113,26 +105,33 @@ def team_report(c: Counter, games: int, side: str) -> dict:
     fga, fta = c["fga"], c["fta"]
     zones = []
     for z in ZONES:
-        a, m = c[f"z_{z}_a"], c[f"z_{z}_m"]
-        if z == "unknown" and not a:
+        a, m = c[f"z_{z}_fga"], c[f"z_{z}_fgm"]
+        if z in ("unknown", "fg_unknown") and not a:
             continue
         zones.append({"zone": z, "label": ZONE_TITLES[z], "attempts": a, "makes": m, "fg_pct": pct(m, a),
-                      "share": pct(a, fga), "points": c[f"z_{z}_pts"], "small_sample": 0 < a < ZONE_SMALL_SAMPLE})
+                      "share": pct(a, fga), "points": c[f"z_{z}_pts"],
+                      "points_known": c[f"z_{z}_pts_known"],
+                      **{key: c[f"z_{z}_{key}"] for key in (
+                          "fg_unknown_a", "fg_unknown_m", "point_coverage", "fg_value_coverage")},
+                      "small_sample": 0 < a < ZONE_SMALL_SAMPLE})
     r = {
+        **summary_from_counts(c),
         "games": games,
         "pts": c["pts"], "fgm": c["fgm"], "fga": fga, "fg2m": c["fg2m"], "fg2a": c["fg2a"],
         "fg3m": c["fg3m"], "fg3a": c["fg3a"], "ftm": c["ftm"], "fta": fta,
-        "pts_per_game": round(c["pts"] / games, 1) if games else None,
+        "pts_per_game": round(c["pts"] / games, 1) if games and c["pts"] is not None else None,
         "fg_pct": pct(c["fgm"], fga),
-        "fg3_pct": pct(c["fg3m"], c["fg3a"]),
+        "fg3_pct": pct(c["fg3m"], c["fg3a"]) if not c["fg_unknown_a"] else None,
         "ft_pct": pct(c["ftm"], fta),
-        "efg_pct": pct(c["fgm"] + 0.5 * c["fg3m"], fga),
-        "ts_pct": pct(c["pts"], 2 * (fga + 0.44 * fta)),
+        "efg_pct": pct(c["fgm"] + 0.5 * c["fg3m"], fga) if not c["fg_unknown_m"] else None,
+        "ts_pct": pct(c["pts"], 2 * (fga + 0.44 * fta)) if c["pts"] is not None else None,
         "ft_rate": ratio(fta, fga),
-        "fg3a_rate": ratio(c["fg3a"], fga),
+        "fg3a_rate": ratio(c["fg3a"], fga) if not c["fg_unknown_a"] else None,
         "small_sample": fga < TEAM_SMALL_SAMPLE,
         "zones": zones,
     }
+    if not games:
+        r.update(pts=None, point_coverage="unavailable", fg_value_coverage="unavailable")
     r["lines"] = scouting_lines(r, side)
     return r
 
@@ -145,6 +144,14 @@ def scouting_lines(r: dict, side: str) -> list[str]:
     """Short plain-language lines built from the numbers. "We" for Valley, "They" for the opponent."""
     we = side == "valley"
     subj, their = ("We", "our") if we else ("They", "their")
+    if not r["games"]:
+        return ["Points unavailable: no ready films in this sample."]
+    if r["fg_unknown_a"]:
+        points = (f"{r['pts_known']} known points + {r['fg_unknown_m']} made FG unclassified"
+                  if r["pts"] is None else f"{r['pts']} points")
+        return [f"{subj}: {points}; {r['fgm']} of {r['fga']} from the field. "
+                f"{r['fg_unknown_a']} FG attempts have unclassified 2/3 value. "
+                "2PT/3PT counts are classified subtotals, not full-sample splits."]
     if not r["fga"] and not r["fta"]:
         return [f"No shots counted for {'us' if we else 'them'} yet."]
     lines = []

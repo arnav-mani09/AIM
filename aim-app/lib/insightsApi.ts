@@ -2,11 +2,11 @@
 // zone table, team rebound and turnover rates and plain-language scouting lines for Valley and the
 // Opponent. Same shooting formulas and zone names as ml/tools/insights.py.
 
-import type { TeamSide } from "./reviewApi";
+import { normalizeLine, type PointAvailability, type TeamSide } from "./reviewApi";
 
-export type InsightZone = "rim" | "paint" | "midrange" | "corner3" | "above_break3" | "unknown";
+export type InsightZone = "rim" | "paint" | "midrange" | "corner3" | "above_break3" | "unknown" | "fg_unknown";
 
-export type ZoneRow = {
+export type ZoneRow = PointAvailability & {
   zone: InsightZone;
   label: string;
   attempts: number;
@@ -14,19 +14,20 @@ export type ZoneRow = {
   fg_pct: number | null;
   /** Percent of the team's field goal tries. */
   share: number | null;
-  points: number;
+  points: number | null;
+  points_known?: number;
   small_sample: boolean;
 };
 
-export type TeamInsights = {
+export type TeamInsights = PointAvailability & {
   games: number;
-  pts: number;
+  pts: number | null;
   fgm: number;
   fga: number;
   fg2m: number;
   fg2a: number;
-  fg3m: number;
-  fg3a: number;
+  fg3m?: number;
+  fg3a?: number;
   ftm: number;
   fta: number;
   pts_per_game: number | null;
@@ -92,5 +93,27 @@ export async function fetchInsights(token: string, teamId: number, uploadIds?: n
     const detail = await response.json().catch(() => ({}));
     throw new Error(detail.detail ?? "Couldn't load the insights. Please try again.");
   }
-  return response.json() as Promise<Insights>;
+  const data = await response.json() as Insights;
+  const normalizeTeam = (team: TeamInsights): TeamInsights => {
+    const pointsAvailable = team.games > 0 && team.point_coverage === "complete" && team.pts != null;
+    const ready = team.games > 0;
+    const valuesAvailable = ready && team.fg_value_coverage === "complete";
+    const compatible = team.point_coverage !== undefined && team.fg_value_coverage !== undefined;
+    return {
+      ...normalizeLine(team, team.games > 0),
+      pts_per_game: pointsAvailable ? team.pts_per_game : null,
+      ts_pct: pointsAvailable ? team.ts_pct : null,
+      efg_pct: ready && compatible && team.fg_unknown_m === 0 ? team.efg_pct : null,
+      fg3_pct: valuesAvailable ? team.fg3_pct : null,
+      fg3a_rate: valuesAvailable ? team.fg3a_rate : null,
+      lines: ready && compatible ? team.lines : [],
+      zones: !ready || !compatible ? [] : team.zones.map((zone) => ({
+        ...zone,
+        points: zone.point_coverage === "complete" ? zone.points : null,
+        point_coverage: zone.point_coverage ?? "unavailable",
+        fg_value_coverage: zone.fg_value_coverage ?? "unavailable",
+      })),
+    };
+  };
+  return { ...data, teams: { valley: normalizeTeam(data.teams.valley), opponent: normalizeTeam(data.teams.opponent) } };
 }

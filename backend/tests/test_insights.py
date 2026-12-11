@@ -26,7 +26,8 @@ from app.services import insights, shot_events  # noqa: E402
 
 
 def s(team, shot_type, made, x=None, y=None, status="confirmed"):
-    return {"team": team, "shot_type": shot_type, "made": made, "x": x, "y": y, "status": status}
+    return {"team": team, "shot_type": shot_type, "made": made, "x": x, "y": y, "status": status,
+            "point_value_source": "model"}
 
 
 class ZoneTest(unittest.TestCase):
@@ -84,7 +85,7 @@ class FormulaTest(unittest.TestCase):
         ours = insights.build([s("valley", "fg2", True, 0, 2)], 1)["valley"]
         self.assertTrue(ours["lines"][0].startswith("We scored 2 points"))
         self.assertIn("Small sample", ours["lines"][-1])
-        self.assertEqual(insights.build([], 0)["opponent"]["lines"], ["No shots counted for them yet."])
+        self.assertEqual(insights.build([], 0)["opponent"]["lines"], ["Points unavailable: no ready films in this sample."])
 
 
 class PlayRatesTest(unittest.TestCase):
@@ -115,7 +116,7 @@ class PlayRatesTest(unittest.TestCase):
 
 def ev(t, team, shot_type, made, **detail):
     return {"type": "shot", "t": t, "team": team, "shot_type": shot_type, "made": made, "confidence": 0.7,
-            "player_number": None, "rim": None, "parts": {}, "detail": detail}
+            "player_number": None, "rim": None, "parts": {}, "detail": detail, "point_value_source": "model"}
 
 
 class InsightsApiTest(unittest.TestCase):
@@ -134,7 +135,7 @@ class InsightsApiTest(unittest.TestCase):
             db.add(upload)
             db.flush()
             if events:
-                shot_events.load_events(db, upload, {"events": events})
+                shot_events.load_events(db, upload, {"version": 5, "events": events})
             return upload
 
         done = {"status": "ready", "detection_status": "done", "events_status": "done"}

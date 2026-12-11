@@ -7,6 +7,7 @@
 import { useMemo, useState } from "react";
 
 import type { ShotEvent, TeamSide } from "@/lib/reviewApi";
+import { normalizeShot, shotLabel } from "@/lib/reviewApi";
 import type { ShotZone } from "@/lib/teamApi";
 import { ZONE_TITLES } from "@/components/ShotChart";
 
@@ -91,11 +92,12 @@ export function FilmShotChart({
   const [focusId, setFocusId] = useState<number | null>(null);
 
   const { placed, unplaced, zones, makes } = useMemo(() => {
-    const fg = events.filter((e) => e.team === team && e.status !== "deleted" && e.shot_type !== "ft");
-    const placed = fg.filter((e): e is Placed => typeof e.x === "number" && typeof e.y === "number");
-    const counts = new Map<ShotZone, { makes: number; attempts: number }>();
-    for (const e of placed) {
-      const zone = zoneOf(e.x, e.y, e.shot_type === "fg3");
+    const fg = events.map(normalizeShot).filter((e) => e.team === team && e.status !== "deleted" && e.shot_type !== "ft");
+    const located = (e: ShotEvent): e is Placed => typeof e.x === "number" && Number.isFinite(e.x) && typeof e.y === "number" && Number.isFinite(e.y);
+    const placed = fg.filter(located);
+    const counts = new Map<ShotZone | "fg_unknown" | "unknown", { makes: number; attempts: number }>();
+    for (const e of fg) {
+      const zone = e.shot_type === "fg_unknown" ? "fg_unknown" : located(e) ? zoneOf(e.x, e.y, e.shot_type === "fg3") : "unknown";
       const c = counts.get(zone) ?? { makes: 0, attempts: 0 };
       c.attempts += 1;
       if (e.made) c.makes += 1;
@@ -104,7 +106,7 @@ export function FilmShotChart({
     return {
       placed,
       unplaced: fg.length - placed.length,
-      zones: ZONE_ORDER.map((zone) => ({ zone, ...(counts.get(zone) ?? { makes: 0, attempts: 0 }) })),
+      zones: [...ZONE_ORDER, "fg_unknown" as const, "unknown" as const].map((zone) => ({ zone, ...(counts.get(zone) ?? { makes: 0, attempts: 0 }) })),
       makes: placed.filter((e) => e.made).length,
     };
   }, [events, team]);
@@ -163,7 +165,7 @@ export function FilmShotChart({
                   key={e.id}
                   role="button"
                   tabIndex={0}
-                  aria-label={`${e.made ? "Made" : "Missed"} ${e.shot_type === "fg3" ? "3" : "2"}-point shot at ${formatClock(e.t)}${e.player_number != null ? ` by number ${e.player_number}` : ""}. Watch shot.`}
+                  aria-label={`${e.made ? "Made" : "Missed"} ${shotLabel(e.shot_type)} at ${formatClock(e.t)}${e.player_number != null ? ` by number ${e.player_number}` : ""}. Watch shot.`}
                   className="cursor-pointer focus:outline-none"
                   onClick={() => onPick(e)}
                   onKeyDown={(event) => {
@@ -178,6 +180,7 @@ export function FilmShotChart({
                   onMouseLeave={() => setHoverId((id) => (id === e.id ? null : id))}
                 >
                   {active && <circle cx={cx} cy={cy} r={15} fill="none" stroke="currentColor" strokeWidth={2} />}
+                  {e.shot_type === "fg_unknown" && <circle cx={cx} cy={cy} r={11} fill="none" stroke="currentColor" strokeDasharray="3 2" />}
                   {e.made ? (
                     <circle cx={cx} cy={cy} r={active ? 9 : 7} fill="#1a4d84" stroke="#ffffff" strokeWidth={2} />
                   ) : (
@@ -204,7 +207,7 @@ export function FilmShotChart({
               }}
             >
               <p className="font-semibold">
-                {hovered.made ? "Make" : "Miss"} · {hovered.shot_type === "fg3" ? "3" : "2"}
+                {hovered.made ? "Make" : "Miss"} · {shotLabel(hovered.shot_type)}
                 {hovered.player_number !== null ? ` · #${hovered.player_number}` : ""}
               </p>
               <p className="text-subtext">
@@ -225,12 +228,13 @@ export function FilmShotChart({
               </svg>
               Miss
             </span>
-            <span>Click a shot to watch it. Spots are rough, read from the film.</span>
+            <span>Dashed ring: FG value unavailable. Click a shot to watch it. Spots are rough, read from the film.</span>
           </div>
         </div>
 
         <div>
           <table className="w-full text-sm">
+            <caption className="pb-2 text-left text-xs text-subtext">All recorded FG attempts, including missing spots. Header FG% covers located shots only; row FG% uses that row&apos;s attempts.</caption>
             <thead>
               <tr className="text-left text-xs text-subtext">
                 <th className="pb-2 font-semibold">Zone</th>
@@ -241,7 +245,7 @@ export function FilmShotChart({
             <tbody>
               {zones.map((z) => (
                 <tr key={z.zone} className="border-t border-stroke">
-                  <td className="py-1.5 text-ink">{ZONE_TITLES[z.zone]}</td>
+                  <td className="py-1.5 text-ink">{z.zone === "fg_unknown" ? "FG — value unavailable (with or without a spot)" : z.zone === "unknown" ? "Classified FG — no spot" : ZONE_TITLES[z.zone]}</td>
                   <td className="py-1.5 text-right text-ink">{z.attempts ? `${z.makes}/${z.attempts}` : "-"}</td>
                   <td className="py-1.5 text-right font-semibold text-ink">
                     {z.attempts ? `${Math.round((z.makes / z.attempts) * 100)}%` : "-"}

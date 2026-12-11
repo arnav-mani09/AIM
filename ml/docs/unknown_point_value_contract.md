@@ -1,5 +1,11 @@
 # Unknown field-goal value: bounded integration audit and proposed contract
 
+Implementation follow-up, December 10, 2026: the cross-stack implementation and
+coordinated release requirements are documented in
+`backend/docs/point-value-availability.md`. The audit below describes the
+pre-integration state and original proposal; it is retained as historical
+evidence, not a claim about currently deployed behavior.
+
 ## Scope and evidence
 
 Local audit, 2026-12-02. **This is a proposal, not an implemented contract.** The

@@ -7,6 +7,7 @@
 import { useId } from "react";
 
 import type { InsightZone, TeamInsights, ZoneRow } from "@/lib/insightsApi";
+import { classifiedThreeText, pointText, pointCoverageText } from "@/lib/reviewApi";
 
 const fmtPct = (x: number | null | undefined) => (x == null ? "-" : `${Math.round(x)}%`);
 
@@ -50,15 +51,15 @@ export function StatTiles({ team, compact = false }: { team: TeamInsights; compa
   const tiles: Tile[] = [
     {
       label: team.games > 1 ? "Points a game" : "Points",
-      value: team.games > 1 ? `${team.pts_per_game ?? "-"}` : `${team.pts}`,
-      detail: team.games > 1 ? `${team.pts} in ${team.games} games` : undefined,
+      value: team.games > 1 ? `${team.pts_per_game ?? "Unavailable"}` : pointText(team),
+      detail: `${pointText(team)} in ${team.games} games. ${pointCoverageText(team)}`,
     },
     { label: "FG%", value: fmtPct(team.fg_pct), detail: `${team.fgm} of ${team.fga}` },
-    { label: "3PT%", value: fmtPct(team.fg3_pct), detail: `${team.fg3m} of ${team.fg3a}` },
+    { label: "3PT%", value: team.fg_value_coverage !== "complete" ? "Unavailable" : fmtPct(team.fg3_pct), detail: classifiedThreeText(team) },
     { label: "FT%", value: fmtPct(team.ft_pct), detail: `${team.ftm} of ${team.fta}` },
     { label: "Effective FG%", value: fmtPct(team.efg_pct), tip: TIPS.efg },
     { label: "True shooting %", value: fmtPct(team.ts_pct), tip: TIPS.ts },
-    { label: "Shots from 3", value: team.fg3a_rate === null ? "-" : `${Math.round(team.fg3a_rate * 100)}%` },
+    { label: "Shots from 3", value: team.fg3a_rate == null ? "Unavailable" : `${Math.round(team.fg3a_rate * 100)}%` },
     {
       label: "Free throws per 10 shots",
       value: team.ft_rate === null ? "-" : `${(team.ft_rate * 10).toFixed(1)}`,
@@ -111,6 +112,7 @@ export function ScoutingLines({ team }: { team: TeamInsights }) {
 export function ZoneTable({ zones }: { zones: ZoneRow[] }) {
   return (
     <table className="w-full text-sm">
+      <caption className="pb-2 text-left text-xs text-subtext">Shares use all recorded FG attempts, including unclassified values and missing spots. Unknown value is not a court zone.</caption>
       <thead>
         <tr className="text-left text-xs text-subtext">
           <th className="pb-2 font-semibold">Zone</th>
@@ -130,7 +132,7 @@ export function ZoneTable({ zones }: { zones: ZoneRow[] }) {
             <td className="py-1.5 text-right">{z.attempts ? `${z.makes}/${z.attempts}` : "-"}</td>
             <td className="py-1.5 text-right font-semibold">{z.attempts ? fmtPct(z.fg_pct) : "-"}</td>
             <td className="py-1.5 text-right">{z.attempts ? fmtPct(z.share) : "-"}</td>
-            <td className="py-1.5 text-right">{z.points}</td>
+            <td className="py-1.5 text-right" title={pointCoverageText(z)}>{pointText({ ...z, pts: z.points, pts_known: z.points_known })}</td>
           </tr>
         ))}
       </tbody>
@@ -159,7 +161,7 @@ export function ZoneChart({ team, name }: { team: TeamInsights; name: string }) 
   const title = (zone: InsightZone) => {
     const z = byZone.get(zone);
     if (!z || !z.attempts) return `${ZONE_LABEL[zone]}: no shots`;
-    return `${z.label}: ${z.makes} of ${z.attempts} made (${fmtPct(z.fg_pct)}), ${fmtPct(z.share)} of shots, ${z.points} points`;
+    return `${z.label}: ${z.makes} of ${z.attempts} made (${fmtPct(z.fg_pct)}), ${fmtPct(z.share)} of shots, points: ${pointText({ ...z, pts: z.points, pts_known: z.points_known })}`;
   };
   const label = (zone: InsightZone, x: number, y: number) => {
     const z = byZone.get(zone);
@@ -227,6 +229,7 @@ export function ZoneChart({ team, name }: { team: TeamInsights; name: string }) 
         {label("corner3", (RIM.x - ARC) / 2, CORNER_Y / 2)}
       </svg>
       <figcaption className="mt-2 text-xs text-subtext">
+        Unclassified FG values and missing spots remain in the table and share denominator, not in a court region.{" "}
         Darker zones get more of {name === "Valley" ? "our" : "their"} shots. Corner 3s count both corners (number
         shown on the left). Hover a zone for details. Spots are rough, read from the film; inside the arc only the
         distance from the rim counts.
@@ -242,6 +245,7 @@ const ZONE_LABEL: Record<InsightZone, string> = {
   corner3: "Corner 3",
   above_break3: "Above-the-break 3",
   unknown: "No spot",
+  fg_unknown: "FG — value unavailable",
 };
 
 export function SmallSampleNote({ team }: { team: TeamInsights }) {

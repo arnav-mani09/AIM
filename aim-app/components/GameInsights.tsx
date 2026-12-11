@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { ComingSoon, ScoutingLines, SmallSampleNote, StatTiles, ZoneTable } from "@/components/InsightsPanel";
 import { fetchInsights, Insights } from "@/lib/insightsApi";
 import type { TeamSide } from "@/lib/reviewApi";
+import { pointCoverageText } from "@/lib/reviewApi";
 
 const TEAMS: Array<[TeamSide, string]> = [
   ["valley", "Valley"],
@@ -95,6 +96,7 @@ export function GameInsights({
         <p className="text-sm text-subtext">No saved shots or team plays counted yet. Processing may have missed events; this is not a verified score.</p>
       ) : (
         <>
+          <p className="text-xs text-subtext">{pointCoverageText(current)}</p>
           <SmallSampleNote team={current} />
           <ScoutingLines team={current} />
           <StatTiles team={current} compact />
