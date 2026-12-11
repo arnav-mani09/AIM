@@ -6,6 +6,7 @@ the backend can name the two teams once it knows their colors.
 """
 
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 
 import cv2
@@ -21,9 +22,23 @@ PAD_VALUE = 114.0  # YOLOX pads with gray
 
 
 def load_model(weights: Path, device: str = "cuda"):
-    from yolox.exp import get_exp
+    state = torch.load(weights, map_location="cpu", weights_only=True)
+    if not isinstance(state, Mapping):
+        raise ValueError("Detector checkpoint must contain model weights and metadata")
+    if type(state.get("num_classes")) is not int or state["num_classes"] != len(CLASSES):
+        raise ValueError("Detector checkpoint must have exactly four AIM classes")
+    if type(state.get("input_size")) is not int or state["input_size"] <= 0:
+        raise ValueError("Detector checkpoint input_size must be a positive integer")
+    parameters = state.get("model")
+    if not isinstance(parameters, Mapping) or not parameters or any(
+        not isinstance(key, str) or not isinstance(value, torch.Tensor)
+        for key, value in parameters.items()
+    ):
+        raise ValueError("Detector checkpoint model must be a nonempty tensor state dictionary")
+    if any(not torch.isfinite(value).all().item() for value in parameters.values()):
+        raise ValueError("Detector checkpoint model contains nonfinite weights")
 
-    state = torch.load(weights, map_location="cpu", weights_only=False)
+    from yolox.exp import get_exp
     exp = get_exp(None, "yolox-m")
     exp.num_classes = state["num_classes"]
     model = exp.get_model()
