@@ -126,6 +126,11 @@ class ColorCheck:
         import cv2
         import numpy as np
         self.cv2, self.np = cv2, np
+        frame_size = doc.get("frame_size")
+        if (not isinstance(frame_size, (list, tuple)) or len(frame_size) != 2
+                or any(type(dimension) is not int or dimension <= 0 for dimension in frame_size)):
+            raise ValueError("Tracks frame_size must contain positive integer width and height")
+        self.frame_size = tuple(frame_size)
         # Same feature as shot_split.jersey_groups: brightness counts for half.
         self.centers = [np.array([0.5 * c[0], c[1], c[2]]) for c in doc["group_centers_lab"]]
         self.cap = cv2.VideoCapture(str(video))
@@ -137,6 +142,8 @@ class ColorCheck:
         ok, img = self.cap.read()
         if not ok:
             return None
+        if (img.shape[1], img.shape[0]) != self.frame_size:
+            img = cv2.resize(img, self.frame_size, interpolation=cv2.INTER_LINEAR)
         x0, y0, x1, y1 = (int(v) for v in box[1:5])
         w, h = x1 - x0, y1 - y0
         image_h, image_w = img.shape[:2]

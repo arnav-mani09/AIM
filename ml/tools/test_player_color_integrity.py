@@ -27,7 +27,7 @@ class PlayerColorIntegrityTests(unittest.TestCase):
         for name in ("socket", "create_connection", "getaddrinfo"):
             self.stack.enter_context(patch.object(socket, name, forbid_network))
         self.image = np.zeros((20, 20, 3), dtype=np.uint8)
-        self.doc = {"group_centers_lab": [[0, 128, 128], [255, 128, 128]]}
+        self.doc = {"frame_size": [20, 20], "group_centers_lab": [[0, 128, 128], [255, 128, 128]]}
         self.cap = Mock()
         self.cap.read.return_value = (True, self.image)
         self.capture = self.stack.enter_context(patch.object(cv2, "VideoCapture", return_value=self.cap))
@@ -68,6 +68,31 @@ class PlayerColorIntegrityTests(unittest.TestCase):
     def test_failed_read_remains_unknown(self):
         self.cap.read.return_value = (False, None)
         self.assertIsNone(self.check().group(1, [1, 0, 0, 20, 20, 0.9, 7]))
+
+    def test_larger_source_frame_uses_tracks_coordinate_space(self):
+        self.image[:] = 255
+        self.image[3:10, 12:18] = 0
+        native = cv2.resize(self.image, (40, 40), interpolation=cv2.INTER_NEAREST)
+        self.cap.read.return_value = (True, native)
+        self.assertEqual(self.check().group(1, [1, 10, 0, 20, 20, 0.9, 7]), 0)
+
+    def test_smaller_source_frame_does_not_make_visible_torso_empty(self):
+        self.cap.read.return_value = (True, np.full((10, 10, 3), 255, dtype=np.uint8))
+        self.assertEqual(self.check().group(1, [1, 10, 0, 20, 20, 0.9, 7]), 1)
+
+    def test_aligned_source_retains_exact_crop_without_resize(self):
+        with patch.object(cv2, "resize", wraps=cv2.resize) as resize:
+            self.assertEqual(self.check().group(1, [1, 0, 0, 20, 20, 0.9, 7]), 0)
+        resize.assert_not_called()
+
+    def test_invalid_tracks_size_rejected_before_capture_acquisition(self):
+        for size in (None, [], [20], [20, 20, 3], [0, 20], [-1, 20],
+                     [True, 20], [20.0, 20], [20, "20"]):
+            with self.subTest(size=size):
+                self.doc["frame_size"] = size
+                with self.assertRaises(ValueError):
+                    self.check()
+                self.capture.assert_not_called()
 
     def attribute_inputs(self, shots):
         game = Mock(doc=self.doc)

@@ -1,5 +1,36 @@
 # Player color boundary and capture integrity
 
+## Coordinate-space follow-up (December 10, 2026)
+
+`ColorCheck` previously cropped native decoded film directly with detector-space
+boxes. Those spaces differ for a higher-resolution original or smaller playback
+copy. A deterministic two-times-larger synthetic frame returned the opposite
+color group; a half-size frame incorrectly made a visible torso unavailable.
+Neither reproduction used actual film or human identity labels.
+
+The color check now validates the tracks' positive integer `[width, height]`
+before capture acquisition and resizes decoded frames into that coordinate
+space with `INTER_LINEAR`, as the possession color reader already does.
+Matching-size frames retain the exact original pixels and skip resizing. Crop
+clamping, classification thresholds, attribution ordering, nullable scoring,
+track ownership checks, and capture lifetime safeguards remain unchanged.
+
+Four new test methods reproduce 11 failing checks before this change; the color,
+identity, and player-value suites pass **41 tests** afterward under network
+denial. The fixture's coordinate-space metadata is now explicit.
+
+```sh
+sandbox-exec -p '(version 1) (allow default) (deny network*)' \
+  env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=ml/tools ml/.venv/bin/python \
+  -m unittest ml.tools.test_player_color_integrity \
+  ml.tools.test_player_identity_integrity ml.tools.test_player_stat_availability -q
+```
+
+This fixes spatial sampling, not source-film identity, temporal alignment,
+color calibration, or real-player attribution accuracy. No inference, real-film
+decoding, new labels, or refreshed game artifacts were produced. The separate
+legacy diagnostic crop-sheet function is outside this classifier fix.
+
 ## Scope
 
 Bounded synthetic audit against HEAD `e10adb7`, restricted to
