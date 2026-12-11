@@ -498,10 +498,10 @@ def read_at(cap, video, t):
     be a file or a web link (a signed R2 link on Modal); a link can drop, so on a failed read it
     reopens the film once and tries again."""
     for attempt in range(2):
-        cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
-        ok, img = cap.read()
-        if ok:
-            return img
+        if cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000):
+            ok, img = cap.read()
+            if ok:
+                return img
         if attempt == 0:
             cap.open(str(video))
     return None

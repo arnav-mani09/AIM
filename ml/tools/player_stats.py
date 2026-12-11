@@ -138,7 +138,8 @@ class ColorCheck:
     def group(self, t, box):
         """0 or 1 when the torso clearly matches one group's color, else None."""
         cv2, np = self.cv2, self.np
-        self.cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
+        if not self.cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000):
+            return None
         ok, img = self.cap.read()
         if not ok:
             return None
