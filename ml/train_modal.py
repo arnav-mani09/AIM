@@ -21,6 +21,7 @@ This is its own app ("aim-train"), separate from the live aim-film app.
 import hashlib
 import json
 import math
+import re
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -50,6 +51,18 @@ MAX_METADATA_BYTES = 64 * 1024 * 1024
 MAX_FILE_BYTES = 512 * 1024 * 1024
 MAX_DATASET_BYTES = 128 * 1024 * 1024 * 1024
 MAX_RECORDS = 100_000
+
+
+def validate_run_name(name: str) -> None:
+    if not isinstance(name, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}", name) is None:
+        raise ValueError("Run name must be 1-100 ASCII letters, digits, dots, underscores or hyphens, starting with a letter or digit")
+
+
+def validate_launch_arguments(name: str, epochs: int, batch: int) -> None:
+    validate_run_name(name)
+    for field, value in (("epochs", epochs), ("batch", batch)):
+        if type(value) is not int or value <= 0:
+            raise ValueError(f"{field} must be a positive integer")
 
 
 def validate_training_dataset(dataset: Path) -> dict:
@@ -214,6 +227,7 @@ class Exp(BaseExp):
 # Any of these works; Modal takes whichever is free first (L4 is cheapest).
 @app.function(image=image, gpu=["L4", "A10G", "L40S"], volumes={VOL: volume}, timeout=3 * 60 * 60)
 def train(name: str, epochs: int, batch: int) -> dict:
+    validate_launch_arguments(name, epochs, batch)
     import shutil
     import sys
 
@@ -283,8 +297,10 @@ def predict_val(ckpt: Path, data: Path) -> dict:
 
 @app.local_entrypoint()
 def main(name: str = "v1", epochs: int = 100, batch: int = 8, fetch_only: bool = False):
+    validate_run_name(name)
     if fetch_only:  # the run finished but the laptop lost the connection
         return fetch(name)
+    validate_launch_arguments(name, epochs, batch)
     dataset = ML / "data" / "dataset"
     if not (dataset / "annotations" / "instances_train2017.json").exists():
         raise SystemExit("No dataset yet. Run: ml/.venv-labelstudio/bin/python ml/tools/export_dataset.py")
@@ -328,6 +344,7 @@ def main(name: str = "v1", epochs: int = 100, batch: int = 8, fetch_only: bool =
 
 def fetch(name: str) -> None:
     """Download a finished run from the volume into ml/runs/<name>/."""
+    validate_run_name(name)
     out = ML / "runs" / name
     out.mkdir(parents=True, exist_ok=True)
     for file in ("aim_yolox_m.pth", "val_predictions.json", "train_log.txt", "summary.json"):

@@ -60,6 +60,46 @@ These records describe the inputs checked for this new run, not old checkpoints.
 
 ## Compatibility and limitations
 
+### Run argument safety follow-up (December 10, 2026)
+
+Run names previously entered `runs / name`, `shutil.rmtree`, local download
+paths, and generated experiment Python without validation. A synthetic replay
+against `bd21abb` with `name="../dataset"` reached the mocked deletion of an
+existing directory outside `runs`; the sentinel was never actually deleted.
+Unchecked zero/negative/noninteger epochs and batches could also reach dataset
+replacement and remote launch before failing inside training.
+
+Local launch, remote launch, and fetch now reject unsafe names before dataset,
+filesystem, or volume side effects. Names must start with an ASCII letter or
+digit and contain only ASCII letters, digits, dots, underscores, or hyphens,
+with a maximum of 100 characters. This excludes traversal, absolute/nested
+paths, quotes, control characters, and experiment-source injection. Existing
+names such as `v1`, `legacy-run`, and `run.v2_2026-12-10` remain usable. Training
+epochs and batch sizes must be positive integers (not booleans). Fetch-only
+still ignores unused training sizes and does not require dataset validation.
+
+Nine new test methods cover these boundaries, existing-target preservation,
+valid experiment-source parsing, and fetch-only compatibility. All Modal,
+training, filesystem escape, and network side effects are mocked or denied.
+The training suite now passes **42 tests** on both existing Python environments;
+combined training/export validation passes **77 tests** in `ml/.venv`:
+
+```sh
+sandbox-exec -p '(version 1) (allow default) (deny network*)' \
+  env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=ml/tools ml/.venv/bin/python \
+  -m unittest ml.tools.test_training_contract ml.tools.test_dataset_export -q
+```
+
+The subsequent combined ML/worker discovery passes **588 tests**, retaining the
+separate import-isolated rescan safety suite described in the scoring audit.
+
+No training, image decoding, inference, volume operation, or deployment ran.
+This guard does not add image decoding to the standard-library preflight,
+serialize concurrent runs, change the intentional same-name rerun behavior,
+or guarantee safe operation against concurrently modified/symlinked directories.
+
+### Remaining limitations
+
 - Manifest-less legacy datasets remain usable if their consumed inputs pass the
   structural checks. They are explicitly marked `legacy_unmanifested`; no source
   annotations, reviews, historical hashes or checkpoint lineage are invented.

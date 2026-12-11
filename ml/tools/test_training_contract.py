@@ -1,5 +1,6 @@
 """Offline training preflight regressions using only temporary synthetic inputs."""
 
+import ast
 import copy
 import hashlib
 import importlib.util
@@ -59,6 +60,93 @@ class DatasetFixture(unittest.TestCase):
 
     def write_manifest(self, document):
         (self.dataset / "manifest.json").write_text(json.dumps(document))
+
+
+class RunArgumentSafetyTests(DatasetFixture):
+    invalid_names = ("", ".", "..", "../dataset", "/tmp/run", "nested/run", "nested\\run",
+                     'run"\nraise RuntimeError("injected")\n#', "run\n", "a" * 101, None, 12)
+
+    def test_local_launch_rejects_names_before_dataset_or_volume_access(self):
+        for name in self.invalid_names:
+            with self.subTest(name=name), patch.object(trainer, "volume") as volume, \
+                    patch.object(trainer, "validate_training_dataset") as validate:
+                with self.assertRaises(ValueError):
+                    trainer.main(name=name)
+                validate.assert_not_called()
+                self.assertEqual(volume.mock_calls, [])
+
+    def test_remote_launch_rejects_names_before_copy_or_deletion(self):
+        for name in self.invalid_names:
+            with self.subTest(name=name), patch.object(trainer, "TemporaryDirectory") as temporary, \
+                    patch("shutil.rmtree") as remove, patch("shutil.copytree") as copytree:
+                with self.assertRaises(ValueError):
+                    trainer.train(name, 2, 8)
+                temporary.assert_not_called()
+                copytree.assert_not_called()
+                remove.assert_not_called()
+
+    def test_fetch_rejects_names_before_local_files_or_volume_reads(self):
+        for name in self.invalid_names:
+            with self.subTest(name=name), patch.object(trainer, "ML") as root, \
+                    patch.object(trainer, "volume") as volume, patch("builtins.open") as open_file:
+                with self.assertRaises(ValueError):
+                    trainer.fetch(name)
+                self.assertEqual(root.mock_calls, [])
+                open_file.assert_not_called()
+                self.assertEqual(volume.mock_calls, [])
+
+    def test_fetch_only_rejects_names_before_delegating(self):
+        with patch.object(trainer, "fetch") as fetch:
+            with self.assertRaises(ValueError):
+                trainer.main(name="../other", fetch_only=True)
+            fetch.assert_not_called()
+
+    def test_invalid_training_sizes_rejected_before_local_side_effects(self):
+        for field in ("epochs", "batch"):
+            for value in (0, -1, True, False, 1.5, "2", None):
+                with self.subTest(field=field, value=value), patch.object(trainer, "volume") as volume, \
+                        patch.object(trainer, "validate_training_dataset") as validate:
+                    with self.assertRaises(ValueError):
+                        trainer.main(**{field: value})
+                    validate.assert_not_called()
+                    self.assertEqual(volume.mock_calls, [])
+
+    def test_invalid_training_sizes_rejected_before_remote_side_effects(self):
+        for field in ("epochs", "batch"):
+            for value in (0, -1, True, False, 1.5, "2", None):
+                arguments = {"name": "safe-run", "epochs": 2, "batch": 8, field: value}
+                with self.subTest(field=field, value=value), patch.object(trainer, "TemporaryDirectory") as temporary:
+                    with self.assertRaises(ValueError):
+                        trainer.train(**arguments)
+                    temporary.assert_not_called()
+
+    def test_remote_escape_cannot_remove_existing_dataset(self):
+        (self.root / "runs").mkdir()
+        target = self.root / "dataset"
+        target.mkdir()
+        sentinel = target / "preserve.txt"
+        sentinel.write_text("existing data")
+        with patch.object(trainer, "VOL", self.root), patch("shutil.copytree"), \
+                patch.object(trainer, "validate_training_dataset", return_value={}), \
+                patch("shutil.rmtree", side_effect=AssertionError("escaped deletion reached")) as remove:
+            with self.assertRaises(ValueError):
+                trainer.train("../dataset", 2, 8)
+            remove.assert_not_called()
+        self.assertEqual(sentinel.read_text(), "existing data")
+
+    def test_valid_names_and_launch_sizes_preserve_experiment_generation(self):
+        for name in ("v1", "legacy-run", "run.v2_2026-12-10", "A" * 100):
+            with self.subTest(name=name):
+                trainer.validate_launch_arguments(name, 100, 8)
+                ast.parse(trainer.EXP_TEMPLATE.format(name=name, runs="/vol/runs",
+                          data="/tmp/dataset", size=960, epochs=100))
+                self.assertEqual(Path(name).name, name)
+
+    def test_fetch_only_ignores_unused_training_sizes(self):
+        with patch.object(trainer, "fetch") as fetch, patch.object(trainer, "volume") as volume:
+            trainer.main(name="legacy-run", epochs=0, batch=None, fetch_only=True)
+            fetch.assert_called_once_with("legacy-run")
+            self.assertEqual(volume.mock_calls, [])
 
 
 class LaunchRejectionTests(DatasetFixture):
