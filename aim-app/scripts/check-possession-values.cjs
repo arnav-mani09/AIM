@@ -7,7 +7,7 @@ const ts = require("typescript");
 const filename = path.resolve(__dirname, "../app/dashboard/games/[gameId]/breakdown/page.tsx");
 const sourcePath = process.argv[2] ? path.resolve(process.argv[2]) : filename;
 const source = fs.readFileSync(sourcePath, "utf8");
-const output = ts.transpileModule(`${source}\nexport { GameBreakdown };`, {
+const output = ts.transpileModule(source, {
   fileName: filename,
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
 }).outputText;
@@ -31,7 +31,7 @@ const react = {
     }
   },
 };
-const element = (type, props) => ({ type, props: props ?? {} });
+const element = (type, props, key) => ({ type, props: props ?? {}, key });
 const court = () => null;
 const router = { push() { throw new Error("Unexpected navigation"); } };
 const text = (node) => node == null || typeof node === "boolean" ? "" : Array.isArray(node) ? node.map(text).join("") : typeof node === "object" ? text(node.props.children) : String(node);
@@ -42,36 +42,53 @@ function nodes(node, predicate) {
 }
 const base = { id: 11, game_id: 7, player_id: 9, player_name: "Shooter", shot_zone: "paint", shot_made: true, outcome: "Original", video_start_second: 12 };
 const settle = async () => { for (let turn = 0; turn < 16; turn += 1) await Promise.resolve(); };
+const deferred = () => {
+  let resolve;
+  let reject;
+  const promise = new Promise((success, failure) => { resolve = success; reject = failure; });
+  return { promise, resolve, reject };
+};
 
-async function mount(records, role = "coach", createPlayer = async () => ({ id: 13, name: "New player", jersey_number: "13" })) {
-  const instance = { slots: [], cursor: 0, effects: [] };
+async function mount(records, role = "coach", createPlayer = async () => ({ id: 13, name: "New player", jersey_number: "13" }), options = {}) {
+  let instance = { slots: [], cursor: 0, effects: [] };
+  let scopeKey;
+  let route = { teamId: "5", gameId: 7 };
   const calls = [];
+  const reads = [];
+  const scopeRecords = (team, game) => options.recordsByScope?.[`${team}:${game}`] ?? records;
   const api = {
-    fetchTeams: async () => [{ team: { id: 5 }, role }],
+    fetchTeams: async () => [5, 6].map((id) => ({ team: { id }, role })),
     canManageRoster: (membership) => ["coach", "admin"].includes(membership?.role),
-    fetchGame: async () => ({ id: 7, matchup: "Test game", scheduled_at: "2026-12-10T12:00:00Z", primary_upload_id: 21 }),
+    fetchGame: async (token, team, game) => ({ id: game, matchup: "Test game", scheduled_at: "2026-12-10T12:00:00Z", primary_upload_id: 21 }),
     fetchFilmPlaybackUrl: async () => ({ url: "mock-film-url" }),
     createPlayer,
-    fetchPlayers: async () => [{ id: 9, name: "Shooter" }, { id: 10, name: "Other" }],
-    fetchPossessions: async () => records,
+    fetchPlayers: async () => [{ id: 9, name: "Shooter", jersey_number: "9" }, { id: 10, name: "Other", jersey_number: "10" }],
+    fetchPossessions: async (token, team, game) => { reads.push({ team, game }); return scopeRecords(team, game); },
     fetchShotChart: async () => null,
     async updatePossession(token, team, game, id, payload) {
       const serialized = JSON.parse(JSON.stringify(payload));
       calls.push({ method: "PATCH", token, team, game, id, payload: serialized });
-      Object.assign(records.find((record) => record.id === id), serialized);
+      await options.save?.();
+      Object.assign(scopeRecords(team, game).find((record) => record.id === id), serialized);
     },
     async createPossession(token, team, game, payload) {
       calls.push({ method: "POST", token, team, game, payload: JSON.parse(JSON.stringify(payload)) });
+      await options.save?.();
     },
   };
   const probeModule = { exports: {} };
   vm.runInNewContext(output, {
     module: probeModule, exports: probeModule.exports,
+    Error,
     window: { localStorage: { getItem: () => "test-token" } },
     require(specifier) {
       if (specifier === "react") return react;
       if (specifier === "react/jsx-runtime") return { jsx: element, jsxs: element, Fragment: "fragment" };
-      if (specifier === "next/navigation") return { useRouter: () => router };
+      if (specifier === "next/navigation") return {
+        useRouter: () => router,
+        useParams: () => ({ gameId: String(route.gameId) }),
+        useSearchParams: () => ({ get: () => route.teamId }),
+      };
       if (specifier === "next/link") return { default: "a" };
       if (specifier === "@/lib/teamApi") return api;
       if (specifier === "@/lib/dateTime") return { formatLocalDateTime: () => "Test date" };
@@ -82,9 +99,15 @@ async function mount(records, role = "coach", createPlayer = async () => ({ id: 
     fetch() { throw new Error("Network forbidden"); },
   }, { filename });
   const render = () => {
+    const boundary = probeModule.exports.default();
+    if (scopeKey !== boundary.key) {
+      for (const slot of instance.slots) slot?.cleanup?.();
+      instance = { slots: [], cursor: 0, effects: [] };
+      scopeKey = boundary.key;
+    }
     owner = instance;
     instance.cursor = 0;
-    const tree = probeModule.exports.GameBreakdown({ teamId: "5", gameId: 7 });
+    const tree = boundary.type(boundary.props);
     for (const effect of instance.effects.splice(0)) effect();
     return tree;
   };
@@ -95,7 +118,13 @@ async function mount(records, role = "coach", createPlayer = async () => ({ id: 
     return result;
   };
   return {
-    calls, render,
+    calls, reads, render,
+    async navigate(teamId, gameId) {
+      route = { teamId, gameId };
+      for (let turn = 0; turn < 5; turn += 1) { render(); await settle(); }
+    },
+    submitHandler() { return find((node) => node.type === "form").props.onSubmit; },
+    notesValue() { return find((node) => node.type === "input" && node.props.placeholder === "e.g., catch-and-shoot off screen").props.value; },
     click(label) { find((node) => node.type === "button" && text(node).trim() === label).props.onClick(); },
     edit(index = 0) { nodes(render(), (node) => node.type === "button" && text(node) === "Edit")[index].props.onClick(); },
     zone(zone) { find((node) => node.type === court).props.onSelectZone(zone); },
@@ -113,7 +142,206 @@ async function mount(records, role = "coach", createPlayer = async () => ({ id: 
 
 async function main() {
   let passed = 0;
-  async function check(name, run) { await run(); passed += 1; console.log(`PASS ${name}`); }
+  let failed = 0;
+  async function check(name, run) {
+    let timer;
+    try {
+      const timeout = deferred();
+      timer = setTimeout(() => timeout.reject(new Error("Check timed out with unresolved work")), 5000);
+      await Promise.race([run(), timeout.promise]);
+      passed += 1;
+      console.log(`PASS ${name}`);
+    }
+    catch (error) { failed += 1; console.error(`FAIL ${name}: ${error.message}`); }
+    finally { clearTimeout(timer); }
+  }
+  for (const method of ["POST", "PATCH"]) {
+    await check(`same-render duplicate ${method} sends only one request`, async () => {
+      const save = deferred();
+      const editor = await mount([{ ...base, shot_value: null }], "coach", undefined, { save: () => save.promise });
+      if (method === "PATCH") editor.edit();
+      else { editor.zone("paint"); editor.player("9"); }
+      const submit = editor.submitHandler();
+      const first = submit({ preventDefault() {} });
+      const duplicate = submit({ preventDefault() {} });
+      const attempts = editor.calls.length;
+      save.resolve();
+      await Promise.all([first, duplicate]);
+      assert.equal(attempts, 1, `Expected one ${method}, got ${attempts}`);
+      assert.equal(editor.calls[0].method, method);
+    });
+  }
+  await check("late successful PATCH preserves newer same-record draft", async () => {
+    const save = deferred();
+    const editor = await mount([{ ...base, shot_value: null }], "coach", undefined, { save: () => save.promise });
+    editor.edit(); editor.notes("Submitted notes");
+    const pending = editor.submit();
+    editor.notes("Newer notes"); editor.click("3 pt");
+    save.resolve(); await pending;
+    assert.equal(editor.notesValue(), "Newer notes");
+    await editor.submit();
+    assert.equal(editor.calls[1].method, "PATCH");
+    assert.equal(editor.calls[1].id, 11);
+    assert.equal(editor.calls[1].payload.shot_value, 3);
+  });
+  const changes = [
+    ["notes", (editor) => editor.notes("New draft"), { outcome: "New draft" }],
+    ["player", (editor) => editor.player("10"), { player_id: 10 }],
+    ["result", (editor) => editor.click("Missed"), { shot_made: false }],
+    ["same result", (editor) => editor.click("Made"), { shot_made: true }],
+    ["2 pt choice", (editor) => editor.click("2 pt"), { shot_value: 2 }],
+    ["3 pt choice", (editor) => editor.click("3 pt"), { shot_value: 3 }],
+    ["same zone choice", (editor) => editor.zone("paint"), { shot_zone: "paint", shot_value: 2 }],
+    ["new zone", (editor) => editor.zone("wing_three_left"), { shot_zone: "wing_three_left", shot_value: 3 }],
+    ["timestamp", (editor) => editor.time(64.8), { video_start_second: 64 }],
+    ["reopening same record", (editor) => editor.edit(), { outcome: "Original" }],
+  ];
+  for (const [name, change, expected] of changes) {
+    await check(`late save preserves ${name} and releases the lock`, async () => {
+      const save = deferred();
+      const editor = await mount([{ ...base, shot_value: null }], "coach", undefined, { save: () => save.promise });
+      editor.edit();
+      const pending = editor.submit();
+      change(editor);
+      const duplicate = editor.submit();
+      const attempts = editor.calls.length;
+      const disabled = editor.button("Saving…").props.disabled;
+      save.resolve(); await Promise.all([pending, duplicate]);
+      assert.equal(attempts, 1, "Rerendered submit must also stay locked");
+      assert.equal(disabled, true);
+      assert.equal(editor.button("Save changes").props.disabled, false);
+      await editor.submit();
+      const call = editor.calls[1];
+      assert.deepEqual([call.method, call.id], ["PATCH", 11]);
+      for (const [field, value] of Object.entries(expected)) assert.equal(call.payload[field], value);
+      if (!Object.hasOwn(expected, "shot_value")) assert.equal(Object.hasOwn(call.payload, "shot_value"), false);
+    });
+  }
+  for (const outcome of ["success", "failure"]) {
+    for (const next of ["other record", "cancel then manual draft"]) {
+      await check(`late ${outcome} cannot replace ${next}`, async () => {
+        const save = deferred();
+        let attempts = 0;
+        const editor = await mount([{ ...base, shot_value: null }, { ...base, id: 12, shot_value: null }], "coach", undefined, {
+          save: () => ++attempts === 1 ? save.promise : undefined,
+        });
+        editor.edit(); editor.notes("Old draft");
+        const pending = editor.submit();
+        if (next === "other record") editor.edit(1);
+        else { editor.click("Cancel edit"); editor.zone("wing_three_left"); editor.player("10"); }
+        editor.notes("New draft");
+        if (outcome === "success") save.resolve(); else save.reject(new Error("Old save failed"));
+        await pending;
+        assert.equal(editor.notesValue(), "New draft");
+        assert.doesNotMatch(text(editor.render()), /Old save failed/);
+        assert.equal(editor.button(next === "other record" ? "Save changes" : "Log shot").props.disabled, false);
+        await editor.submit();
+        assert.deepEqual([editor.calls[1].method, editor.calls[1].id], next === "other record" ? ["PATCH", 12] : ["POST", undefined]);
+        assert.equal(editor.calls[1].payload.outcome, "New draft");
+        assert.equal(Object.hasOwn(editor.calls[1].payload, "shot_value"), next !== "other record");
+      });
+    }
+  }
+  for (const method of ["POST", "PATCH"]) {
+    await check(`failed ${method} retains draft, reports error, and permits retry`, async () => {
+      const save = deferred();
+      let attempts = 0;
+      const editor = await mount([{ ...base, shot_value: null }], "coach", undefined, {
+        save: () => ++attempts === 1 ? save.promise : undefined,
+      });
+      if (method === "PATCH") editor.edit();
+      else { editor.zone("paint"); editor.player("9"); }
+      editor.notes("Retry me"); editor.click("3 pt");
+      const pending = editor.submit();
+      save.reject(new Error("Save rejected")); await pending;
+      assert.match(text(editor.render()), /Save rejected/);
+      assert.equal(editor.notesValue(), "Retry me");
+      await editor.submit();
+      assert.equal(editor.calls.length, 2);
+      assert.deepEqual(editor.calls[1], editor.calls[0]);
+      assert.equal(editor.notesValue(), "");
+      assert.doesNotMatch(text(editor.render()), /Save rejected/);
+    });
+    await check(`late ${method} failure does not label a newer same-record draft as failed`, async () => {
+      const save = deferred();
+      const editor = await mount([{ ...base, shot_value: null }], "coach", undefined, { save: () => save.promise });
+      if (method === "PATCH") editor.edit();
+      else { editor.zone("paint"); editor.player("9"); }
+      const pending = editor.submit();
+      editor.notes("Newer draft");
+      save.reject(new Error("Stale failure")); await pending;
+      assert.equal(editor.notesValue(), "Newer draft");
+      assert.doesNotMatch(text(editor.render()), /Stale failure/);
+      assert.equal(editor.button(method === "PATCH" ? "Save changes" : "Log shot").props.disabled, false);
+    });
+  }
+  await check("late POST success preserves a newer manual draft", async () => {
+    const save = deferred();
+    const editor = await mount([], "coach", undefined, { save: () => save.promise });
+    editor.zone("paint"); editor.player("9");
+    const pending = editor.submit();
+    editor.zone("wing_three_left"); editor.notes("Next shot");
+    save.resolve(); await pending;
+    assert.equal(editor.notesValue(), "Next shot");
+    await editor.submit();
+    assert.equal(editor.calls[1].method, "POST");
+    assert.equal(editor.calls[1].payload.shot_value, 3);
+    assert.equal(editor.notesValue(), "");
+  });
+  for (const selection of ["existing player", "new player"]) {
+    await check(`late save preserves roster-driven selection of ${selection}`, async () => {
+      const save = deferred();
+      const playerSave = deferred();
+      const editor = await mount([{ ...base, shot_value: null }], "coach", () => playerSave.promise, { save: () => save.promise });
+      editor.edit();
+      const pending = editor.submit();
+      editor.rosterField("Player name", selection === "existing player" ? "Other" : "New player");
+      editor.rosterField("Jersey number", selection === "existing player" ? "10" : "13");
+      const adding = editor.button("Add player").props.onClick();
+      playerSave.resolve({ id: 13, name: "New player", jersey_number: "13" });
+      await adding;
+      save.resolve(); await pending;
+      await editor.submit();
+      assert.equal(editor.calls[1].method, "PATCH");
+      assert.equal(editor.calls[1].payload.player_id, selection === "existing player" ? 10 : 13);
+      assert.equal(Object.hasOwn(editor.calls[1].payload, "shot_value"), false);
+    });
+  }
+  for (const [team, game] of [["6", 7], ["5", 8]]) {
+    for (const outcome of ["success", "failure"]) {
+      await check(`late ${outcome} stays isolated after navigation to ${team}:${game}`, async () => {
+        const oldSave = deferred();
+        const newSave = deferred();
+        let attempts = 0;
+        const nextRecord = { ...base, game_id: game, shot_value: null, outcome: "Other scope" };
+        const editor = await mount([{ ...base, shot_value: null }], "coach", undefined, {
+          save: () => ++attempts === 1 ? oldSave.promise : newSave.promise,
+          recordsByScope: { [`${team}:${game}`]: [nextRecord] },
+        });
+        editor.edit(); editor.notes("Old scope");
+        const oldPending = editor.submit();
+        await editor.navigate(team, game);
+        assert.equal(editor.notesValue(), "");
+        editor.edit(); editor.notes("New scope submitted");
+        const newPending = editor.submit();
+        assert.equal(editor.calls.length, 2, "Old component's lock must not block new scope");
+        assert.deepEqual(editor.calls.map((call) => [call.team, call.game]), [[5, 7], [Number(team), game]]);
+        editor.notes("New scope unsaved"); editor.click("3 pt");
+        const readsBefore = editor.reads.length;
+        if (outcome === "success") oldSave.resolve(); else oldSave.reject(new Error("Other scope failed"));
+        await oldPending;
+        assert.equal(editor.notesValue(), "New scope unsaved");
+        assert.equal(editor.button("Saving…").props.disabled, true);
+        assert.doesNotMatch(text(editor.render()), /Other scope failed/);
+        assert.deepEqual(editor.reads.slice(readsBefore), outcome === "success" ? [{ team: 5, game: 7 }] : []);
+        newSave.resolve(); await newPending;
+        assert.equal(editor.notesValue(), "New scope unsaved");
+        await editor.submit();
+        assert.equal(editor.calls[2].payload.shot_value, 3);
+        assert.deepEqual([editor.calls[2].team, editor.calls[2].game], [Number(team), game]);
+      });
+    }
+  }
   for (const value of [null, undefined, 0, 1, 4, -1, 2, 3]) {
     await check(`unrelated edits preserve ${String(value)} and omit shot_value`, async () => {
       const record = { ...base, shot_value: value };
@@ -216,6 +444,7 @@ async function main() {
     assert.equal(nodes(editor.render(), (node) => node.type === "fieldset")[0].props.disabled, false);
   });
   console.log(`\n${passed} possession-value checks passed (actual TSX; mocked React/API; no network).`);
+  assert.equal(failed, 0, `${failed} possession-value checks failed`);
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1; });

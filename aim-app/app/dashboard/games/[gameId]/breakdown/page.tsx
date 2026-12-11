@@ -80,6 +80,8 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
   const [editingId, setEditingId] = useState<number | null>(null);
   const [formStatus, setFormStatus] = useState<"idle" | "loading" | "error">("idle");
   const [formMessage, setFormMessage] = useState("");
+  const possessionSaveLock = useRef(false);
+  const draftRevision = useRef(0);
 
   const [newPlayerName, setNewPlayerName] = useState("");
   const [newPlayerJersey, setNewPlayerJersey] = useState("");
@@ -154,6 +156,7 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
   };
 
   const resetForm = () => {
+    draftRevision.current += 1;
     setSelectedZone(null);
     setSelectedPlayerId("");
     setMade("made");
@@ -165,6 +168,7 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
   };
 
   const handleSelectZone = (zone: ShotZone) => {
+    draftRevision.current += 1;
     setSelectedZone(zone);
     setValue(THREE_POINT_ZONES.has(zone) ? 3 : 2);
     setValueChosen(true);
@@ -173,10 +177,12 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
   const handleUseCurrentTime = () => {
     const video = videoRef.current;
     if (!video) return;
+    draftRevision.current += 1;
     setVideoSecond(Math.floor(video.currentTime));
   };
 
   const handleEdit = (possession: PossessionRecord) => {
+    draftRevision.current += 1;
     setEditingId(possession.id);
     setSelectedZone((possession.shot_zone as ShotZone) ?? null);
     setSelectedPlayerId(possession.player_id ?? "");
@@ -207,6 +213,7 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
     const existing = players.find((player) => player.jersey_number === payload.jersey_number);
     if (existing) {
       if (existing.name === payload.name) {
+        draftRevision.current += 1;
         setSelectedPlayerId(existing.id);
         setNewPlayerName("");
         setNewPlayerJersey("");
@@ -222,6 +229,7 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
     try {
       const player = await createPlayer(token, Number(teamId), payload);
       setPlayers((prev) => [...prev.filter((entry) => entry.id !== player.id), player]);
+      draftRevision.current += 1;
       setSelectedPlayerId(player.id);
       setNewPlayerName("");
       setNewPlayerJersey("");
@@ -235,6 +243,7 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (possessionSaveLock.current) return;
     if (!token || !teamId || (!editingId && !selectedZone)) {
       setFormStatus("error");
       setFormMessage("Tap a zone on the court diagram first.");
@@ -245,6 +254,8 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
       setFormMessage("Select who took the shot — shots need a player to show up in the team chart.");
       return;
     }
+    possessionSaveLock.current = true;
+    const submittedRevision = draftRevision.current;
     setFormStatus("loading");
     setFormMessage("");
     const payload: PossessionPayload = {
@@ -261,12 +272,18 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
       } else {
         await createPossession(token, Number(teamId), gameId, payload);
       }
-      resetForm();
+      if (draftRevision.current === submittedRevision) resetForm();
       setFormStatus("idle");
       refresh();
     } catch (err) {
-      setFormStatus("error");
-      setFormMessage(err instanceof Error ? err.message : "Failed to save shot");
+      if (draftRevision.current === submittedRevision) {
+        setFormStatus("error");
+        setFormMessage(err instanceof Error ? err.message : "Failed to save shot");
+      } else {
+        setFormStatus("idle");
+      }
+    } finally {
+      possessionSaveLock.current = false;
     }
   };
 
@@ -337,9 +354,10 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
                 <div className="flex gap-2">
                   <select
                     value={selectedPlayerId}
-                    onChange={(event) =>
-                      setSelectedPlayerId(event.target.value === "" ? "" : Number(event.target.value))
-                    }
+                    onChange={(event) => {
+                      draftRevision.current += 1;
+                      setSelectedPlayerId(event.target.value === "" ? "" : Number(event.target.value));
+                    }}
                     className="w-full rounded-xl border border-stroke px-3 py-2 text-ink"
                   >
                     <option value="">Select player…</option>
@@ -357,7 +375,7 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
                 <div className="flex gap-2">
                   <button
                     type="button"
-                    onClick={() => setMade("made")}
+                    onClick={() => { draftRevision.current += 1; setMade("made"); }}
                     className={`flex-1 rounded-xl border px-3 py-2 font-semibold ${
                       made === "made" ? "border-accent bg-accent text-white" : "border-stroke text-ink"
                     }`}
@@ -366,7 +384,7 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
                   </button>
                   <button
                     type="button"
-                    onClick={() => setMade("missed")}
+                    onClick={() => { draftRevision.current += 1; setMade("missed"); }}
                     className={`flex-1 rounded-xl border px-3 py-2 font-semibold ${
                       made === "missed" ? "border-accent bg-accent text-white" : "border-stroke text-ink"
                     }`}
@@ -381,7 +399,7 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
                 <div className="flex gap-2">
                   <button
                     type="button"
-                    onClick={() => { setValue(2); setValueChosen(true); }}
+                    onClick={() => { draftRevision.current += 1; setValue(2); setValueChosen(true); }}
                     className={`flex-1 rounded-xl border px-3 py-2 font-semibold ${
                       value === 2 ? "border-accent bg-accent text-white" : "border-stroke text-ink"
                     }`}
@@ -390,7 +408,7 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
                   </button>
                   <button
                     type="button"
-                    onClick={() => { setValue(3); setValueChosen(true); }}
+                    onClick={() => { draftRevision.current += 1; setValue(3); setValueChosen(true); }}
                     className={`flex-1 rounded-xl border px-3 py-2 font-semibold ${
                       value === 3 ? "border-accent bg-accent text-white" : "border-stroke text-ink"
                     }`}
@@ -411,7 +429,7 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
                 <input
                   type="text"
                   value={notes}
-                  onChange={(event) => setNotes(event.target.value)}
+                  onChange={(event) => { draftRevision.current += 1; setNotes(event.target.value); }}
                   className="rounded-xl border border-stroke px-3 py-2 text-ink"
                   placeholder="e.g., catch-and-shoot off screen"
                 />

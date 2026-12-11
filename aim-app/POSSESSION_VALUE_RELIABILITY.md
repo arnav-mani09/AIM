@@ -19,7 +19,8 @@ were also resent despite the update schema accepting only 2, 3, or null.
   known values. Unknown and unsupported values remain untouched on the server.
 - Only clicking 2 pt/3 pt or deliberately selecting a court zone establishes a
   new value. Selecting the same value or zone is still an explicit choice.
-- Switching records, cancelling, and successful saves clear that choice.
+- Switching records and cancelling clear that choice. Successful saves clear it
+  only if the submitted draft has not changed while saving.
 - Existing missing player/zone fields do not force coaches to classify records
   before saving unrelated edits; absent fields are omitted, not sent as null.
   This does not make otherwise inaccessible possessions accessible to the API.
@@ -27,6 +28,41 @@ were also resent despite the update schema accepting only 2, 3, or null.
   two-point default and zone-based two/three-point behavior.
 - Team/game routing, roster permissions, and the in-flight roster save lock
   remain unchanged. There is no bulk review or migration requirement.
+
+## Submission and late-save races
+
+Baseline `392da43` preserves unresolved values but its `handleSubmit` has no
+synchronous lock. Setting React `formStatus` and disabling the rendered button
+does not guard a second invocation of the same rendered submit handler. Actual
+TSX repros invoked that handler twice before resolving either mocked API call:
+both POST and PATCH issued two requests. This demonstrates duplicate client
+requests, not backend duplicate rows or statistics (not exercised here).
+
+The same baseline unconditionally resets the form after a successful request.
+A deferred PATCH followed by newer notes and an explicit 3 pt choice reset
+the newer notes to `""` on resolution. Switching records or cancelling into a
+new manual draft also lost the newer draft. Deferred failures attached the old
+request's error to a newer same-scope draft.
+
+The bounded fix adds two component-local refs:
+
+- A synchronous possession save lock rejects additional submissions, including
+  same-render calls, until the request settles. Validation precedes acquiring
+  the lock; `finally` releases it on success or failure. The rendered Saving
+  state remains in place; draft controls, edit selection, and cancel still work.
+- A monotonically increasing draft revision tracks every shot-field action,
+  edit/reset, and roster-driven player selection. Only an unchanged submitted
+  revision may reset the draft or receive a save error. Even choosing the same
+  value/zone or reopening the same record is a newer deliberate action. A stale
+  completion releases the loading state but preserves the newer draft and its
+  explicit-value intent. A current failure keeps the draft and permits retry.
+
+Successful writes still refresh the logged records/chart for their captured
+team/game, even when a newer draft is retained. The existing keyed
+`GameBreakdown` boundary isolates refs and state on team/game navigation; it is
+not replaced by a global lock. No request cancellation, backend idempotency,
+cross-tab protection, refresh ordering redesign, or server-statistics claim is
+part of this fix.
 
 ## Existing update contract
 
@@ -50,21 +86,35 @@ node scripts/check-possession-values.cjs
 The harness transpiles the actual page TSX and renders it with mocked React
 hooks/JSX, navigation, and API boundaries. It exercises the actual rendered
 handlers, serializes mock request bodies, and applies supplied PATCH fields to
-mock records. Unexpected imports/network access fail; no browser, server, or
-dependency install is needed. This is not a backend or real-React integration
-test: server omission semantics were separately inspected in the source above.
+mock records. Deferred API promises control completion and rejection order.
+The actual exported route wrapper supplies the child props and key; the mock
+renderer models keyed remounts and effect cleanup. The VM shares `Error` with
+the mocked API so request failures exercise the actual `instanceof Error`
+branch. Each check has a timeout so unresolved work cannot silently exit green.
+Unexpected imports/network access fail; no browser, server, or dependency
+install is needed. This is not a backend or real-React integration test; the
+omission contract described above is retained from the prior value audit.
 
-To run the same assertions against the pre-fix `4a56ec4` source (from `aim-app`):
+To run the same assertions against the save-race baseline (from `aim-app`):
 
 ```sh
 baseline=$(mktemp /tmp/aim-possession-before.XXXXXX.tsx)
-git show '4a56ec4:aim-app/app/dashboard/games/[gameId]/breakdown/page.tsx' > "$baseline"
+git show '392da43:aim-app/app/dashboard/games/[gameId]/breakdown/page.tsx' > "$baseline"
 node scripts/check-possession-values.cjs "$baseline"
-rm "$baseline"
+unlink "$baseline"
 ```
 
-Observed before: exit 1, `Unrelated edit changed null to 2` (`2 !== null`).
-Observed fixed: all 36 checks pass. Coverage includes null/absent/unsupported
+Before touching the page, the first three new checks failed: POST attempts
+`2 !== 1`, PATCH attempts `2 !== 1`, and newer notes `'' !== 'Newer notes'`;
+all 36 existing checks passed. With the expanded suite, `392da43` exits 1:
+38 checks pass and 26 fail. The fixed page passes all 64 checks. Coverage
+includes same-render and rerendered duplicate submissions; successful and failed
+completion, lock release, and retry; every draft-field action (including same
+choices), record switch/reopen, cancel-to-manual, roster-driven selections,
+and separate team/game navigation while both scopes have pending requests.
+
+The original value regression against `4a56ec4` was
+`Unrelated edit changed null to 2` (`2 !== null`). Retained coverage includes null/absent/unsupported
 and known values; notes, player, result, and timestamp changes; explicit value
 and zone choices (including same-value choices); missing legacy fields; edit
 switch/cancel/save resets; manual-create validation; unknown/unsupported labels;
@@ -72,17 +122,20 @@ read-only roster access; and duplicate in-flight roster-save prevention.
 
 ## Validation
 
-Parent backend checks also verify that omitted values remain null/unsupported
+The prior value audit recorded parent backend checks verifying omitted values remain null/unsupported
 through real in-memory PATCH routes and explicit 2/3 choices replace them:
 `tests.test_game_boundaries` plus `tests.test_legacy_stats` pass 18 tests under
-OS-level network denial. No backend production change was needed.
+OS-level network denial. Those backend checks were not rerun for this save-race
+audit; no backend files were read, changed, or executed for this work.
 
 ```sh
 ./node_modules/.bin/tsc --noEmit --incremental false
-./node_modules/.bin/eslint --plugin react-hooks 'app/dashboard/games/[gameId]/breakdown/page.tsx' scripts/check-possession-values.cjs
+./node_modules/.bin/eslint 'app/dashboard/games/[gameId]/breakdown/page.tsx' scripts/check-possession-values.cjs
 git diff --check -- 'app/dashboard/games/[gameId]/breakdown/page.tsx' scripts/check-possession-values.cjs POSSESSION_VALUE_RELIABILITY.md
 ```
 
-The explicit lint plugin flag works around the existing react-hooks plugin
-registration issue. TypeScript passes; targeted lint has no errors and retains
-three existing `react-hooks/set-state-in-effect` warnings in the page.
+The parent hooks-registration fix (`4a56ec4`) allows ordinary targeted lint;
+no plugin workaround is needed. TypeScript passes; targeted lint has no errors
+and retains three existing `react-hooks/set-state-in-effect` warnings in the
+page. Scoped `git diff --check` passes. Only the page, this harness, and this
+document are owned by this audit; unrelated working-tree changes are untouched.
