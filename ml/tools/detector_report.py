@@ -35,8 +35,8 @@ def iou(a, b):
     return inter / (a[2] * a[3] + b[2] * b[3] - inter + 1e-9)
 
 
-def match(labels, preds, cls, cutoff):
-    """Greedy match per image, best scores first. Returns (found, missed, wrong) lists."""
+def match(labels, preds, cls, cutoff, *, matched_labels=False):
+    """Greedy match per image; found contains predictions unless matched_labels is set."""
     found, missed, wrong = [], [], []
     for image_id in set(labels) | set(preds):
         gts = [g for g in labels.get(image_id, []) if g["category_id"] == cls]
@@ -52,7 +52,7 @@ def match(labels, preds, cls, cutoff):
                 wrong.append(p)
             else:
                 used.add(best)
-                found.append(p)
+                found.append(gts[best] if matched_labels else p)
         missed += [g for i, g in enumerate(gts) if i not in used]
     return found, missed, wrong
 
@@ -96,7 +96,7 @@ def main() -> None:
     rim_bottoms = sorted(bottom(b) for boxes in labels.values() for b in boxes if b["category_id"] == rim)
     line = rim_bottoms[len(rim_bottoms) // 2] - CEILING_GAP if rim_bottoms else 0.0
     is_ceiling = lambda b: bottom(b) < line
-    found, missed, _ = match(labels, preds, rim, cutoffs[rim])
+    found, missed, _ = match(labels, preds, rim, cutoffs[rim], matched_labels=True)
     for kind, test in (("main hoops", lambda b: not is_ceiling(b)), ("ceiling hoops", is_ceiling)):
         f, m = sum(map(test, found)), sum(map(test, missed))
         report[f"rim_{kind.split()[0]}"] = {"recall": f / max(1, f + m), "labels": f + m}
