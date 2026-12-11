@@ -2,6 +2,7 @@
 
 import copy
 from fractions import Fraction
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -75,7 +76,36 @@ class SafetyTests(unittest.TestCase):
             safety.align_frames(frames, packets, "1/30", 0, 2.6)
 
     def test_integrity_no_clobber_and_no_truth_imports(self):
-        self.assertNotIn("makes_eval", sys.modules)
+        probe = '''
+import sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import socket
+import subprocess
+from unittest.mock import patch
+
+class RejectTruthImport:
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == "makes_eval":
+            raise AssertionError("Safety import attempted to load truth evaluator")
+        return None
+
+def forbidden(*args, **kwargs):
+    raise AssertionError("Safety import attempted network or subprocess access")
+
+sys.meta_path.insert(0, RejectTruthImport())
+with patch.object(socket.socket, "connect", forbidden), \\
+     patch.object(socket, "create_connection", forbidden), \\
+     patch.object(socket, "getaddrinfo", forbidden), \\
+     patch.object(subprocess, "Popen", forbidden):
+    import rim_rescan_safety
+assert "makes_eval" not in sys.modules
+'''
+        result = subprocess.run(
+            [sys.executable, "-I", "-c", probe, str(Path(__file__).resolve().parent)],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "record.json"
             safety.write_new(path, {"original": True})
