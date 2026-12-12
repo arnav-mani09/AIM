@@ -10,6 +10,7 @@ from app.models.game_upload import GameUpload
 from app.models.player import Player
 from app.models.possession import Possession
 from app.models.team import Team
+from app.services.film_ranges import valid_film_range
 
 
 def get_clip_game(db: Session, clip: Clip) -> Game | None:
@@ -51,7 +52,13 @@ def get_clip_source(db: Session, clip: Clip) -> GameUpload | None:
 def _stats_game_id(db: Session, clip: Clip) -> int | None:
     if clip.source_upload_id is not None:
         source = get_clip_source(db, clip)
-        return source.game_id if source is not None else None
+        if source is None or not valid_film_range(
+            clip.source_start_second, clip.source_end_second, source.duration_seconds,
+        ):
+            return None
+        return source.game_id
+    if not valid_film_range(clip.source_start_second, clip.source_end_second):
+        return None
     game = get_clip_game(db, clip)
     if game is None:
         return None
@@ -109,6 +116,10 @@ def hydrate_clip_stats(db: Session, clip: Clip) -> Clip:
         .outerjoin(Team, Player.team_id == Team.id)
         .filter(ClipPossessionLink.clip_id == clip.id)
         .filter(Possession.game_id == game_id)
+        .filter(Possession.video_start_second >= 0)
+        .filter(Possession.video_end_second > Possession.video_start_second)
+        .filter(Possession.video_end_second > clip.source_start_second)
+        .filter(Possession.video_start_second < clip.source_end_second)
         .all()
     )
 

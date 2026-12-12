@@ -20,6 +20,7 @@ from app.api import deps
 from app.api.v1.routes import clips, film
 from app.models import Base, Clip, ClipPossessionLink, FilmSegment, Game, GameUpload, Player, Possession, Team
 from app.services.clip_stats import hydrate_clip_stats, link_clip_to_possessions
+from app.services.film_ranges import MAX_FILM_SECOND, valid_film_range
 
 
 class ClipBoundariesTest(unittest.TestCase):
@@ -263,6 +264,92 @@ class ClipBoundariesTest(unittest.TestCase):
         self.assertEqual(data["game_id"], self.game.id)
         self.assertEqual(data["source_upload_id"], source.id)
         self.assertEqual([row["possession_id"] for row in data["possession_context"]], [expected.id])
+
+    def test_segment_creation_rejects_invalid_and_out_of_film_ranges(self):
+        source = self.make_source(duration_seconds=30)
+        url = f"/api/v1/teams/{self.team.id}/film/{source.id}/segments"
+        for start, end in ((-1, 10), (10, 10), (20, 10), (20, 31), (0, 2 ** 31), (True, 10), (0, "10")):
+            with self.subTest(start=start, end=end):
+                response = self.client.post(url, json={"start_second": start, "end_second": end})
+                self.assertIn(response.status_code, (400, 422), response.text)
+                self.assertEqual(self.db.query(FilmSegment).count(), 0)
+
+    def test_valid_full_duration_and_unknown_duration_segments_remain_usable(self):
+        for duration in (30, None):
+            with self.subTest(duration=duration):
+                source = self.make_source(duration_seconds=duration)
+                url = f"/api/v1/teams/{self.team.id}/film/{source.id}/segments"
+                created = self.client.post(url, json={"start_second": 0, "end_second": 30})
+                self.assertEqual(created.status_code, 201, created.text)
+                published = self.client.post(f"{url}/{created.json()['id']}/publish")
+                self.assertEqual(published.status_code, 201, published.text)
+                self.assertEqual(published.json()["source_end_second"], 30)
+
+    def test_historical_invalid_segments_cannot_be_published(self):
+        source = self.make_source(duration_seconds=30)
+        for start, end in ((-1, 10), (10, 10), (20, 10), (20, 31)):
+            with self.subTest(start=start, end=end):
+                segment = self.save(FilmSegment(upload_id=source.id, start_second=start, end_second=end))
+                response = self.client.post(
+                    f"/api/v1/teams/{self.team.id}/film/{source.id}/segments/{segment.id}/publish")
+                self.assertEqual(response.status_code, 400, response.text)
+                self.assertEqual(self.db.query(Clip).count(), 0)
+
+    def test_invalid_source_clip_ranges_do_not_receive_playback_links(self):
+        source = self.make_source(duration_seconds=30)
+        for start, end in ((None, 10), (0, None), (-1, 10), (10, 10), (20, 10), (20, 31)):
+            with self.subTest(start=start, end=end):
+                clip = self.make_clip(source_upload_id=source.id, source_start_second=start, source_end_second=end)
+                response = self.client.get(f"{self.url}/{clip.id}/playback")
+                self.assertEqual(response.status_code, 404, response.text)
+                self.presign.assert_not_called()
+
+    def test_source_duration_invalidates_clip_links_and_stale_summary(self):
+        source = self.make_source(duration_seconds=30)
+        clip = self.make_clip(source_upload_id=source.id, source_end_second=40)
+        possession = self.possession()
+        self.save(ClipPossessionLink(clip_id=clip.id, possession_id=possession.id))
+        hydrate_clip_stats(self.db, clip)
+        self.assertIsNone(clip.stats_summary)
+        self.assertEqual(clip.possession_context, [])
+        link_clip_to_possessions(self.db, clip)
+        self.assertEqual(self.linked_ids(clip), set())
+
+    def test_hydration_rechecks_overlap_and_bounds_of_stored_links(self):
+        source = self.make_source(duration_seconds=30)
+        clip = self.make_clip(source_upload_id=source.id)
+        valid = self.possession()
+        outside = self.possession(video_start_second=21, video_end_second=25)
+        after_boundary = self.possession(video_start_second=20, video_end_second=25)
+        before_boundary = self.possession(video_start_second=5, video_end_second=10)
+        reversed_range = self.possession(video_start_second=14, video_end_second=13)
+        negative = self.possession(video_start_second=-1, video_end_second=13)
+        for possession in (valid, outside, after_boundary, before_boundary, reversed_range, negative):
+            self.save(ClipPossessionLink(clip_id=clip.id, possession_id=possession.id))
+        hydrate_clip_stats(self.db, clip)
+        self.assertEqual([row["possession_id"] for row in clip.possession_context], [valid.id])
+        self.assertEqual(clip.stats_summary["total_possessions"], 1)
+
+
+class FilmRangeContractTest(unittest.TestCase):
+    def test_non_integer_or_missing_bounds_are_invalid(self):
+        for start, end in ((None, 10), (0, None), (True, 10), (0, False), (0.0, 10),
+                           (0, 10.0), ("0", 10), (0, float("inf")), (float("nan"), 10)):
+            with self.subTest(start=start, end=end):
+                self.assertFalse(valid_film_range(start, end))
+
+    def test_order_and_storage_limits_are_enforced(self):
+        for start, end in ((-1, 10), (10, 10), (20, 10), (0, MAX_FILM_SECOND + 1)):
+            with self.subTest(start=start, end=end):
+                self.assertFalse(valid_film_range(start, end))
+        self.assertTrue(valid_film_range(0, MAX_FILM_SECOND))
+
+    def test_known_duration_is_inclusive_and_unknown_does_not_block(self):
+        self.assertTrue(valid_film_range(0, 30, 30))
+        self.assertTrue(valid_film_range(29, 30, 30))
+        self.assertTrue(valid_film_range(0, 30))
+        self.assertFalse(valid_film_range(20, 31, 30))
+        self.assertFalse(valid_film_range(0, 1, 0))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,8 @@
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+from app.services.film_ranges import MAX_FILM_SECOND
 
 
 class FilmSegmentBase(BaseModel):
@@ -21,7 +23,7 @@ class FilmSegmentRead(FilmSegmentBase):
 
 
 class FilmSegmentCreate(BaseModel):
-    start_second: int
-    end_second: int
+    start_second: int = Field(strict=True, ge=0, le=MAX_FILM_SECOND)
+    end_second: int = Field(strict=True, ge=0, le=MAX_FILM_SECOND)
     label: str | None = None
     notes: str | None = None

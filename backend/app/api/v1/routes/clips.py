@@ -13,6 +13,7 @@ from app.schemas.clip import ClipRead
 from app.schemas.game_upload import PlaybackUrl
 from app.services import storage
 from app.services.clip_stats import get_clip_source, hydrate_clip_stats
+from app.services.film_ranges import valid_film_range
 
 router = APIRouter(prefix="/teams/{team_id}/clips", tags=["clips"])
 
@@ -151,7 +152,9 @@ def get_clip_playback_url(
     key = storage.key_from_storage_url(clip.storage_url)
     if clip.source_upload_id is not None:
         source = get_clip_source(db, clip)
-        if source is None:
+        if source is None or not valid_film_range(
+            clip.source_start_second, clip.source_end_second, source.duration_seconds,
+        ):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Clip video not found")
         key = storage.key_from_storage_url(source.proxy_url) or storage.key_from_storage_url(source.storage_url)
     if not key:

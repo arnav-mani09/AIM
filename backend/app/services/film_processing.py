@@ -15,6 +15,7 @@ from app.models.game_upload import GameUpload
 from app.schemas.worker_events import WorkerEventsResult
 from app.schemas.worker_processing import DetectionWorkerResult, ProxyWorkerResult
 from app.services import storage
+from app.services.film_ranges import valid_film_range
 from app.services.shot_events import load_events, validate_event_time
 
 
@@ -483,8 +484,7 @@ class FilmProcessingService:
                 if any(isinstance(value, (int, float)) and value < 0 for value in (raw_start, raw_end)):
                     raise ValueError("Model segment bounds cannot be negative")
                 start, end = int(raw_start), int(raw_end)
-                if (start < 0 or end <= start or end > 2 ** 31 - 1
-                        or (upload.duration_seconds is not None and end > upload.duration_seconds)):
+                if not valid_film_range(start, end, upload.duration_seconds):
                     raise ValueError("Model segment bounds are outside the film")
                 if any(segment.get(field) is not None and not isinstance(segment[field], str)
                        for field in ("label", "notes")):

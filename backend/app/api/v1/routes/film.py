@@ -50,6 +50,7 @@ from app.services.film_processing import FilmProcessingService
 from app.services.clip_stats import link_clip_to_possessions, hydrate_clip_stats
 from app.services.game_matching import find_game_for_upload
 from app.services.film_import import check_import_available, launch_import, refresh_import
+from app.services.film_ranges import valid_film_range
 
 
 class FilmRoute(APIRoute):
@@ -562,9 +563,11 @@ def create_segment(
     current_user=Depends(deps.get_current_user),
     _membership=Depends(deps.require_team_membership),
 ):
-    _get_upload(db, team_id, upload_id)
+    upload = _get_upload(db, team_id, upload_id)
     if payload.end_second <= payload.start_second:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="End must be after start")
+    if not valid_film_range(payload.start_second, payload.end_second, upload.duration_seconds):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Segment must be within the film duration")
     segment = FilmSegment(
         upload_id=upload_id,
         start_second=payload.start_second,
@@ -596,6 +599,8 @@ def publish_segment_as_clip(
     )
     if not segment:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Segment not found")
+    if not valid_film_range(segment.start_second, segment.end_second, upload.duration_seconds):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Segment must be within the film duration")
     clip = Clip(
         team_id=team_id,
         title=segment.label or upload.title,
