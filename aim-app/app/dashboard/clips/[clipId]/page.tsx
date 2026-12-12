@@ -9,14 +9,21 @@ import { formatLocalDateTime } from "@/lib/dateTime";
 
 export default function ClipDetailPage() {
   const params = useParams<{ clipId: string }>();
-  const router = useRouter();
   const searchParams = useSearchParams();
   const teamId = searchParams.get("team");
   const clipId = Number(params.clipId);
+  return <ClipDetailContent key={`${teamId}:${clipId}`} teamId={teamId} clipId={clipId} />;
+}
+
+function ClipDetailContent({ teamId, clipId }: { teamId: string | null; clipId: number }) {
+  const router = useRouter();
   const [token, setToken] = useState<string | null>(null);
   const [clip, setClip] = useState<ClipRecord | null>(null);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [metadataAttempt, setMetadataAttempt] = useState(0);
+  const [playbackAttempt, setPlaybackAttempt] = useState(0);
+  const [videoLoading, setVideoLoading] = useState(true);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
@@ -35,19 +42,24 @@ export default function ClipDetailPage() {
 
   useEffect(() => {
     if (!token || !teamId) return;
+    let cancelled = false;
     fetchClip(token, Number(teamId), clipId)
       .then((data) => {
-        setClip(data);
-        setError(null);
+        if (!cancelled) {
+          setClip(data);
+          setError(null);
+        }
       })
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load clip"));
-  }, [token, teamId, clipId]);
+      .catch((err) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load clip");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, teamId, clipId, metadataAttempt]);
 
   useEffect(() => {
-    if (!token || !teamId) {
-      setVideoUrl(null);
-      return;
-    }
+    if (!token || !teamId) return;
     let cancelled = false;
     fetchClipPlaybackUrl(token, Number(teamId), clipId)
       .then(({ url }) => {
@@ -55,11 +67,14 @@ export default function ClipDetailPage() {
       })
       .catch(() => {
         if (!cancelled) setVideoUrl(null);
+      })
+      .finally(() => {
+        if (!cancelled) setVideoLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [token, teamId, clipId]);
+  }, [token, teamId, clipId, playbackAttempt]);
 
   const clipStart = clip?.source_start_second ?? 0;
   const clipEnd = clip?.source_end_second ?? null;
@@ -97,6 +112,19 @@ export default function ClipDetailPage() {
     }
   };
 
+  const handlePlay = () => {
+    const video = videoRef.current;
+    if (video && (video.currentTime < clipStart || (clipEnd != null && video.currentTime >= clipEnd))) {
+      video.currentTime = clipStart;
+    }
+  };
+
+  const retryPlayback = () => {
+    setVideoUrl(null);
+    setVideoLoading(true);
+    setPlaybackAttempt((attempt) => attempt + 1);
+  };
+
   if (!teamId) return null;
 
   return (
@@ -105,7 +133,15 @@ export default function ClipDetailPage() {
         ← Back to dashboard
       </Link>
       {error ? (
-        <p className="text-red-500">{error}</p>
+        <div role="alert" className="space-y-3">
+          <p className="text-red-500">{error}</p>
+          <button type="button" className="btn-secondary" onClick={() => {
+            setError(null);
+            setMetadataAttempt((attempt) => attempt + 1);
+          }}>
+            Retry clip
+          </button>
+        </div>
       ) : clip ? (
         <section className="section-card space-y-4">
           <div>
@@ -124,10 +160,20 @@ export default function ClipDetailPage() {
               onLoadedMetadata={handleLoaded}
               onLoadedData={handleLoaded}
               onTimeUpdate={handleTimeUpdate}
+              onPlay={handlePlay}
+              onError={() => {
+                setVideoUrl(null);
+                setVideoLoading(false);
+              }}
               className="w-full rounded-xl border border-stroke"
             />
+          ) : videoLoading ? (
+            <p role="status" className="text-sm text-subtext">Loading video…</p>
           ) : (
-            <p className="text-sm text-red-500">Video preview failed to load.</p>
+            <div role="alert" className="space-y-3">
+              <p className="text-sm text-red-500">Video preview failed to load.</p>
+              <button type="button" onClick={retryPlayback} className="btn-secondary">Retry video</button>
+            </div>
           )}
           {clip.notes && <p className="text-subtext">{clip.notes}</p>}
           <div className="grid gap-4 md:grid-cols-2">
