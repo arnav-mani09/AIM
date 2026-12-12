@@ -77,7 +77,8 @@ def main() -> None:
     print(f"{'class':8} {'cutoff':>6} {'recall':>7} {'precision':>9} {'target':>7}")
     for cls, name in names.items():
         best = None
-        for cutoff in np.arange(0.05, 0.96, 0.05):
+        for hundredths in range(5, 96, 5):
+            cutoff = hundredths / 100
             f, m, w = match(labels, preds, cls, cutoff)
             r = len(f) / max(1, len(f) + len(m))
             p = len(f) / max(1, len(f) + len(w))
