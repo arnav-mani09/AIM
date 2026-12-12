@@ -274,25 +274,49 @@ def predict_val(ckpt: Path, data: Path) -> dict:
     exp = get_exp("/tmp/aim_exp.py")
     model = exp.get_model()
     state = torch.load(ckpt, map_location="cpu", weights_only=False)
+    best_ap = state.get("best_ap")
+    if (isinstance(best_ap, bool) or not isinstance(best_ap, (int, float))
+            or not math.isfinite(best_ap) or not 0 <= best_ap <= 1):
+        raise ValueError("Training checkpoint best_ap must be a finite number between zero and one")
     model.load_state_dict(state["model"])
     model = model.cuda().eval()
     weights = ckpt.parent / "aim_yolox_m.pth"
-    torch.save({"model": state["model"], "num_classes": exp.num_classes, "input_size": INPUT_SIZE}, weights)
 
     coco = json.loads((data / "annotations" / "instances_val2017.json").read_text())
     transform, preds = ValTransform(legacy=False), []
     for im in coco["images"]:
         img = cv2.imread(str(data / "val2017" / im["file_name"]))
+        if (img is None or len(img.shape) != 3 or img.shape[2] != 3
+                or img.shape[:2] != (im["height"], im["width"])):
+            raise ValueError(f"Validation image cannot be decoded with its annotated dimensions: {im['id']}")
         ratio = min(INPUT_SIZE / img.shape[0], INPUT_SIZE / img.shape[1])
         tensor, _ = transform(img, None, (INPUT_SIZE, INPUT_SIZE))
         with torch.no_grad():
-            out = postprocess(model(torch.from_numpy(tensor).unsqueeze(0).float().cuda()),
-                              exp.num_classes, conf_thre=0.05, nms_thre=0.45)[0]
-        for x0, y0, x1, y1, obj, cls_conf, cls in ([] if out is None else out.cpu().tolist()):
+            outputs = postprocess(model(torch.from_numpy(tensor).unsqueeze(0).float().cuda()),
+                                  exp.num_classes, conf_thre=0.05, nms_thre=0.45)
+        if not isinstance(outputs, (list, tuple)) or len(outputs) != 1:
+            raise ValueError("Validation detector must return exactly one result per image")
+        out = outputs[0]
+        rows = [] if out is None else out.cpu().tolist()
+        if not isinstance(rows, (list, tuple)):
+            raise ValueError("Validation detector rows must be a sequence")
+        for row in rows:
+            if (not isinstance(row, (list, tuple)) or len(row) != 7
+                    or any(isinstance(value, bool) or not isinstance(value, (int, float))
+                           or not math.isfinite(value) for value in row)):
+                raise ValueError("Validation detector rows must contain seven finite numbers")
+            x0, y0, x1, y1, obj, cls_conf, cls = row
+            if (x1 <= x0 or y1 <= y0 or not 0 <= obj <= 1 or not 0 <= cls_conf <= 1
+                    or cls != int(cls) or not 0 <= cls < exp.num_classes):
+                raise ValueError("Validation detector geometry, confidence or class is invalid")
             x0, y0, x1, y1 = (v / ratio for v in (x0, y0, x1, y1))
+            box = [x0, y0, x1 - x0, y1 - y0]
+            if not all(math.isfinite(value) for value in box):
+                raise ValueError("Validation detector projected geometry is nonfinite")
             preds.append({"image_id": im["id"], "category_id": int(cls), "score": obj * cls_conf,
-                          "bbox": [x0, y0, x1 - x0, y1 - y0]})
-    return {"predictions": preds, "best_ap": float(state.get("best_ap") or 0)}
+                          "bbox": box})
+    torch.save({"model": state["model"], "num_classes": exp.num_classes, "input_size": INPUT_SIZE}, weights)
+    return {"predictions": preds, "best_ap": float(best_ap)}
 
 
 @app.local_entrypoint()

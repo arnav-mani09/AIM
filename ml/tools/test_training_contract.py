@@ -1,6 +1,7 @@
 """Offline training preflight regressions using only temporary synthetic inputs."""
 
 import ast
+from contextlib import ExitStack, nullcontext
 import copy
 import hashlib
 import importlib.util
@@ -60,6 +61,126 @@ class DatasetFixture(unittest.TestCase):
 
     def write_manifest(self, document):
         (self.dataset / "manifest.json").write_text(json.dumps(document))
+
+
+class PredictValidationIntegrityTests(DatasetFixture):
+    def setUp(self):
+        super().setUp()
+        self.stack = ExitStack()
+        self.addCleanup(self.stack.close)
+        self.torch = types.ModuleType("torch")
+        self.state = {"model": {"synthetic": "weights"}, "best_ap": 0.75}
+        self.torch.load = MagicMock(return_value=self.state)
+        self.torch.save = MagicMock()
+        self.torch.from_numpy = MagicMock()
+        self.torch.no_grad = MagicMock(side_effect=nullcontext)
+        self.cv2 = types.ModuleType("cv2")
+        self.cv2.imread = MagicMock(return_value=types.SimpleNamespace(shape=(80, 100, 3)))
+        self.model = MagicMock()
+        self.model.cuda.return_value = self.model
+        self.model.eval.return_value = self.model
+        self.exp = types.SimpleNamespace(num_classes=4, get_model=lambda: self.model)
+        augment = types.ModuleType("yolox.data.data_augment")
+        augment.ValTransform = MagicMock(return_value=MagicMock(return_value=("synthetic tensor", None)))
+        self.utils = types.ModuleType("yolox.utils")
+        self.detections = MagicMock()
+        self.detections.cpu.return_value.tolist.return_value = [[9.6, 19.2, 38.4, 57.6, 0.8, 0.5, 0]]
+        self.utils.postprocess = MagicMock(return_value=[self.detections])
+        exp_module = types.ModuleType("yolox.exp")
+        exp_module.get_exp = MagicMock(return_value=self.exp)
+        self.stack.enter_context(patch.dict(sys.modules, {
+            "torch": self.torch, "cv2": self.cv2, "yolox.data.data_augment": augment,
+            "yolox.utils": self.utils, "yolox.exp": exp_module}))
+        self.checkpoint = self.root / "run" / "best_ckpt.pth"
+
+    def predict(self):
+        return trainer.predict_val(self.checkpoint, self.dataset)
+
+    def test_valid_outputs_keep_scores_geometry_and_weights_contract(self):
+        result = self.predict()
+        self.assertEqual(result["best_ap"], 0.75)
+        self.assertEqual(result["predictions"][0]["category_id"], 0)
+        self.assertAlmostEqual(result["predictions"][0]["score"], 0.4)
+        for actual, expected in zip(result["predictions"][0]["bbox"], [1, 2, 3, 4]):
+            self.assertAlmostEqual(actual, expected)
+        self.torch.save.assert_called_once_with({"model": self.state["model"], "num_classes": 4,
+                                                "input_size": trainer.INPUT_SIZE},
+                                               self.checkpoint.parent / "aim_yolox_m.pth")
+
+    def test_validation_failure_does_not_publish_weights(self):
+        self.utils.postprocess.side_effect = RuntimeError("synthetic validation failure")
+        with self.assertRaisesRegex(RuntimeError, "synthetic validation failure"):
+            self.predict()
+        self.torch.save.assert_not_called()
+
+    def test_unreadable_or_mismatched_images_fail_before_model_execution(self):
+        for image in (None, types.SimpleNamespace(shape=(80, 99, 3)),
+                      types.SimpleNamespace(shape=(80, 100)), types.SimpleNamespace(shape=(80, 100, 4))):
+            with self.subTest(image=image):
+                self.cv2.imread.return_value = image
+                with self.assertRaises(ValueError):
+                    self.predict()
+                self.model.assert_not_called()
+                self.torch.save.assert_not_called()
+
+    def test_invalid_detection_rows_cannot_publish_predictions_or_weights(self):
+        original = [0, 0, 10, 10, 0.8, 0.5, 0]
+        invalid = [[0, 0], [*original, 1]]
+        for index, value in ((0, float("nan")), (1, float("inf")), (2, 0), (3, -1),
+                             (4, -0.1), (4, 1.1), (5, float("nan")), (5, 1.1),
+                             (6, 0.5), (6, -1), (6, 4), (6, True)):
+            row = original.copy()
+            row[index] = value
+            invalid.append(row)
+        for row in invalid:
+            with self.subTest(row=row):
+                self.detections.cpu.return_value.tolist.return_value = [row]
+                with self.assertRaises(ValueError):
+                    self.predict()
+                self.torch.save.assert_not_called()
+
+    def test_batch_cardinality_is_not_silently_truncated(self):
+        for batch in ([], [None, None]):
+            with self.subTest(batch=batch):
+                self.utils.postprocess.return_value = batch
+                with self.assertRaises(ValueError):
+                    self.predict()
+                self.torch.save.assert_not_called()
+
+    def test_late_image_failure_does_not_publish_partial_validation(self):
+        self.documents["val2017"]["images"].append({"id": 2, "file_name": "second.jpg", "width": 100, "height": 80})
+        self.save()
+        self.cv2.imread.side_effect = [types.SimpleNamespace(shape=(80, 100, 3)), None]
+        with self.assertRaises(ValueError):
+            self.predict()
+        self.assertEqual(self.model.call_count, 1)
+        self.torch.save.assert_not_called()
+
+    def test_nonsequence_detection_payload_is_rejected(self):
+        for rows in (None, 1, {"box": [0, 0, 10, 10]}):
+            with self.subTest(rows=rows):
+                self.detections.cpu.return_value.tolist.return_value = rows
+                with self.assertRaises(ValueError):
+                    self.predict()
+                self.torch.save.assert_not_called()
+
+    def test_missing_or_invalid_ap_is_not_reported_as_zero(self):
+        for value in (None, float("nan"), float("inf"), -0.1, 1.1, True, "0.5"):
+            with self.subTest(value=value):
+                self.state["best_ap"] = value
+                with self.assertRaises(ValueError):
+                    self.predict()
+                self.torch.save.assert_not_called()
+        del self.state["best_ap"]
+        with self.assertRaises(ValueError):
+            self.predict()
+        self.torch.save.assert_not_called()
+
+    def test_empty_predictions_and_zero_ap_remain_valid(self):
+        self.state["best_ap"] = 0.0
+        self.utils.postprocess.return_value = [None]
+        self.assertEqual(self.predict(), {"predictions": [], "best_ap": 0.0})
+        self.torch.save.assert_called_once()
 
 
 class FetchArtifactSafetyTests(DatasetFixture):
