@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from urllib.parse import urlencode
+from uuid import uuid4
 
 os.environ["DATABASE_URL"] = "sqlite://"
 os.environ["SENTRY_DSN"] = ""
@@ -24,6 +25,7 @@ from sqlalchemy.pool import StaticPool
 from app.api import deps
 from app.api.v1.routes import film
 from app.models import Base, GameUpload, Team, TeamMembership, User
+from app.models.film_upload_request import FilmUploadRequest
 from app.services import film_import, film_import_download as download
 
 
@@ -335,6 +337,144 @@ class ImportEndpointTest(unittest.TestCase):
         self.assertEqual(self.client.post(self.url, json=self.payload).status_code, 400)
         self.lookup.assert_not_called()
         self.assertEqual(self.db.query(GameUpload).count(), 0)
+
+    def test_committed_link_import_retries_replay_one_row_and_dispatch(self):
+        self.payload["client_request_id"] = str(uuid4())
+        first = self.client.post(self.url, json=self.payload)
+        second = self.client.post(self.url, json=self.payload)
+        self.assertEqual(first.status_code, 202, first.text)
+        self.assertEqual(second.status_code, 202, second.text)
+        self.assertEqual(first.json()["id"], second.json()["id"])
+        self.assertEqual(self.db.query(GameUpload).count(), 1)
+        self.assertEqual(self.db.query(FilmUploadRequest).count(), 1)
+        self.function.spawn.assert_called_once()
+        upload = self.db.query(GameUpload).one()
+        self.assertNotIn("SUPERSECRET", str(upload.events_info))
+        self.assertNotIn("SUPERSECRET", second.text)
+
+    def test_link_import_request_conflicts_fail_before_dispatch(self):
+        self.payload["client_request_id"] = str(uuid4())
+        self.assertEqual(self.client.post(self.url, json=self.payload).status_code, 202)
+        for changes in ({"title": "Other game"}, {"notes": "New note"}, {"valley_jersey": "navy"},
+                        {"opponent_jersey": "red"}, {"source_url": "https://cdn.example/other?token=PRIVATE"}):
+            with self.subTest(changes=changes):
+                response = self.client.post(self.url, json={**self.payload, **changes})
+                self.assertEqual(response.status_code, 409, response.text)
+                self.assertNotIn("PRIVATE", response.text)
+                self.assertNotIn("SUPERSECRET", response.text)
+        self.assertEqual(self.db.query(GameUpload).count(), 1)
+        self.function.spawn.assert_called_once()
+
+    def test_link_import_replay_returns_current_status_without_restart(self):
+        self.payload["client_request_id"] = str(uuid4())
+        first = self.client.post(self.url, json=self.payload)
+        upload = self.db.get(GameUpload, first.json()["id"])
+        for status in ("processing", "ready", "error"):
+            with self.subTest(status=status):
+                upload.status = status
+                upload.import_job_id = None
+                self.db.commit()
+                response = self.client.post(self.url, json=self.payload)
+                self.assertEqual(response.status_code, 202, response.text)
+                self.assertEqual(response.json()["id"], upload.id)
+                self.assertEqual(response.json()["status"], status)
+        self.function.spawn.assert_called_once()
+
+    def test_link_import_can_recover_committed_undispatched_intent(self):
+        self.payload["client_request_id"] = str(uuid4())
+        with patch.object(film, "launch_import"):
+            first = self.client.post(self.url, json=self.payload)
+        upload = self.db.get(GameUpload, first.json()["id"])
+        old_start = datetime.utcnow() - timedelta(days=1)
+        upload.import_started_at = old_start
+        self.db.commit()
+        second = self.client.post(self.url, json=self.payload)
+        self.assertEqual(second.status_code, 202, second.text)
+        self.assertEqual(second.json()["id"], upload.id)
+        self.assertEqual(self.db.query(GameUpload).count(), 1)
+        self.function.spawn.assert_called_once()
+        self.db.refresh(upload)
+        self.assertEqual(upload.import_job_id, "import-call")
+        self.assertGreater(upload.import_started_at, old_start)
+
+    def test_deleted_link_import_cannot_be_recreated_by_request_replay(self):
+        self.payload["client_request_id"] = str(uuid4())
+        first = self.client.post(self.url, json=self.payload)
+        with patch.object(film.storage, "delete_object"), patch.object(film.FilmProcessingService, "cancel_job"):
+            deleted = self.client.delete(self.url.removesuffix("import") + str(first.json()["id"]))
+        self.assertEqual(deleted.status_code, 204, deleted.text)
+        response = self.client.post(self.url, json=self.payload)
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(self.db.query(GameUpload).count(), 0)
+        self.assertIsNone(self.db.query(FilmUploadRequest).one().upload_id)
+        self.function.spawn.assert_called_once()
+
+    def test_distinct_link_intents_and_legacy_requests_remain_distinct(self):
+        responses = [self.client.post(self.url, json={**self.payload, "client_request_id": str(uuid4())})
+                     for _ in range(2)]
+        responses += [self.client.post(self.url, json=self.payload) for _ in range(2)]
+        self.assertTrue(all(response.status_code == 202 for response in responses))
+        self.assertEqual(len({response.json()["id"] for response in responses}), 4)
+        self.assertEqual(self.db.query(FilmUploadRequest).count(), 2)
+
+    def test_link_intent_is_scoped_to_user_and_team(self):
+        self.payload["client_request_id"] = str(uuid4())
+        first = self.client.post(self.url, json=self.payload)
+        other_team = Team(name="Other")
+        self.db.add(other_team)
+        self.db.flush()
+        self.db.add(TeamMembership(team_id=other_team.id, user_id=self.user.id, role="coach"))
+        self.db.commit()
+        second = self.client.post(f"/api/v1/teams/{other_team.id}/film/import", json=self.payload)
+        other_user = User(email="second-import@example.com", hashed_password="unused")
+        self.db.add(other_user)
+        self.db.flush()
+        self.db.add(TeamMembership(team_id=self.team.id, user_id=other_user.id, role="coach"))
+        self.db.commit()
+        self.app.dependency_overrides[deps.get_current_user] = lambda: other_user
+        third = self.client.post(self.url, json=self.payload)
+        self.assertTrue(all(response.status_code == 202 for response in (first, second, third)))
+        self.assertEqual(len({response.json()["id"] for response in (first, second, third)}), 3)
+        self.assertEqual(self.db.query(FilmUploadRequest).count(), 3)
+
+    def test_link_request_key_cannot_be_reused_for_multipart_upload(self):
+        self.payload["client_request_id"] = str(uuid4())
+        self.assertEqual(self.client.post(self.url, json=self.payload).status_code, 202)
+        with patch.object(film.storage, "create_multipart_upload") as create:
+            response = self.client.post(self.url.removesuffix("import") + "uploads", json={
+                "client_request_id": self.payload["client_request_id"], "title": "Game",
+                "filename": "game.mp4", "content_type": "video/mp4", "size_bytes": 100})
+        self.assertEqual(response.status_code, 409, response.text)
+        create.assert_not_called()
+
+    def test_invalid_link_request_id_is_sanitized(self):
+        response = self.client.post(self.url, json={**self.payload, "client_request_id": "invalid"})
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertNotIn("SUPERSECRET", response.text)
+        self.function.spawn.assert_not_called()
+
+    def test_normalized_hudl_target_preserves_link_request_identity(self):
+        self.settings.film_import_allowed_hosts = "vtemp.hudl.com"
+        self.payload["client_request_id"] = str(uuid4())
+        self.payload["source_url"] = HudlDownloadLinkTest.wrapper + "?" + urlencode({"forward": HudlDownloadLinkTest.target})
+        first = self.client.post(self.url, json=self.payload)
+        second = self.client.post(self.url, json={**self.payload, "source_url": HudlDownloadLinkTest.target})
+        self.assertEqual(first.status_code, 202, first.text)
+        self.assertEqual(second.status_code, 202, second.text)
+        self.assertEqual(first.json()["id"], second.json()["id"])
+        self.function.spawn.assert_called_once()
+
+    def test_multipart_request_key_cannot_be_reused_for_link_import(self):
+        self.payload["client_request_id"] = str(uuid4())
+        with patch.object(film.storage, "create_multipart_upload", return_value="multipart"):
+            first = self.client.post(self.url.removesuffix("import") + "uploads", json={
+                "client_request_id": self.payload["client_request_id"], "title": "Game",
+                "filename": "game.mp4", "content_type": "video/mp4", "size_bytes": 100})
+        self.assertEqual(first.status_code, 201, first.text)
+        response = self.client.post(self.url, json=self.payload)
+        self.assertEqual(response.status_code, 409, response.text)
+        self.lookup.assert_not_called()
+        self.assertEqual(self.db.query(GameUpload).count(), 1)
 
     def test_hudl_wrapper_dispatches_only_normalized_private_target(self):
         self.settings.film_import_allowed_hosts = "vtemp.hudl.com"

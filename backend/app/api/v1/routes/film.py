@@ -204,6 +204,23 @@ def import_film(
     from datetime import datetime
 
     source_url = check_import_available(payload.source_url.get_secret_value())
+    request_info = None
+    if payload.client_request_id is not None:
+        request_info = {
+            "id": str(payload.client_request_id),
+            "sha256": hashlib.sha256(json.dumps(
+                {"kind": "link_import", "source_url": source_url,
+                 **payload.model_dump(mode="json", exclude={"client_request_id", "source_url"})},
+                sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+            ).encode("utf-8")).hexdigest(),
+        }
+        film_upload_requests.lock_team(db, team_id)
+        existing = film_upload_requests.replay(db, team_id, current_user.id, request_info)
+        if existing is not None:
+            if existing.status == "importing" and existing.import_job_id is None:
+                db.commit()
+                launch_import(db, existing, source_url)
+            return existing
     game = find_game_for_upload(db, payload.title, payload.notes, team_id=team_id)
     upload = GameUpload(
         team_id=team_id, uploaded_by_id=current_user.id, title=payload.title,
@@ -211,8 +228,12 @@ def import_film(
         notes=payload.notes, valley_jersey=payload.valley_jersey, opponent_jersey=payload.opponent_jersey,
         storage_url=storage.to_storage_url(f"teams/{team_id}/film/{uuid4().hex}.mp4"),
         status="importing", import_started_at=datetime.utcnow(),
+        events_info={"film_upload_request": request_info} if request_info is not None else None,
     )
     db.add(upload)
+    if request_info is not None:
+        db.flush()
+        film_upload_requests.bind(db, upload, request_info)
     db.commit()
     db.refresh(upload)
     launch_import(db, upload, source_url)

@@ -46,6 +46,7 @@ class FilmUploadStart(BaseModel):
 
 
 class FilmImportStart(BaseModel):
+  client_request_id: UUID | None = None
   title: str = Field(min_length=1, max_length=200)
   source_url: SecretStr
   notes: str | None = None

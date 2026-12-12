@@ -48,6 +48,7 @@ def launch_import(db: Session, upload: GameUpload, source_url: str) -> None:
                 "FILM_IMPORT_ALLOWED_HOSTS": settings.film_import_allowed_hosts,
             }),
         ], retries=0)
+        upload.import_started_at = datetime.utcnow()
         call = function.spawn(storage.key_from_storage_url(upload.storage_url))
         upload.import_job_id = call.object_id
         db.commit()
