@@ -434,46 +434,64 @@ def compare(attrs, game_id):
     return report
 
 
-def crops(attrs, video: Path, out: Path, n=20, seed=0):
+def crops(attrs, video: Path, out: Path, n=20, seed=0, *, frame_size):
     """Zoomed crops of random named attributions: the shooter box 2.5x, label on top."""
     import cv2
     import numpy as np
 
-    random.seed(seed)
+    if (not isinstance(frame_size, (list, tuple)) or len(frame_size) != 2
+            or any(type(dimension) is not int or dimension <= 0 for dimension in frame_size)):
+        raise ValueError("Tracks frame_size must contain positive integer width and height")
+    frame_size = tuple(frame_size)
     named = [a for a in attrs if a["player"] and a["box"]]
-    pick = sorted(random.sample(named, min(n, len(named))), key=lambda a: a["t"])
+    pick = sorted(random.Random(seed).sample(named, min(n, len(named))), key=lambda a: a["t"])
+    if not pick:
+        return []
     cap = cv2.VideoCapture(str(video))
     tiles = []
-    for i, a in enumerate(pick):
-        cap.set(cv2.CAP_PROP_POS_MSEC, a["box_t"] * 1000)
-        ok, img = cap.read()
-        if not ok:
-            continue
-        x0, y0, x1, y1 = a["box"]
-        w, h = x1 - x0, y1 - y0
-        cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
-        half = int(max(w, h) * 0.9)
-        crop = img[max(0, cy - half):cy + half, max(0, cx - half):cx + half].copy()
-        if crop.size == 0:
-            continue
-        crop = cv2.resize(crop, (300, 300))
-        bx0 = int((x0 - max(0, cx - half)) * 300 / max(1, 2 * half))
-        by0 = int((y0 - max(0, cy - half)) * 300 / max(1, 2 * half))
-        bx1 = int((x1 - max(0, cx - half)) * 300 / max(1, 2 * half))
-        by1 = int((y1 - max(0, cy - half)) * 300 / max(1, 2 * half))
-        cv2.rectangle(crop, (bx0, by0), (bx1, by1), (0, 255, 255), 1)
-        m, s = divmod(int(a["t"]), 60)
-        label = f"{i} {a['team'][:3]} #{a['player']} {a['kind']} {m}:{s:02d}"
-        cv2.rectangle(crop, (0, 0), (300, 26), (0, 0, 0), -1)
-        cv2.putText(crop, label, (4, 19), 0, 0.55, (255, 255, 255), 1)
-        cv2.putText(crop, a["step"][:24], (4, 292), 0, 0.45, (0, 255, 0), 1)
-        tiles.append(crop)
+    rendered = []
+    try:
+        for a in pick:
+            if not cap.set(cv2.CAP_PROP_POS_MSEC, a["box_t"] * 1000):
+                continue
+            ok, img = cap.read()
+            if not ok:
+                continue
+            if (img.shape[1], img.shape[0]) != frame_size:
+                img = cv2.resize(img, frame_size, interpolation=cv2.INTER_LINEAR)
+            x0, y0, x1, y1 = a["box"]
+            w, h = x1 - x0, y1 - y0
+            if w <= 0 or h <= 0:
+                continue
+            cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+            half = int(max(w, h) * 0.9)
+            left, right = (min(img.shape[1], max(0, int(value))) for value in (cx - half, cx + half))
+            top, bottom = (min(img.shape[0], max(0, int(value))) for value in (cy - half, cy + half))
+            crop = img[top:bottom, left:right].copy()
+            if crop.size == 0:
+                continue
+            crop = cv2.resize(crop, (300, 300))
+            bx0 = int((x0 - left) * 300 / (right - left))
+            by0 = int((y0 - top) * 300 / (bottom - top))
+            bx1 = int((x1 - left) * 300 / (right - left))
+            by1 = int((y1 - top) * 300 / (bottom - top))
+            cv2.rectangle(crop, (bx0, by0), (bx1, by1), (0, 255, 255), 1)
+            m, s = divmod(int(a["t"]), 60)
+            label = f"{len(rendered)} {a['team'][:3]} #{a['player']} {a['kind']} {m}:{s:02d}"
+            cv2.rectangle(crop, (0, 0), (300, 26), (0, 0, 0), -1)
+            cv2.putText(crop, label, (4, 19), 0, 0.55, (255, 255, 255), 1)
+            cv2.putText(crop, a["step"][:24], (4, 292), 0, 0.45, (0, 255, 0), 1)
+            tiles.append(crop)
+            rendered.append(a)
+    finally:
+        cap.release()
     if not tiles:
-        return pick
+        return []
     tiles += [np.zeros_like(tiles[0])] * (-len(tiles) % 5)
     rows = [np.hstack(tiles[i:i + 5]) for i in range(0, len(tiles), 5)]
-    cv2.imwrite(str(out), np.vstack(rows), [cv2.IMWRITE_JPEG_QUALITY, 88])
-    return pick
+    if not cv2.imwrite(str(out), np.vstack(rows), [cv2.IMWRITE_JPEG_QUALITY, 88]):
+        raise OSError(f"Could not write player crop sheet: {out}")
+    return rendered
 
 
 def main():
@@ -504,10 +522,14 @@ def main():
         print(json.dumps(rep, indent=1))
         if args.video:
             sheet = args.tracks.with_name(stem + ".player_check.jpg")
-            pick = crops(attrs, args.video, sheet)
+            frame_size = json.loads(args.tracks.read_text()).get("frame_size")
+            pick = crops(attrs, args.video, sheet, frame_size=frame_size)
             for i, a in enumerate(pick):
                 print(f"  check {i}: t={a['t']} {a['team']} #{a['player']} {a['kind']} via {a['step']} conf {a['confidence']}")
-            print("wrote", sheet)
+            if pick:
+                print("wrote", sheet)
+            else:
+                print("No player crops rendered; no sheet written")
 
 
 if __name__ == "__main__":
