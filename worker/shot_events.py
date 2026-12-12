@@ -112,7 +112,13 @@ def group_names(doc: dict, valley_jersey: str | None, opponent_jersey: str | Non
     import numpy as np
 
     centers = doc.get("group_centers_lab")
-    if not centers or valley_jersey not in JERSEY_BGR or opponent_jersey not in JERSEY_BGR:
+    if centers is None or (isinstance(centers, (list, tuple)) and len(centers) == 0):
+        return {0: "Valley", 1: "Opponent"}, True
+    if (not isinstance(centers, (list, tuple)) or len(centers) != 2
+            or any(not isinstance(center, (list, tuple)) or len(center) != 3
+                   or not all(_finite_number(value) for value in center) for center in centers)):
+        raise ValueError("Tracker color centers must contain two finite Lab triplets")
+    if valley_jersey not in JERSEY_BGR or opponent_jersey not in JERSEY_BGR:
         return {0: "Valley", 1: "Opponent"}, True
 
     def feat(v):  # brightness counts for half, as in track_teams.feature
@@ -120,8 +126,11 @@ def group_names(doc: dict, valley_jersey: str | None, opponent_jersey: str | Non
 
     c0, c1 = (feat(c) for c in centers)
     v, o = feat(_lab(JERSEY_BGR[valley_jersey])), feat(_lab(JERSEY_BGR[opponent_jersey]))
-    keep_cost = np.linalg.norm(c0 - v) + np.linalg.norm(c1 - o)
-    swap_cost = np.linalg.norm(c0 - o) + np.linalg.norm(c1 - v)
+    with np.errstate(over="ignore", invalid="ignore"):
+        keep_cost = np.linalg.norm(c0 - v) + np.linalg.norm(c1 - o)
+        swap_cost = np.linalg.norm(c0 - o) + np.linalg.norm(c1 - v)
+    if not math.isfinite(keep_cost) or not math.isfinite(swap_cost):
+        raise ValueError("Tracker color reference distances must be finite")
     keep = keep_cost <= swap_cost
     return ({0: "Valley", 1: "Opponent"} if keep else {0: "Opponent", 1: "Valley"}), bool(keep_cost == swap_cost)
 

@@ -15,6 +15,50 @@ import shot_events  # noqa: E402
 
 
 class GroupNameEvidenceTest(unittest.TestCase):
+    def test_nonfinite_and_non_numeric_centers_cannot_name_teams(self):
+        for group in range(2):
+            for channel in range(3):
+                for value in (float("nan"), float("inf"), -float("inf"), True, "128", None):
+                    centers = [[180, 128, 128], [100, 140, 110]]
+                    centers[group][channel] = value
+                    with self.subTest(group=group, channel=channel, value=value), self.assertRaises(ValueError):
+                        shot_events.group_names({"group_centers_lab": centers}, "white", "navy")
+
+    def test_malformed_center_shapes_are_rejected(self):
+        for centers in ({}, "invalid", [1, 2], [[180, 128, 128]],
+                        [[180, 128, 128]] * 3, [[180, 128], [100, 140]],
+                        [[180, 128, 128, 1], [100, 140, 110, 1]]):
+            with self.subTest(centers=centers), self.assertRaises(ValueError):
+                shot_events.group_names({"group_centers_lab": centers}, "white", "navy")
+
+    def test_invalid_centers_are_rejected_even_without_named_jerseys(self):
+        with self.assertRaises(ValueError):
+            shot_events.group_names({"group_centers_lab": [[float("nan"), 128, 128], [100, 140, 110]]}, None, None)
+
+    def test_missing_color_evidence_retains_existing_guessed_mapping(self):
+        for document in ({}, {"group_centers_lab": None}, {"group_centers_lab": []}):
+            with self.subTest(document=document):
+                self.assertEqual(shot_events.group_names(document, "white", "navy"),
+                                 ({0: "Valley", 1: "Opponent"}, True))
+
+    def test_distance_overflow_is_rejected(self):
+        with self.assertRaises(ValueError):
+            shot_events.group_names({"group_centers_lab": [[1e308, 1e308, 1e308], [0, 0, 0]]}, "white", "navy")
+
+    def test_finite_opencv_boundary_roundoff_remains_compatible(self):
+        document = {"group_centers_lab": [[255.00001525878906] * 3, [0, 0, 0]]}
+        self.assertEqual(shot_events.group_names(document, "white", "navy"),
+                         ({0: "Valley", 1: "Opponent"}, False))
+
+    def test_invalid_color_metadata_cannot_reach_shot_classification(self):
+        document = {"frames": [[10, []]], "group_centers_lab": [[float("nan"), 128, 128], [100, 140, 110]]}
+        with patch.object(shot_events.game_window, "find_window", return_value={"found": False}), \
+                patch.object(shot_events.shot_rules, "find_shots", return_value=[]), \
+                patch.object(shot_events.shot_split, "split") as split:
+            with self.assertRaises(ValueError):
+                shot_events.build_events(document, "white", "navy", possession=False)
+        split.assert_not_called()
+
     def test_identical_centers_keep_mapping_explicitly_guessed(self):
         document = {"group_centers_lab": [[180, 128, 128], [180, 128, 128]]}
         self.assertEqual(shot_events.group_names(document, "light blue", "white"),
