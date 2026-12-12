@@ -62,6 +62,69 @@ class DatasetFixture(unittest.TestCase):
         (self.dataset / "manifest.json").write_text(json.dumps(document))
 
 
+class FetchArtifactSafetyTests(DatasetFixture):
+    files = ("aim_yolox_m.pth", "val_predictions.json", "train_log.txt", "summary.json")
+
+    def setUp(self):
+        super().setUp()
+        self.output = self.root / "runs" / "safe-run"
+        self.output.mkdir(parents=True)
+        self.original = {name: f"existing {name}".encode() for name in self.files}
+        for name, contents in self.original.items():
+            (self.output / name).write_bytes(contents)
+        self.remote = {"aim_yolox_m.pth": b"synthetic new weights", "val_predictions.json": b"[]",
+                       "train_log.txt": b"synthetic log", "summary.json": b'{"best_ap": 0.75}'}
+
+    def fetch(self, reader):
+        with patch.object(trainer, "ML", self.root), patch.object(trainer, "volume") as volume:
+            volume.read_file.side_effect = reader
+            trainer.fetch("safe-run")
+
+    def assert_originals_preserved(self):
+        self.assertEqual({name: (self.output / name).read_bytes() for name in self.files}, self.original)
+        self.assertEqual(sorted(path.name for path in self.output.parent.iterdir()), ["safe-run"])
+
+    def test_interrupted_weight_stream_preserves_previous_checkpoint(self):
+        def interrupted(path):
+            yield b"partial checkpoint"
+            raise OSError("synthetic interrupted download")
+
+        with self.assertRaisesRegex(OSError, "synthetic interrupted download"):
+            self.fetch(interrupted)
+        self.assert_originals_preserved()
+
+    def test_later_download_failure_preserves_entire_previous_run(self):
+        def read(path):
+            name = Path(path).name
+            if name == "summary.json":
+                raise OSError("synthetic unavailable summary")
+            yield self.remote[name]
+
+        with self.assertRaisesRegex(OSError, "synthetic unavailable summary"):
+            self.fetch(read)
+        self.assert_originals_preserved()
+
+    def test_invalid_summary_preserves_previous_run(self):
+        for summary in (b"invalid json", b"{}"):
+            with self.subTest(summary=summary):
+                self.remote["summary.json"] = summary
+                with self.assertRaises((json.JSONDecodeError, KeyError)):
+                    self.fetch(lambda path: iter([self.remote[Path(path).name]]))
+                self.assert_originals_preserved()
+
+    def test_successful_fetch_publishes_complete_chunked_files(self):
+        def read(path):
+            contents = self.remote[Path(path).name]
+            yield contents[:3]
+            yield contents[3:]
+
+        with patch("builtins.print") as print_output:
+            self.fetch(read)
+        self.assertEqual({name: (self.output / name).read_bytes() for name in self.files}, self.remote)
+        self.assertEqual(sorted(path.name for path in self.output.parent.iterdir()), ["safe-run"])
+        self.assertIn("0.75", print_output.call_args_list[0].args[0])
+
+
 class RunArgumentSafetyTests(DatasetFixture):
     invalid_names = ("", ".", "..", "../dataset", "/tmp/run", "nested/run", "nested\\run",
                      'run"\nraise RuntimeError("injected")\n#', "run\n", "a" * 101, None, 12)

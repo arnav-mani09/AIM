@@ -347,10 +347,15 @@ def fetch(name: str) -> None:
     validate_run_name(name)
     out = ML / "runs" / name
     out.mkdir(parents=True, exist_ok=True)
-    for file in ("aim_yolox_m.pth", "val_predictions.json", "train_log.txt", "summary.json"):
-        with open(out / file, "wb") as f:
-            for chunk in volume.read_file(f"runs/{name}/{file}"):
-                f.write(chunk)
-    best_ap = json.loads((out / "summary.json").read_text())["best_ap"]
+    files = ("aim_yolox_m.pth", "val_predictions.json", "train_log.txt", "summary.json")
+    with TemporaryDirectory(prefix=".fetch-", dir=out.parent) as temporary:
+        staging = Path(temporary)
+        for file in files:
+            with open(staging / file, "wb") as destination:
+                for chunk in volume.read_file(f"runs/{name}/{file}"):
+                    destination.write(chunk)
+        best_ap = json.loads((staging / "summary.json").read_text())["best_ap"]
+        for file in files:
+            (staging / file).replace(out / file)
     print(f"best COCO AP (0.5:0.95) on the test frames: {best_ap}")
     print(f"saved to {out}. Next: ml/.venv/bin/python ml/tools/detector_report.py {name}")
