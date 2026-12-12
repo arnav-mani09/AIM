@@ -106,5 +106,7 @@ def refresh_import(db: Session, upload_id: int) -> None:
 
 
 def refresh_pending_imports(db: Session) -> None:
-    for (upload_id,) in db.query(GameUpload.id).filter(GameUpload.status == "importing").all():
-        refresh_import(db, upload_id)
+    from app.services.film_processing import _run_pending_jobs
+
+    pending = db.query(GameUpload.id).filter(GameUpload.status == "importing").all()
+    _run_pending_jobs(db, pending, lambda upload_id: refresh_import(db, upload_id), "Import collection poll")

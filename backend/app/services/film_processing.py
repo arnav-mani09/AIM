@@ -1,7 +1,7 @@
 import math
 import subprocess
 from datetime import datetime, timedelta
-from typing import List
+from typing import Callable, Iterable, List
 
 import httpx
 import modal
@@ -35,6 +35,16 @@ def _report_failure(operation: str, exc: Exception, upload_id: int | None = None
         message += f" for upload {upload_id}"
     print(message)
     sentry_sdk.capture_message(message, level="error")
+
+
+def _run_pending_jobs(db: Session, upload_ids: Iterable[tuple[int]], callback: Callable[[int], None],
+                      operation: str) -> None:
+    for (upload_id,) in upload_ids:
+        try:
+            callback(upload_id)
+        except Exception as exc:
+            db.rollback()
+            _report_failure(operation, exc, upload_id)
 
 
 class FilmProcessingService:
@@ -362,31 +372,27 @@ class FilmProcessingService:
             )
             .all()
         )
-        for (upload_id,) in undispatched:
-            self.start(upload_id)
+        _run_pending_jobs(self.db, undispatched, self.start, "Proxy dispatch poll")
         refresh_pending_imports(self.db)
         pending = (
             self.db.query(GameUpload.id)
             .filter(GameUpload.status == "processing", GameUpload.processing_job_id.isnot(None))
             .all()
         )
-        for (upload_id,) in pending:
-            self.refresh(upload_id)
+        _run_pending_jobs(self.db, pending, self.refresh, "Proxy collection poll")
         waiting_detection = (
             self.db.query(GameUpload.id)
             .filter(GameUpload.status == "ready", GameUpload.detection_status == "pending",
                     GameUpload.detection_job_id.is_(None), GameUpload.storage_upload_id.is_(None))
             .all()
         )
-        for (upload_id,) in waiting_detection:
-            self.start_detection(upload_id)
+        _run_pending_jobs(self.db, waiting_detection, self.start_detection, "Detection dispatch poll")
         detecting = (
             self.db.query(GameUpload.id)
             .filter(GameUpload.detection_status == "running", GameUpload.detection_job_id.isnot(None))
             .all()
         )
-        for (upload_id,) in detecting:
-            self.refresh_detection(upload_id)
+        _run_pending_jobs(self.db, detecting, self.refresh_detection, "Detection collection poll")
         waiting_events = (
             self.db.query(GameUpload.id)
             .filter(GameUpload.status == "ready", GameUpload.detection_status == "done",
@@ -394,15 +400,13 @@ class FilmProcessingService:
                     GameUpload.events_job_id.is_(None))
             .all()
         )
-        for (upload_id,) in waiting_events:
-            self.start_events(upload_id)
+        _run_pending_jobs(self.db, waiting_events, self.start_events, "Event dispatch poll")
         drafting = (
             self.db.query(GameUpload.id)
             .filter(GameUpload.events_status == "running", GameUpload.events_job_id.isnot(None))
             .all()
         )
-        for (upload_id,) in drafting:
-            self.refresh_events(upload_id)
+        _run_pending_jobs(self.db, drafting, self.refresh_events, "Event collection poll")
 
     def process_without_worker(self, upload_id: int) -> None:
         """Fallback when the worker can't run: duration via ffprobe, no proxy."""
