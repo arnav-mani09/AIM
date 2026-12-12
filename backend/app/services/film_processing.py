@@ -469,24 +469,31 @@ class FilmProcessingService:
             )
             response.raise_for_status()
             data = response.json()
-        except (httpx.HTTPError, ValueError) as exc:
+            if not isinstance(data, dict) or not isinstance(data.get("segments", []), list):
+                raise ValueError("Model segment response must contain a segment list")
+            normalized = []
+            for segment in data.get("segments", []):
+                if not isinstance(segment, dict):
+                    raise ValueError("Model segments must be objects")
+                raw_start = segment.get("start_second", segment.get("start"))
+                raw_end = segment.get("end_second", segment.get("end"))
+                if any(isinstance(value, bool) or not isinstance(value, (int, float, str))
+                       for value in (raw_start, raw_end)):
+                    raise ValueError("Model segment bounds must be numeric")
+                if any(isinstance(value, (int, float)) and value < 0 for value in (raw_start, raw_end)):
+                    raise ValueError("Model segment bounds cannot be negative")
+                start, end = int(raw_start), int(raw_end)
+                if (start < 0 or end <= start or end > 2 ** 31 - 1
+                        or (upload.duration_seconds is not None and end > upload.duration_seconds)):
+                    raise ValueError("Model segment bounds are outside the film")
+                if any(segment.get(field) is not None and not isinstance(segment[field], str)
+                       for field in ("label", "notes")):
+                    raise ValueError("Model segment metadata must be text")
+                normalized.append({"start": start, "end": end, "label": segment.get("label"),
+                                   "notes": segment.get("notes")})
+        except (httpx.HTTPError, ValueError, TypeError, OverflowError) as exc:
             _report_failure("Model gateway", exc, upload.id)
             return []
-        segments = data.get("segments", [])
-        normalized = []
-        for segment in segments:
-            start = int(segment.get("start_second", segment.get("start", 0)))
-            end = int(segment.get("end_second", segment.get("end", 0)))
-            if end <= start:
-                continue
-            normalized.append(
-                {
-                    "start": start,
-                    "end": end,
-                    "label": segment.get("label"),
-                    "notes": segment.get("notes"),
-                }
-            )
         return normalized
 
     def _probe_duration(self, storage_url: str) -> float | None:
