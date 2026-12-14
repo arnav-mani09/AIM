@@ -18,7 +18,7 @@ from unittest.mock import Mock, patch
 def worker_functions():
     path = Path(__file__).with_name("film_worker.py")
     tree = ast.parse(path.read_text(), filename=str(path))
-    names = {"_probe", "_make_proxy", "_detect_players"}
+    names = {"_probe", "_run", "_make_proxy", "_detect_players"}
     nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
     namespace = dict(Path=Path, json=json, math=math, os=os, subprocess=subprocess,
                      tempfile=tempfile, time=time, PROXY_HEIGHT=720, KEYFRAME_INTERVAL=60,

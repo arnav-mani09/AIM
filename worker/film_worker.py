@@ -198,14 +198,28 @@ def _make_proxy(source_key: str) -> dict:
             "-g", str(KEYFRAME_INTERVAL), *audio, "-movflags", "+faststart", str(proxy),
         ])
         encoded = time.monotonic()
-        _run([
-            "ffmpeg", "-v", "error", "-y", "-ss", str(min(info["duration"] * 0.1, 60)), "-i", str(proxy),
-            "-frames:v", "1", "-vf", "scale=640:-2", "-q:v", "4", str(thumb),
-        ])
+        if not proxy.is_file() or proxy.stat().st_size == 0:
+            raise RuntimeError("Film proxy encoding produced no output")
+        proxy_bytes = proxy.stat().st_size
+        thumbnail_ready = False
+        try:
+            _run([
+                "ffmpeg", "-v", "error", "-y", "-ss", str(min(info["duration"] * 0.1, 60)), "-i", str(proxy),
+                "-frames:v", "1", "-vf", "scale=640:-2", "-q:v", "4", str(thumb),
+            ])
+            thumbnail_ready = thumb.is_file() and thumb.stat().st_size > 0
+        except RuntimeError:
+            pass
+        if not thumbnail_ready:
+            _run([
+                "ffmpeg", "-v", "error", "-y", "-i", str(proxy),
+                "-frames:v", "1", "-vf", "scale=640:-2", "-q:v", "4", str(thumb),
+            ])
+        if not thumb.is_file() or thumb.stat().st_size == 0:
+            raise RuntimeError("Film thumbnail encoding produced no output")
 
         r2.upload_file(str(proxy), bucket, proxy_key, ExtraArgs={"ContentType": "video/mp4"})
         r2.upload_file(str(thumb), bucket, thumbnail_key, ExtraArgs={"ContentType": "image/jpeg"})
-        proxy_bytes = proxy.stat().st_size
 
     return {
         "duration_seconds": info["duration"],
