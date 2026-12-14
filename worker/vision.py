@@ -201,6 +201,9 @@ def detect_and_track(path: Path, info: dict, weights: Path, model_version: str, 
             predictions = predictions.float()
             if not torch.isfinite(predictions).all().item():
                 raise RuntimeError("Invalid raw detector predictions: nonfinite values")
+            probabilities = predictions[:, :, 4:]
+            if not ((probabilities >= 0) & (probabilities <= 1)).all().item():
+                raise RuntimeError("Invalid raw detector predictions: probabilities outside [0, 1]")
             outputs = postprocess(predictions, num_classes, conf_thre=min_cut, nms_thre=0.45)
         if len(outputs) != len(pending):
             raise RuntimeError(f"Invalid detector batch: expected {len(pending)} outputs, got {len(outputs)}")

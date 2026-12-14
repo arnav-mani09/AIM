@@ -48,8 +48,29 @@ empty observations, timestamps and partial final batches.
 
 Existing row/timestamp test fixtures now provide shape-correct synthetic raw
 tensors instead of opaque mock objects. Their postprocessed-output assertions
-remain unchanged. The full ML/worker suite passes 715 tests with network denied.
+remain unchanged. At that checkpoint, the full ML/worker suite passed 715 tests
+with network denied.
 
 No game film, model loading, training, remote storage or paid calls are used.
 CUDA behavior and synchronization overhead remain unmeasured; this is an input
 integrity fix, not a latency or basketball-accuracy improvement claim.
+
+## Probability-range follow-up
+
+The installed YOLOX evaluation head applies sigmoid to objectness and each
+class score. These fields are probabilities in `[0, 1]`, not raw logits and not
+a distribution that must sum to one. Finite out-of-range values can also vanish
+under confidence filtering or hide in a nonwinning class, so the worker now
+validates every raw probability before postprocessing too.
+
+Three additional methods demonstrate 13 failing assertions before this guard:
+ten below-cutoff objectness/class range violations and three invalid nonwinning
+classes behind valid maximum scores. Actual CPU postprocessing previously
+discarded or accepted these without exposing the invalid fields. The endpoint
+control verifies zero and one remain valid and that an accepted box still has
+its unchanged score and coordinates. No confidence cutoff is raised or lowered.
+
+All 59 focused detector/timebase/publication tests and the full 725-test ML/worker
+suite pass after the follow-up, with network denied. CUDA cost and real-model
+violation frequency remain unmeasured. No model weights, frozen data or basketball
+rules changed, and no real inference ran.

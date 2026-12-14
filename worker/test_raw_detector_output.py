@@ -69,6 +69,34 @@ class RawDetectorOutputTest(unittest.TestCase):
             self.detect([predictions])
         self.postprocess.assert_not_called()
 
+    def test_invalid_raw_probabilities_cannot_hide_below_cutoff(self):
+        for column in range(4, 9):
+            for value in (-0.1, 1.1):
+                with self.subTest(column=column, value=value):
+                    predictions = self.raw()
+                    predictions[0, 0, column] = value
+                    self.assertEqual(actual_postprocess(predictions.clone(), 4, 0.1, 0.45), [None, None])
+                    with self.assertRaisesRegex(RuntimeError, "raw detector"):
+                        self.detect([predictions])
+                    self.postprocess.assert_not_called()
+
+    def test_invalid_unselected_class_probability_cannot_hide_behind_valid_maximum(self):
+        for column in (6, 7, 8):
+            with self.subTest(column=column):
+                predictions = self.raw()
+                predictions[0, 0, 4:6] = 0.9
+                predictions[0, 0, column] = -0.1
+                self.assertIsNotNone(actual_postprocess(predictions.clone(), 4, 0.1, 0.45)[0])
+                with self.assertRaisesRegex(RuntimeError, "raw detector"):
+                    self.detect([predictions])
+                self.postprocess.assert_not_called()
+
+    def test_probability_endpoints_remain_valid_without_changing_cutoffs(self):
+        predictions = self.raw()
+        predictions[0, 0, 4:6] = 1.0
+        document = self.detect([predictions])
+        self.assertEqual(document["frames"], [[0.0, [[0, 8.0, 8.0, 12.0, 12.0, 1.0, -1]]], [0.1, []]])
+
     def test_finite_low_confidence_predictions_preserve_empty_observations(self):
         document = self.detect([self.raw()])
         self.assertEqual(document["frames"], [[0.0, []], [0.1, []]])
