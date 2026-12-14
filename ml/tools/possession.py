@@ -67,6 +67,7 @@ the events and can't be checked against Hudl yet (its rows mostly lack numbers).
 import argparse
 from bisect import bisect_left, bisect_right
 import json
+import math
 import random
 import statistics as st
 import sys
@@ -519,6 +520,11 @@ def _read_holder_colors(doc, runs, video, cap):
             vi += 1
         ok, img = cap.read()
         vi += 1
+        if ok:
+            timestamp = cap.get(cv2.CAP_PROP_POS_MSEC)
+            if (not isinstance(timestamp, (int, float)) or not math.isfinite(timestamp) or timestamp < 0
+                    or not math.isclose(timestamp / 1000, (vi - 1) / vfps, rel_tol=1e-9, abs_tol=0.001)):
+                raise RuntimeError("film frame clock does not match indexed holder evidence")
         if ok and (img.shape[1], img.shape[0]) != size:
             img = cv2.resize(img, size, interpolation=cv2.INTER_LINEAR)
         while wi < len(want) and want[wi][0] < vi:

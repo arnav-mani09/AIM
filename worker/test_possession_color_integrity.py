@@ -55,7 +55,8 @@ class PossessionColorIntegrityTest(unittest.TestCase):
                 image = np.full((20, 20, 3), 180, dtype=np.uint8)
                 capture = mock.MagicMock()
                 capture.isOpened.return_value = True
-                capture.get.return_value = 10.0
+                timestamps = iter((0.0, 1000.0))
+                capture.get.side_effect = lambda field: 10.0 if field == cv2.CAP_PROP_FPS else next(timestamps)
                 capture.set.return_value = True
                 capture.grab.return_value = True
                 capture.read.side_effect = [(True, image),
@@ -67,6 +68,24 @@ class PossessionColorIntegrityTest(unittest.TestCase):
                                                  "synthetic.mp4", log=lambda message: None)
                 self.assert_fallback(result, rules.call_args.args[-1])
                 capture.release.assert_called_once()
+
+    def test_actual_reader_clock_mismatch_uses_tracker_fallback(self):
+        doc = {"frame_size": [20, 20], "frames": [[1.0]]}
+        runs = [{"k": 0, "box": [0, 0, 20, 20]}]
+        capture = mock.MagicMock()
+        capture.isOpened.return_value = True
+        capture.get.side_effect = lambda field: 10.0 if field == cv2.CAP_PROP_FPS else 100.0
+        capture.set.return_value = True
+        capture.grab.return_value = True
+        capture.read.return_value = True, np.full((20, 20, 3), 180, dtype=np.uint8)
+        with mock.patch.object(cv2, "VideoCapture", return_value=capture), \
+                mock.patch.object(PE.P, "hold_runs", return_value=runs), \
+                mock.patch.object(PE.P, "run_v2", return_value=([], RAW_EVENTS)) as rules:
+            result = PE.build_possession(doc, [], INFO, (0, 2), None, NAMES,
+                                         "synthetic.mp4", log=lambda message: None)
+        self.assert_fallback(result, rules.call_args.args[-1])
+        self.assertIn("RuntimeError", result["info"]["film_error"])
+        capture.release.assert_called_once()
 
     def test_invalid_payloads_cannot_claim_film_success_or_reach_rules(self):
         invalid = [

@@ -16,7 +16,7 @@ class HolderVideoReaderTest(unittest.TestCase):
         self.runs = [{"k": 0, "box": [0, 0, 20, 20]}]
         self.capture = MagicMock()
         self.capture.isOpened.return_value = True
-        self.capture.get.return_value = 10.0
+        self.capture.get.side_effect = lambda field: 10.0 if field == cv2.CAP_PROP_FPS else 0.0
         self.capture.set.return_value = True
         self.capture.grab.return_value = True
         self.capture.read.return_value = (True, np.full((20, 20, 3), 180, dtype=np.uint8))
