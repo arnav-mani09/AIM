@@ -51,6 +51,11 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+if __package__:
+    from .video_clock import capture_clock_matches
+else:
+    from video_clock import capture_clock_matches
+
 SC = 20                  # map pixels per rim width
 MAP_W, MAP_H = 1000, 600
 RX, RY = 500, 120        # where the rim center lands in the map
@@ -500,7 +505,7 @@ def read_at(cap, video, t):
     for attempt in range(2):
         if cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000):
             ok, img = cap.read()
-            if ok:
+            if ok and capture_clock_matches(cap, t):
                 return img
         if attempt == 0:
             cap.open(str(video))

@@ -16,6 +16,8 @@ class VideoSeekIntegrityTest(unittest.TestCase):
         self.image = np.zeros((20, 20, 3), dtype=np.uint8)
         self.capture = Mock()
         self.capture.read.return_value = (True, self.image)
+        self.capture.get.side_effect = {cv2.CAP_PROP_FPS: 10.0, cv2.CAP_PROP_POS_FRAMES: 126.0,
+                                        cv2.CAP_PROP_POS_MSEC: 12500.0}.__getitem__
 
     def test_repeated_failed_seek_never_reads_stale_frame(self):
         self.capture.set.return_value = False

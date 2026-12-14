@@ -30,6 +30,17 @@ class PlayerColorIntegrityTests(unittest.TestCase):
         self.doc = {"frame_size": [20, 20], "group_centers_lab": [[0, 128, 128], [255, 128, 128]]}
         self.cap = Mock()
         self.cap.read.return_value = (True, self.image)
+        self.source_frame = 0
+
+        def seek(field, value):
+            self.source_frame = round(value / 100)
+            return True
+
+        self.cap.set.side_effect = seek
+        self.cap.get.side_effect = lambda field: {
+            cv2.CAP_PROP_FPS: 10.0, cv2.CAP_PROP_POS_FRAMES: self.source_frame + 1,
+            cv2.CAP_PROP_POS_MSEC: self.source_frame * 100,
+        }[field]
         self.capture = self.stack.enter_context(patch.object(cv2, "VideoCapture", return_value=self.cap))
 
     def check(self):

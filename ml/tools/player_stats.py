@@ -41,8 +41,10 @@ import yaml
 
 if __package__:
     from .shot_evidence import ShotEvidenceIndex
+    from .video_clock import capture_clock_matches
 else:
     from shot_evidence import ShotEvidenceIndex
+    from video_clock import capture_clock_matches
 
 sys.path.insert(0, str(Path(__file__).parent))
 from shot_split import jersey_groups  # noqa: E402
@@ -141,7 +143,7 @@ class ColorCheck:
         if not self.cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000):
             return None
         ok, img = self.cap.read()
-        if not ok:
+        if not ok or not capture_clock_matches(self.cap, t):
             return None
         if (img.shape[1], img.shape[0]) != self.frame_size:
             img = cv2.resize(img, self.frame_size, interpolation=cv2.INTER_LINEAR)

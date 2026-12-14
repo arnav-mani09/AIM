@@ -32,8 +32,9 @@ This does **not** add a timestamp-aware VFR reader or prove complete timebase
 alignment. It detects contradictions at sampled frames only; some variable-rate
 streams can coincide with the assumed grid at those samples. OpenCV backends
 that cannot report usable timestamps now fall back conservatively. Dedicated
-source-PTS sampling, point-value seeks, historical color caches, and source/proxy
-alignment remain separate work; no whole-pipeline VFR-support claim is made.
+source-PTS sampling, historical color caches, and source/proxy alignment remain
+separate work; no whole-pipeline VFR-support claim is made. The subsequent
+point-value/player-color seek guard is documented in `seek_frame_clock_integrity.md`.
 
 ## Validation
 

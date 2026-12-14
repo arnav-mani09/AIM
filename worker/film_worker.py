@@ -338,6 +338,7 @@ events_image = (
     .add_local_file(_tools / "shot_split.py", "/root/shot_split.py")
     .add_local_file(_tools / "game_window.py", "/root/game_window.py")
     .add_local_file(_tools / "three_point.py", "/root/three_point.py")
+    .add_local_file(_tools / "video_clock.py", "/root/video_clock.py")
     .add_local_file(Path(__file__).with_name("possession_events.py"), "/root/possession_events.py")
     .add_local_file(_tools / "possession.py", "/root/possession.py")
 )

@@ -67,7 +67,6 @@ the events and can't be checked against Hudl yet (its rows mostly lack numbers).
 import argparse
 from bisect import bisect_left, bisect_right
 import json
-import math
 import random
 import statistics as st
 import sys
@@ -78,6 +77,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from shot_split import frame_at, frames_between, jersey_groups, motion, players  # noqa: E402
 from shots import best_ball, ceiling_line, game_rims  # noqa: E402
+from video_clock import frame_clock_matches  # noqa: E402
 
 ML = Path(__file__).resolve().parents[1]
 SWITCH_HOLD = 2.0     # seconds the play must stay at the other basket before it's a new possession
@@ -520,11 +520,8 @@ def _read_holder_colors(doc, runs, video, cap):
             vi += 1
         ok, img = cap.read()
         vi += 1
-        if ok:
-            timestamp = cap.get(cv2.CAP_PROP_POS_MSEC)
-            if (not isinstance(timestamp, (int, float)) or not math.isfinite(timestamp) or timestamp < 0
-                    or not math.isclose(timestamp / 1000, (vi - 1) / vfps, rel_tol=1e-9, abs_tol=0.001)):
-                raise RuntimeError("film frame clock does not match indexed holder evidence")
+        if ok and not frame_clock_matches(cap.get(cv2.CAP_PROP_POS_MSEC), vi - 1, vfps):
+            raise RuntimeError("film frame clock does not match indexed holder evidence")
         if ok and (img.shape[1], img.shape[0]) != size:
             img = cv2.resize(img, size, interpolation=cv2.INTER_LINEAR)
         while wi < len(want) and want[wi][0] < vi:
