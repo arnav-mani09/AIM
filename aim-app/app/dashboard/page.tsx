@@ -369,6 +369,11 @@ function Dashboard() {
         setFilmFeedback(problem);
         return;
       }
+      if (typeof crypto.randomUUID !== "function") {
+        setFilmStatus("error");
+        setFilmFeedback("Use a secure connection in a current browser to import film safely.");
+        return;
+      }
       filmSubmitLock.current = true;
       setFilmStatus("loading");
       setFilmFeedback("");

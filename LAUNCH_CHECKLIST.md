@@ -8,7 +8,7 @@ or accurate basketball statistics. Review remains optional for coaches.
 
 - Backend discovery: 513 tests passed with network access denied, including nine
   deployment-workflow checks using fake HTTP commands.
-- Frontend actual-source harnesses: library loading 8, link-import retries 14,
+- Frontend actual-source harnesses: library loading 8, link-import retries 15,
   clip playback 13, unknown points 30, legacy possession values 64 checks passed.
 - Application TypeScript and targeted dashboard/API lint passed.
 - Offline preflight verified the local migration graph through `0018` and the

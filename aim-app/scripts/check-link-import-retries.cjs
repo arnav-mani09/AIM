@@ -37,6 +37,7 @@ function mount() {
   const state = { filmList: [], filmListTeamId: 1, filmListToken: "token-A", filmStatus: "idle", filmFeedback: "", refresh: 0 };
   const calls = [];
   let generated = 0;
+  let uuidAvailable = true;
   const form = {
     isConnected: true, resets: 0,
     values: { title: "Game", source_url: "https://cdn.example/film.mp4?test=synthetic", notes: "", valley_jersey: "white", opponent_jersey: "navy" },
@@ -51,7 +52,7 @@ function mount() {
       filmListTeamId: state.filmListTeamId, uploadMethod: "link", linkImportEnabled: true,
       validateFilmLink: () => null,
       FormData: class { constructor(current) { this.current = current; } get(name) { return this.current.values[name] ?? null; } },
-      crypto: { randomUUID: () => `00000000-0000-4000-8000-${String(++generated).padStart(12, "0")}` },
+      crypto: { randomUUID: uuidAvailable ? () => `00000000-0000-4000-8000-${String(++generated).padStart(12, "0")}` : undefined },
       setFilmList: setter("filmList"), setFilmListTeamId: setter("filmListTeamId"), setFilmListToken: setter("filmListToken"),
       setFilmStatus: setter("filmStatus"), setFilmFeedback: setter("filmFeedback"), setFilmRefreshTick: setter("refresh"),
       importGameFilm(token, team, payload) {
@@ -74,6 +75,7 @@ function mount() {
         filmListToken: token, filmStatus: "idle", filmFeedback: "New scope draft" });
     },
     unmount() { activeDataScope.current = null; },
+    disableUUID() { uuidAvailable = false; },
   };
 }
 
@@ -120,6 +122,15 @@ async function main() {
     assert.equal(harness.calls.length, 1);
     harness.calls[0].resolve(response());
     await Promise.all([first, second]);
+  });
+  await check("unsupported UUID generation fails before locking or dispatch", async (harness) => {
+    harness.disableUUID();
+    await harness.submit();
+    assert.equal(harness.calls.length, 0);
+    assert.equal(harness.state.filmStatus, "error");
+    assert.match(harness.state.filmFeedback, /secure connection/i);
+    await harness.submit();
+    assert.equal(harness.state.filmStatus, "error");
   });
   await check("terminal error replay is not presented as queued", async (harness) => {
     const pending = harness.submit();

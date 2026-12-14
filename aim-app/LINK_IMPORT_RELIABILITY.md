@@ -31,8 +31,10 @@ rm "$before"
 ```
 
 The original 12-case harness passed 1 case and failed 11 before the fix. The
-expanded harness passes all 14 cases, including ambiguous HTTP 503 responses and
-returning to a prior team. It extracts and executes the actual TypeScript handler
+expanded harness passes all 15 cases, including ambiguous HTTP 503 responses,
+returning to a prior team, and unavailable UUID support. Unsupported browsers
+receive a secure-connection message before the submit lock is acquired. The
+harness extracts and executes the actual TypeScript handler
 with deterministic UUIDs, deferred API responses, and in-memory form/state refs.
 It does not mount React or certify browser, deployment, or live storage behavior.
 
