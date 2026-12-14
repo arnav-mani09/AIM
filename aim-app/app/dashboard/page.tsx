@@ -175,25 +175,35 @@ function Dashboard() {
     }
     setFilmLoading(true);
     setClipLoading(true);
-    Promise.all([fetchGameFilm(authToken, filmTeamId), fetchTeamClips(authToken, filmTeamId)])
-      .then(([uploads, clips]) => {
+    fetchGameFilm(authToken, filmTeamId)
+      .then((uploads) => {
         if (version !== filmRequestVersion.current) return;
         setFilmList(uploads);
         setFilmListTeamId(filmTeamId);
         setFilmListToken(authToken);
         setFilmError(null);
-        setClipList(clips);
-        setClipError(null);
       })
       .catch((error) => {
         if (version !== filmRequestVersion.current) return;
         const message = error instanceof Error ? error.message : "Unable to load film";
         setFilmError(message);
-        setClipError(message);
       })
       .finally(() => {
         if (version !== filmRequestVersion.current) return;
         setFilmLoading(false);
+      });
+    fetchTeamClips(authToken, filmTeamId)
+      .then((clips) => {
+        if (version !== filmRequestVersion.current) return;
+        setClipList(clips);
+        setClipError(null);
+      })
+      .catch((error) => {
+        if (version !== filmRequestVersion.current) return;
+        setClipError(error instanceof Error ? error.message : "Unable to load clips");
+      })
+      .finally(() => {
+        if (version !== filmRequestVersion.current) return;
         setClipLoading(false);
       });
     return () => { filmRequestVersion.current += 1; };
