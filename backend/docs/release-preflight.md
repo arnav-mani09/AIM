@@ -23,6 +23,18 @@ operator checks below.
 
 ## Offline prerequisites
 
+The backend deployment workflow also checks the expected `/health` commit and
+the explicit `/ready` film-database contract before reporting success. HTTP 200
+alone, a wrong readiness scope, or a current commit with an incompatible database
+does not pass. Requests have bounded connection/total timeouts; the workflow
+retries at most 40 times. This is still not worker, storage, import, or statistical
+accuracy certification. It does not apply migrations or repair failed readiness.
+
+`tests.test_backend_deploy_workflow` executes the actual workflow shell with fake
+HTTP tools, no network, and two synthetic attempts. Seven of nine checks fail
+against the previous liveness-only workflow; all nine pass after the readiness
+gate, including response errors, malformed JSON, stale commits and wrong scopes.
+
 This is a prerequisite checker, **not a deployment or release certification**.
 It supports both enabled authorized direct-download imports and the existing
 direct-upload-only rollout. It changes no application configuration, database

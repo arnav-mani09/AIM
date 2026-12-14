@@ -28,13 +28,17 @@ jobs:
           curl -fsS -X POST "$HOOK" > /dev/null
           echo "Deploy requested for ${GITHUB_SHA::7}"
 
-      - name: Wait for the new commit on /health
+      - name: Wait for the new commit and film database readiness
         run: |
           want="${GITHUB_SHA::7}"
           for i in $(seq 1 40); do
-            got=$(curl -fsS https://aim-8tt1.onrender.com/health | python3 -c 'import sys,json; print(json.load(sys.stdin).get("commit",""))' || true)
-            echo "live: ${got:-?}  want: $want"
-            [ "$got" = "$want" ] && exit 0
+            got=$(curl -fsS --connect-timeout 5 --max-time 15 https://aim-8tt1.onrender.com/health | python3 -c 'import sys,json; data=json.load(sys.stdin); print(data.get("commit", "") if data.get("status") == "ok" else "")' 2>/dev/null || true)
+            ready=$(curl -fsS --connect-timeout 5 --max-time 15 https://aim-8tt1.onrender.com/ready | python3 -c 'import sys,json; data=json.load(sys.stdin); print("ready" if data.get("status") == "ready" and data.get("scope") == "film_database" and data.get("checks", {}).get("film_database") == "compatible" else "")' 2>/dev/null || true)
+            if [ "$got" = "$want" ] && [ "$ready" = "ready" ]; then
+              echo "Commit $want is live and film database readiness passed. Worker/storage/accuracy gates remain separate."
+              exit 0
+            fi
+            echo "Attempt $i: expected commit and film database readiness not both verified."
             sleep 30
           done
-          echo "::error::Render did not go live with $want within 20 minutes"; exit 1
+          echo "::error::Render did not verify commit $want and film database readiness within 40 attempts"; exit 1

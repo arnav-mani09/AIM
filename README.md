@@ -16,3 +16,5 @@ Basketball film analysis for high school coaching staffs: coaches upload game fi
 Check what's live: `curl https://aim-8tt1.onrender.com/health` returns the backend's deployed commit.
 
 Backend details: [backend/README.md](backend/README.md). Film upload and processing: [backend/docs/team-workspaces.md](backend/docs/team-workspaces.md).
+
+Pilot release gates and verified-versus-unverified status: [LAUNCH_CHECKLIST.md](LAUNCH_CHECKLIST.md).
