@@ -8,8 +8,13 @@ or accurate basketball statistics. Review remains optional for coaches.
 
 - Backend discovery: 513 tests passed with network access denied, including nine
   deployment-workflow checks using fake HTTP commands.
+- The combined ML/worker regression suite passes 657 tests with network access
+  denied. This does not measure basketball accuracy on additional games.
 - Frontend actual-source harnesses: library loading 8, link-import retries 15,
   clip playback 13, unknown points 30, legacy possession values 64 checks passed.
+- The actual multipart transport module passes 22 synthetic recovery tests.
+  `cd aim-app && npm run test:reliability` runs these and all 130 checks above
+  without real API calls or file transfers.
 - Application TypeScript and targeted dashboard/API lint passed.
 - Offline preflight verified the local migration graph through `0018` and the
   worker entrypoint structure for the selected direct-upload-only configuration.
@@ -20,7 +25,7 @@ or accurate basketball statistics. Review remains optional for coaches.
   generation and trace collection. It required the existing Google font fetch;
   the initial network-denied attempt failed that fetch. Telemetry, Sentry DSNs
   and source-map upload credentials were disabled for the successful build.
-- Incremental PostgreSQL SQL for `0016 -> 0018` generated successfully with
+- Incremental PostgreSQL SQL for `0015 -> 0018` generated successfully with
   synthetic settings and network access denied. No database was connected or
   changed; this does not establish the live starting revision or migration safety.
 
@@ -39,6 +44,21 @@ the authorized release procedure before changing live state. Do not disable
 the readiness check, assume the shell's database is production, or blindly
 apply migrations to explain away this result. The probe is point-in-time
 evidence; recheck after the diagnosed problem has been addressed.
+
+A separate, explicitly read-only check of the locally configured database
+observed migration marker `0015`. Catalog-only queries also found the import
+columns (`game_upload.import_job_id`, `import_started_at`), all five replay-table
+columns and `shot_event.point_value_source` absent from its visible schema.
+The sessions verified read-only transaction mode, used statement/lock timeouts,
+then rolled back and closed. No application film data was selected or modified.
+This database has not independently been identified as the running backend's
+production target. The evidence is consistent with the failed readiness gate,
+but does not by itself prove that deployment's exact failure cause.
+
+The next operational action is to confirm the intended target and authorize its
+reviewed migration rollout through `0018`, not to keep changing statistical
+thresholds or bypass readiness. Migration SQL was only generated offline; it
+has not been executed against either the configured or production database.
 
 ## Required before inviting pilot coaches
 
