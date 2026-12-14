@@ -88,7 +88,7 @@ def _cut(job):
     """Decode one stretch of the film and cut the crops whose frames fall in it."""
     import cv2
 
-    video, fps, wants = job  # wants: sorted [(frame index, track id, rect)]
+    video, fps, wants, frame_size = job  # wants: sorted [(frame index, track id, rect)]
     cap = cv2.VideoCapture(video)
     out, pos, i = [], -1, 0
     try:
@@ -104,6 +104,8 @@ def _cut(job):
                 pos += 1
             ok, img = cap.retrieve()
             aligned = ok and capture_clock_matches(cap, target / fps)
+            if aligned and (img.shape[1], img.shape[0]) != tuple(frame_size):
+                img = cv2.resize(img, tuple(frame_size))
             while i < len(wants) and wants[i][0] == target:
                 _, tid, (x0, y0, x1, y1) = wants[i]
                 if aligned:
@@ -136,8 +138,12 @@ def make_crops(tracks: Path, video: Path, workers: int = 4) -> Path:
     wants = sorted((round(t * fps), tid, r) for tid, items in picks.items() for t, r in items)
     crops = []
     if wants:
+        frame_size = doc.get("frame_size")
+        if (not isinstance(frame_size, list) or len(frame_size) != 2
+                or any(type(value) is not int or value <= 0 for value in frame_size)):
+            raise ValueError("Jersey crop tracks require a positive integer [width, height] frame_size")
         chunk = -(-len(wants) // workers)
-        jobs = [(str(video), fps, wants[k:k + chunk]) for k in range(0, len(wants), chunk)]
+        jobs = [(str(video), fps, wants[k:k + chunk], frame_size) for k in range(0, len(wants), chunk)]
         with Pool(workers) as pool:
             crops = [c for part in pool.map(_cut, jobs) for c in part]
     OUT.mkdir(parents=True, exist_ok=True)

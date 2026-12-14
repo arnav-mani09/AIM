@@ -1,6 +1,9 @@
 """Offline synthetic checks for the prototype jersey crop boundary."""
 
 from pathlib import Path
+import json
+import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -41,14 +44,16 @@ class JerseyCropIntegrityTest(unittest.TestCase):
         self.addCleanup(opened.stop)
 
     def cut(self, rect=(2, 2, 18, 18), target=4):
-        return jersey_numbers._cut(("never-open.mp4", 10.0, [(target, "7", rect)]))
+        return jersey_numbers._cut(("never-open.mp4", 10.0, [(target, "7", rect)], [20, 20]))
 
     def test_valid_crop_preserves_pixels_time_and_releases_capture(self):
-        with patch.object(cv2, "imencode", wraps=cv2.imencode) as encode:
+        with patch.object(cv2, "imencode", wraps=cv2.imencode) as encode, \
+                patch.object(cv2, "resize", wraps=cv2.resize) as resize:
             result = self.cut()
         self.assertEqual(result[0][:2], ("7", 0.4))
         np.testing.assert_array_equal(encode.call_args.args[1], self.frame[2:18, 2:18])
         self.capture.release.assert_called_once()
+        resize.assert_not_called()
 
     def test_outside_negative_upper_bounds_cannot_read_unrelated_pixels(self):
         for rect in ((-20, 0, -4, 20), (0, -20, 20, -4)):
@@ -92,7 +97,7 @@ class JerseyCropIntegrityTest(unittest.TestCase):
 
     def test_duplicate_targets_reuse_only_the_verified_frame(self):
         wants = [(4, "7", (2, 2, 18, 18)), (4, "8", (4, 4, 10, 10)), (6, "7", (2, 2, 18, 18))]
-        result = jersey_numbers._cut(("never-open.mp4", 10.0, wants))
+        result = jersey_numbers._cut(("never-open.mp4", 10.0, wants, [20, 20]))
         self.assertEqual([(track, time) for track, time, _ in result], [("7", 0.4), ("8", 0.4), ("7", 0.6)])
         self.assertEqual(self.capture.retrieve.call_count, 2)
         self.capture.release.assert_called_once()
@@ -118,6 +123,49 @@ class JerseyCropIntegrityTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "frame rate"):
                         jersey_numbers.make_crops(tracks, Path("never-open.mp4"))
                 pool.assert_not_called()
+
+    def make_selected_crop(self, directory, frame_size):
+        tracks = Path(directory) / "tracks.json"
+        tracks.write_text(json.dumps({"frames": [], "tracks": {}, "frame_size": frame_size}))
+        with patch.object(jersey_numbers, "OUT", Path(directory) / "out"), \
+                patch.object(jersey_numbers, "pick_crops", return_value={"7": [(0.4, (2, 2, 18, 18))]}), \
+                patch.object(jersey_numbers, "Pool") as pool:
+            pool.return_value.__enter__.return_value.map.side_effect = lambda function, jobs: [function(job) for job in jobs]
+            return jersey_numbers.make_crops(tracks, Path("never-open.mp4"))
+
+    def test_native_raster_is_normalized_to_detector_coordinates_before_cropping(self):
+        for width, height in ((40, 40), (10, 10), (40, 30)):
+            with self.subTest(size=(width, height)), tempfile.TemporaryDirectory() as directory:
+                self.frame = np.arange(width * height * 3, dtype=np.uint8).reshape(height, width, 3)
+                expected = cv2.resize(self.frame, (20, 20))[2:18, 2:18]
+                with patch.object(cv2, "imencode", wraps=cv2.imencode) as encode:
+                    self.make_selected_crop(directory, [20, 20])
+                np.testing.assert_array_equal(encode.call_args.args[1], expected)
+
+    def test_missing_or_invalid_coordinate_space_cannot_generate_selected_crops(self):
+        for frame_size in (None, [], [20], [0, 20], [-1, 20], [True, 20], [20.0, 20], [20, "20"]):
+            with self.subTest(frame_size=frame_size), tempfile.TemporaryDirectory() as directory:
+                with self.assertRaisesRegex(ValueError, "frame_size"):
+                    self.make_selected_crop(directory, frame_size)
+
+
+class NativeJerseyCropTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("ffmpeg"), "Synthetic video tools unavailable")
+    def test_real_decoder_preserves_target_and_resized_pixels_across_a_long_seek(self):
+        frames = np.arange(160 * 40 * 40 * 3, dtype=np.uint8).reshape(160, 40, 40, 3)
+        with tempfile.TemporaryDirectory(prefix="aim-jersey-native-") as directory:
+            source = Path(directory) / "synthetic.mov"
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24",
+                            "-s", "40x40", "-r", "10", "-i", "pipe:0", "-c:v", "png", str(source)],
+                           input=frames.tobytes(), check=True, capture_output=True, timeout=15)
+            wants = [(index, "7", (2, 2, 18, 18)) for index in (4, 159)]
+            result = jersey_numbers._cut((str(source), 10.0, wants, [20, 20]))
+        self.assertEqual([(track, time) for track, time, _ in result], [("7", 0.4), ("7", 15.9)])
+        for index, (_, _, jpeg) in zip((4, 159), result):
+            expected = cv2.resize(frames[index], (20, 20))[2:18, 2:18]
+            encoded, expected_jpeg = cv2.imencode(".jpg", expected, [cv2.IMWRITE_JPEG_QUALITY, 92])
+            self.assertTrue(encoded)
+            self.assertEqual(jpeg, expected_jpeg.tobytes())
 
 
 if __name__ == "__main__":
