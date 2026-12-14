@@ -79,7 +79,7 @@ def _probe(path: Path, restricted: bool = False) -> dict:
         [
             "ffprobe", "-v", "error", "-print_format", "json",
             *(["-protocol_whitelist", "file", "-format_whitelist", "mov"] if restricted else []),
-            "-show_entries", "format=duration:stream=codec_type,width,height",
+            "-show_entries", "format=duration:stream=codec_type,width,height:stream_side_data=rotation:stream_tags=rotate",
             str(path),
         ],
         capture_output=True, text=True, check=True, timeout=120,
@@ -102,10 +102,33 @@ def _probe(path: Path, restricted: bool = False) -> dict:
     video = next((stream for stream in streams if stream.get("codec_type") == "video"), {})
     if any(type(video.get(dimension)) is not int or video[dimension] <= 0 for dimension in ("width", "height")):
         raise ValueError("Film must have a video stream with positive integer dimensions")
+    side_data, tags = video.get("side_data_list", []), video.get("tags", {})
+    if (not isinstance(side_data, list) or any(not isinstance(entry, dict) for entry in side_data)
+            or not isinstance(tags, dict)):
+        raise ValueError("Film rotation metadata is invalid")
+    rotation_values = [entry["rotation"] for entry in side_data if "rotation" in entry]
+    if "rotate" in tags:
+        rotation_values.append(tags["rotate"])
+    rotations = set()
+    for value in rotation_values:
+        if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+            raise ValueError("Film rotation must be a supported multiple of 90 degrees")
+        try:
+            rotation = float(value)
+        except (ValueError, OverflowError) as exc:
+            raise ValueError("Film rotation must be a supported multiple of 90 degrees") from exc
+        if not math.isfinite(rotation) or rotation % 90 != 0:
+            raise ValueError("Film rotation must be a supported multiple of 90 degrees")
+        rotations.add(rotation % 360)
+    if len(rotations) > 1:
+        raise ValueError("Film rotation metadata conflicts")
+    width, height = video["width"], video["height"]
+    if rotations & {90, 270}:
+        width, height = height, width
     return {
         "duration": duration,
-        "width": video["width"],
-        "height": video["height"],
+        "width": width,
+        "height": height,
         "has_audio": any(stream.get("codec_type") == "audio" for stream in streams),
     }
 

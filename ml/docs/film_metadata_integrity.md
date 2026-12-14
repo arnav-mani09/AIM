@@ -24,8 +24,9 @@ stop before proxy encoding, detector invocation, or artifact publication.
 
 Valid fractional durations, source dimensions, audio detection, encoding flags,
 thumbnail timing and restricted protocol/container flags remain unchanged.
-This change does not choose different video streams, resolve rotation metadata,
-alter detector thresholds, or estimate whether basketball is visible.
+The metadata-validation change does not choose different video streams, alter
+detector thresholds, or estimate whether basketball is visible. A subsequent
+orientation fix is documented in `film_orientation_integrity.md`.
 
 ## Verification
 
