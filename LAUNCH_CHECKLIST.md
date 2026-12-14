@@ -8,7 +8,7 @@ or accurate basketball statistics. Review remains optional for coaches.
 
 - Backend discovery: 513 tests passed with network access denied, including nine
   deployment-workflow checks using fake HTTP commands.
-- The combined ML/worker regression suite passes 657 tests with network access
+- The combined ML/worker regression suite passes 671 tests with network access
   denied. This does not measure basketball accuracy on additional games.
 - Frontend actual-source harnesses: library loading 8, link-import retries 15,
   clip playback 13, unknown points 30, legacy possession values 64 checks passed.

@@ -9,6 +9,7 @@ for its result, then starts `detect_players` (GPU) the same way, then `make_even
 """
 
 import json
+import math
 import os
 import subprocess
 import tempfile
@@ -81,15 +82,31 @@ def _probe(path: Path, restricted: bool = False) -> dict:
             "-show_entries", "format=duration:stream=codec_type,width,height",
             str(path),
         ],
-        capture_output=True, text=True, check=True, timeout=120 if restricted else None,
+        capture_output=True, text=True, check=True, timeout=120,
     )
     info = json.loads(result.stdout)
-    video = next((s for s in info.get("streams", []) if s.get("codec_type") == "video"), {})
+    if not isinstance(info, dict) or not isinstance(info.get("format"), dict):
+        raise ValueError("Film metadata must include a video container and duration")
+    streams = info.get("streams")
+    if not isinstance(streams, list) or any(not isinstance(stream, dict) for stream in streams):
+        raise ValueError("Film metadata must include valid video streams")
+    duration = info["format"].get("duration")
+    if isinstance(duration, bool) or not isinstance(duration, (int, float, str)):
+        raise ValueError("Film duration must be finite and positive")
+    try:
+        duration = float(duration)
+    except (ValueError, OverflowError) as exc:
+        raise ValueError("Film duration must be finite and positive") from exc
+    if not math.isfinite(duration) or duration <= 0:
+        raise ValueError("Film duration must be finite and positive")
+    video = next((stream for stream in streams if stream.get("codec_type") == "video"), {})
+    if any(type(video.get(dimension)) is not int or video[dimension] <= 0 for dimension in ("width", "height")):
+        raise ValueError("Film must have a video stream with positive integer dimensions")
     return {
-        "duration": float(info["format"]["duration"]),
-        "width": video.get("width"),
-        "height": video.get("height"),
-        "has_audio": any(s.get("codec_type") == "audio" for s in info.get("streams", [])),
+        "duration": duration,
+        "width": video["width"],
+        "height": video["height"],
+        "has_audio": any(stream.get("codec_type") == "audio" for stream in streams),
     }
 
 
