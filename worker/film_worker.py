@@ -184,7 +184,12 @@ def _make_proxy(source_key: str) -> dict:
         downloaded = time.monotonic()
         info = _probe(source)
 
-        scale = [] if (info["height"] or 0) <= PROXY_HEIGHT else ["-vf", f"scale=-2:{PROXY_HEIGHT}"]
+        if info["height"] > PROXY_HEIGHT:
+            scale = ["-vf", f"scale=-2:{PROXY_HEIGHT}"]
+        elif info["width"] % 2 or info["height"] % 2:
+            scale = ["-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2"]
+        else:
+            scale = []
         audio_map = ["-map", "0:a:0?"] if info["has_audio"] else []
         audio = ["-c:a", "aac", "-b:a", "128k"] if info["has_audio"] else ["-an"]
         _run([
