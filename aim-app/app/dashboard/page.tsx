@@ -21,6 +21,7 @@ import {
   joinTeam,
   TeamInvite,
   TeamMembership,
+  TeamApiError,
   importGameFilm,
 } from "@/lib/teamApi";
 import { formatLocalDateTime } from "@/lib/dateTime";
@@ -108,6 +109,7 @@ function Dashboard() {
   const [filmRefreshTick, setFilmRefreshTick] = useState(0);
   const filmRequestVersion = useRef(0);
   const filmSubmitLock = useRef(false);
+  const filmImportIntents = useRef(new Map<string, { payload: string; requestId: string }>());
   const [filmProgress, setFilmProgress] = useState<{ uploaded: number; total: number } | null>(null);
   // Kept after a failed or paused upload so Resume only sends the missing parts.
   const [pendingFilm, setPendingFilm] = useState<{
@@ -360,24 +362,45 @@ function Dashboard() {
       filmSubmitLock.current = true;
       setFilmStatus("loading");
       setFilmFeedback("");
+      const submitScope = dataScope;
+      const scopeKey = JSON.stringify([authToken, filmTeamId]);
+      const importPayload = {
+        title, source_url: sourceUrl,
+        notes: String(formData.get("notes") ?? "").trim() || null,
+        valley_jersey: String(formData.get("valley_jersey") ?? "").trim() || null,
+        opponent_jersey: String(formData.get("opponent_jersey") ?? "").trim() || null,
+      };
+      const payloadKey = JSON.stringify(importPayload);
+      const previousIntent = filmImportIntents.current.get(scopeKey);
+      const requestId = previousIntent?.payload === payloadKey ? previousIntent.requestId : crypto.randomUUID();
+      filmImportIntents.current.set(scopeKey, { payload: payloadKey, requestId });
       try {
         const upload = await importGameFilm(authToken, filmTeamId, {
-          title, source_url: sourceUrl,
-          notes: String(formData.get("notes") ?? "").trim() || null,
-          valley_jersey: String(formData.get("valley_jersey") ?? "") || null,
-          opponent_jersey: String(formData.get("opponent_jersey") ?? "") || null,
+          ...importPayload, client_request_id: requestId,
         });
+        if (filmImportIntents.current.get(scopeKey)?.requestId === requestId) filmImportIntents.current.delete(scopeKey);
+        if (activeDataScope.current !== submitScope) return;
+        filmRequestVersion.current += 1;
         setFilmList((prev) => [upload, ...(filmListTeamId === filmTeamId ? prev : []).filter((item) => item.id !== upload.id)]);
         setFilmListTeamId(filmTeamId);
         setFilmListToken(authToken);
         setFilmRefreshTick((value) => value + 1);
-        setFilmStatus("success");
-        setFilmFeedback("Import queued. You can leave this page; AIM will transfer the video and prepare it in the background.");
-        if (formElement.isConnected) formElement.reset();
+        setFilmStatus(upload.status === "error" ? "error" : "success");
+        setFilmFeedback(upload.status === "error"
+          ? upload.processing_error || "The import failed. Check the film link and try again."
+          : upload.status === "ready"
+            ? "This game film is ready in your library."
+            : upload.status === "processing"
+              ? "Film received. AIM is preparing it in the background; you can leave this page."
+              : "Import queued. You can leave this page; AIM will transfer the video and prepare it in the background.");
+        if (upload.status !== "error" && formElement.isConnected) formElement.reset();
       } catch (error) {
+        if (error instanceof TeamApiError && error.status === 409
+            && filmImportIntents.current.get(scopeKey)?.requestId === requestId) filmImportIntents.current.delete(scopeKey);
+        if (activeDataScope.current !== submitScope) return;
         setFilmStatus("error");
         setFilmRefreshTick((value) => value + 1);
-        setFilmFeedback(error instanceof Error && !(error instanceof TypeError) ? error.message : "Could not confirm the import. Refresh the library before trying again.");
+        setFilmFeedback(error instanceof Error && !(error instanceof TypeError) ? error.message : "Could not confirm the import. Retry the unchanged form to check the same request safely.");
       } finally {
         filmSubmitLock.current = false;
       }

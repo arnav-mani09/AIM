@@ -147,6 +147,7 @@ export function importGameFilm(
   payload: {
     title: string;
     source_url: string;
+    client_request_id?: string | null;
     notes?: string | null;
     valley_jersey?: string | null;
     opponent_jersey?: string | null;
