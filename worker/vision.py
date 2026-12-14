@@ -93,7 +93,7 @@ def _close_decoder(proc, stop: bool) -> int:
 def read_frames(path: Path, fps: int, width: int, height: int):
     """Yield (seconds, BGR frame) at `fps`, scaled to output_size()."""
     out_w, out_h = output_size(width, height)
-    cmd = ["ffmpeg", "-v", "error", "-i", str(path), "-vf", f"fps={fps},scale={out_w}:{out_h}",
+    cmd = ["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:v:0", "-vf", f"fps={fps},scale={out_w}:{out_h}",
            "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=out_w * out_h * 3 * 4)
     size, index = out_w * out_h * 3, 0

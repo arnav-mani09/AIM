@@ -185,9 +185,10 @@ def _make_proxy(source_key: str) -> dict:
         info = _probe(source)
 
         scale = [] if (info["height"] or 0) <= PROXY_HEIGHT else ["-vf", f"scale=-2:{PROXY_HEIGHT}"]
+        audio_map = ["-map", "0:a:0?"] if info["has_audio"] else []
         audio = ["-c:a", "aac", "-b:a", "128k"] if info["has_audio"] else ["-an"]
         _run([
-            "ffmpeg", "-v", "error", "-y", "-i", str(source), *scale,
+            "ffmpeg", "-v", "error", "-y", "-i", str(source), "-map", "0:v:0", *audio_map, *scale,
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
             "-g", str(KEYFRAME_INTERVAL), *audio, "-movflags", "+faststart", str(proxy),
         ])

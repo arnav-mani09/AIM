@@ -50,5 +50,5 @@ game film, detector inference, training, remote storage or paid API is used.
 This demonstrates geometry correctness in the tested local codec environment,
 not a basketball-accuracy gain or equivalence with deployed codecs. Remote
 worker deployment and a source/proxy orientation smoke check remain release
-steps. Multi-video-stream selection and source/proxy timestamp alignment are
-separate issues and are not resolved here.
+steps. Multi-video-stream selection is addressed separately in
+`video_stream_binding.md`; source/proxy timestamp alignment remains unverified.
