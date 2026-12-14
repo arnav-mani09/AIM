@@ -193,7 +193,15 @@ def detect_and_track(path: Path, info: dict, weights: Path, model_version: str, 
         images = [img for _, img in pending]
         tensor, ratio = preprocess(images, size, device)
         with torch.no_grad():
-            outputs = postprocess(model(tensor).float(), num_classes, conf_thre=min_cut, nms_thre=0.45)
+            predictions = model(tensor)
+            if (not isinstance(predictions, torch.Tensor) or not torch.is_floating_point(predictions)
+                    or predictions.ndim != 3 or predictions.shape[0] != len(pending)
+                    or predictions.shape[2] != 5 + num_classes):
+                raise RuntimeError("Invalid raw detector batch: expected floating BxNx(5+classes) predictions")
+            predictions = predictions.float()
+            if not torch.isfinite(predictions).all().item():
+                raise RuntimeError("Invalid raw detector predictions: nonfinite values")
+            outputs = postprocess(predictions, num_classes, conf_thre=min_cut, nms_thre=0.45)
         if len(outputs) != len(pending):
             raise RuntimeError(f"Invalid detector batch: expected {len(pending)} outputs, got {len(outputs)}")
         for (t, image), out in zip(pending, outputs):

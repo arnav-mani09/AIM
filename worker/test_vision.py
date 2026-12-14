@@ -18,8 +18,10 @@ class DetectorOutputTest(unittest.TestCase):
         postprocess = Mock(side_effect=batches)
         modules = {"yolox": SimpleNamespace(), "yolox.utils": SimpleNamespace(postprocess=postprocess)}
         with patch.dict(sys.modules, modules), \
-                patch.object(vision, "load_model", return_value=(Mock(), 4, 40)), \
-                patch.object(vision, "preprocess", return_value=(Mock(), 0.5)), \
+                patch.object(vision, "load_model", return_value=(
+                    Mock(side_effect=lambda tensor: torch.zeros((tensor.shape[0], 1, 9))), 4, 40)), \
+                patch.object(vision, "preprocess", side_effect=lambda images, size, device: (
+                    torch.zeros((len(images), 3, 1, 1)), 0.5)), \
                 patch.object(vision, "read_frames", return_value=iter(frames)):
             return vision.detect_and_track(Path("synthetic.mp4"), {"width": 40, "height": 20},
                                            Path("unused.pth"), "synthetic", batch_size=batch_size,
