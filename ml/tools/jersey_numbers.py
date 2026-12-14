@@ -23,11 +23,17 @@ crops show minors.
 
 import argparse
 import json
+import math
 import pickle
 import random
 from collections import Counter, defaultdict
 from multiprocessing import Pool
 from pathlib import Path
+
+try:
+    from .video_clock import capture_clock_matches
+except ImportError:
+    from video_clock import capture_clock_matches
 
 ML = Path(__file__).resolve().parents[1]
 OUT = ML / "data" / "jerseys"
@@ -85,23 +91,33 @@ def _cut(job):
     video, fps, wants = job  # wants: sorted [(frame index, track id, rect)]
     cap = cv2.VideoCapture(video)
     out, pos, i = [], -1, 0
-    while i < len(wants):
-        target = wants[i][0]
-        if pos < 0 or target - pos > 150:
-            cap.set(cv2.CAP_PROP_POS_FRAMES, target)
-            pos = target - 1
-        while pos < target:
-            cap.grab()
-            pos += 1
-        ok, img = cap.retrieve()
-        while i < len(wants) and wants[i][0] == target:
-            _, tid, (x0, y0, x1, y1) = wants[i]
-            if ok:
-                H, W = img.shape[:2]
-                c = img[max(0, int(y0)):min(H, int(y1)), max(0, int(x0)):min(W, int(x1))]
-                if c.size:
-                    out.append((tid, round(target / fps, 2), cv2.imencode(".jpg", c, [cv2.IMWRITE_JPEG_QUALITY, 92])[1].tobytes()))
-            i += 1
+    try:
+        while i < len(wants):
+            target = wants[i][0]
+            if pos < 0 or target - pos > 150:
+                if not cap.set(cv2.CAP_PROP_POS_FRAMES, target):
+                    break
+                pos = target - 1
+            while pos < target:
+                if not cap.grab():
+                    return out
+                pos += 1
+            ok, img = cap.retrieve()
+            aligned = ok and capture_clock_matches(cap, target / fps)
+            while i < len(wants) and wants[i][0] == target:
+                _, tid, (x0, y0, x1, y1) = wants[i]
+                if aligned:
+                    height, width = img.shape[:2]
+                    x0, x1 = (min(width, max(0, int(value))) for value in (x0, x1))
+                    y0, y1 = (min(height, max(0, int(value))) for value in (y0, y1))
+                    crop = img[y0:y1, x0:x1]
+                    if crop.size:
+                        encoded, jpeg = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 92])
+                        if encoded:
+                            out.append((tid, round(target / fps, 2), jpeg.tobytes()))
+                i += 1
+    finally:
+        cap.release()
     return out
 
 
@@ -110,12 +126,20 @@ def make_crops(tracks: Path, video: Path, workers: int = 4) -> Path:
 
     doc = json.loads(tracks.read_text())
     picks = pick_crops(doc)
-    fps = cv2.VideoCapture(str(video)).get(cv2.CAP_PROP_FPS)
+    capture = cv2.VideoCapture(str(video))
+    try:
+        fps = capture.get(cv2.CAP_PROP_FPS)
+    finally:
+        capture.release()
+    if not math.isfinite(fps) or fps <= 0:
+        raise ValueError("Jersey crop source frame rate must be finite and positive")
     wants = sorted((round(t * fps), tid, r) for tid, items in picks.items() for t, r in items)
-    chunk = -(-len(wants) // workers)
-    jobs = [(str(video), fps, wants[k:k + chunk]) for k in range(0, len(wants), chunk)]
-    with Pool(workers) as pool:
-        crops = [c for part in pool.map(_cut, jobs) for c in part]
+    crops = []
+    if wants:
+        chunk = -(-len(wants) // workers)
+        jobs = [(str(video), fps, wants[k:k + chunk]) for k in range(0, len(wants), chunk)]
+        with Pool(workers) as pool:
+            crops = [c for part in pool.map(_cut, jobs) for c in part]
     OUT.mkdir(parents=True, exist_ok=True)
     path = OUT / (tracks.stem + ".crops.pkl")
     path.write_bytes(pickle.dumps(crops))
