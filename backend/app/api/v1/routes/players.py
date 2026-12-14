@@ -5,6 +5,7 @@ from app.api import deps
 from app.models.player import Player
 from app.models.team_membership import TeamMembership
 from app.schemas.player import PlayerCreate, PlayerRead, PlayerUpdate
+from app.services.team_locks import lock_team
 
 router = APIRouter(prefix="/teams/{team_id}/players", tags=["players"])
 
@@ -36,6 +37,7 @@ def create_player(
     db: Session = Depends(deps.get_db_session),
     _membership=Depends(require_roster_manager),
 ):
+    lock_team(db, team_id)
     existing = (
         db.query(Player)
         .filter(
@@ -43,6 +45,7 @@ def create_player(
             Player.name == payload.name,
             Player.jersey_number == payload.jersey_number,
         )
+        .populate_existing()
         .first()
     )
     if existing:
@@ -69,7 +72,8 @@ def update_player(
     db: Session = Depends(deps.get_db_session),
     _membership=Depends(require_roster_manager),
 ):
-    player = db.query(Player).filter(Player.team_id == team_id, Player.id == player_id).first()
+    lock_team(db, team_id)
+    player = db.query(Player).filter(Player.team_id == team_id, Player.id == player_id).populate_existing().first()
     if not player:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Player not found")
     conflict = (

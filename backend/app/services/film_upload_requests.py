@@ -2,25 +2,15 @@ import re
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from app.models.film_upload_request import FilmUploadRequest
 from app.models.game_upload import GameUpload
-from app.models.team import Team
+from app.services.team_locks import lock_team
 
 
 TOMBSTONE_DETAIL = "This film upload request was cancelled or deleted. Start a new upload to send this film again."
 CONFLICT_DETAIL = "client_request_id was already used for a different film upload"
-
-
-def lock_team(db: Session, team_id: int, *, missing_detail: str = "Team not found") -> None:
-    locked = db.execute(
-        update(Team).where(Team.id == team_id).values(name=Team.name),
-        execution_options={"synchronize_session": False},
-    )
-    if locked.rowcount != 1:
-        raise HTTPException(404, missing_detail)
 
 
 def bind(db: Session, upload: GameUpload, request_info: dict) -> FilmUploadRequest:
