@@ -231,6 +231,19 @@ def stitch(doc: dict, video: Path | None = None, cache: Path | None = None) -> t
         by_a[c[1]].append(c[0])
         by_b[c[2]].append(c[0])
     links, used_end, used_start, nxt = [], set(), set(), {}
+    parents = {track_id: track_id for track_id in ends}
+    team_groups = {
+        track_id: {meta[str(track_id)]["group"]} - {"unsure"}
+        if ends[track_id]["cls"] in TEAM_CLASSES else set()
+        for track_id in ends
+    }
+
+    def root_of(track_id):
+        while parents[track_id] != track_id:
+            parents[track_id] = parents[parents[track_id]]
+            track_id = parents[track_id]
+        return track_id
+
     for cost, a, b, gap, d, c, app in cands:
         if a in used_end or b in used_start or d > TIGHT_DIST + 0.4 * gap:
             continue
@@ -242,6 +255,12 @@ def stitch(doc: dict, video: Path | None = None, cache: Path | None = None) -> t
         if crowded(doc, pan, ends[a]["last"], a, meta[str(a)]["group"], meta) or \
                 crowded(doc, pan, ends[b]["first"], b, meta[str(b)]["group"], meta):
             continue
+        root_a, root_b = root_of(a), root_of(b)
+        combined_groups = team_groups[root_a] | team_groups[root_b]
+        if len(combined_groups) > 1:
+            continue
+        parents[root_b] = root_a
+        team_groups[root_a] = combined_groups
         used_end.add(a)
         used_start.add(b)
         nxt[a] = b
@@ -273,6 +292,8 @@ def rebuild(doc: dict, mapping: dict) -> dict:
         for p in parts:
             votes[p["group"]] += p["frames"]
         sure = {g: v for g, v in votes.items() if g != "unsure"}
+        if len(sure) > 1:
+            raise ValueError(f"Stitched track {new} contains conflicting known team groups")
         tracks[str(new)] = {
             "start": min(p["start"] for p in parts), "end": max(p["end"] for p in parts), "frames": n,
             "group": max(sure, key=sure.get) if sure else "unsure",
