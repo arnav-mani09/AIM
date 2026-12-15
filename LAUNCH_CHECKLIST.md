@@ -22,13 +22,24 @@ or accurate basketball statistics. Review remains optional for coaches.
   It did not load private environment files. The invoking shell lacks required
   database/signing configuration, so its overall preflight did not pass. This
   says nothing about the actual production environment.
-- The production frontend webpack build passed, including TypeScript, static
-  generation and trace collection. It required the existing Google font fetch;
-  the initial network-denied attempt failed that fetch. Telemetry, Sentry DSNs
-  and source-map upload credentials were disabled for the successful build.
+- The latest production frontend webpack build passed with network access
+  denied, including compilation, TypeScript, all nine static pages and trace
+  collection. Telemetry, Sentry DSNs and source-map upload credentials were
+  disabled; the public API base was a synthetic loopback URL. This verifies
+  the local build, not production environment values or a deployment.
 - Incremental PostgreSQL SQL for `0015 -> 0018` generated successfully with
   synthetic settings and network access denied. No database was connected or
   changed; this does not establish the live starting revision or migration safety.
+
+Reproduce the latest frontend build with installed dependencies:
+
+```sh
+cd aim-app
+sandbox-exec -p '(version 1) (allow default) (deny network*)' \
+  env NEXT_TELEMETRY_DISABLED=1 SENTRY_AUTH_TOKEN= SENTRY_DSN= \
+  NEXT_PUBLIC_SENTRY_DSN= NEXT_PUBLIC_BASE_URL=http://127.0.0.1:8000 \
+  npm run build -- --webpack
+```
 
 ## Current live blocker
 
