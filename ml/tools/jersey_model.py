@@ -393,6 +393,9 @@ def join_players(doc: dict, numbers: dict, stitch_map: dict | None, min_conf: fl
     # Number per stitched group: votes weighted by track confidence and length.
     gnum = {}
     for g, tids in groups.items():
+        known_teams = {tracks[track_id]["group"] for track_id in tids if tracks[track_id]["group"] != "unsure"}
+        if len(known_teams) > 1:
+            raise ValueError(f"Stitched group {g} contains conflicting known team groups")
         score = Counter()
         for t in tids:
             v = numbers.get(t)
