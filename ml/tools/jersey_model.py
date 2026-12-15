@@ -52,6 +52,7 @@ LABEL_CONF = 0.6     # track vote confidence needed to use its crops for trainin
 SIZE = 128           # model input, px
 MIN_PROB = 0.85      # a crop's reading counts in the vote only above this (half that with a roster)
 VOL_DIR = "/jersey"
+JERSEY_LABELS = frozenset(str(number) for number in range(100)) | {"00"}
 
 
 # ---------- labels ----------
@@ -319,8 +320,20 @@ def vote_model(game_stem: str, preds_name: str, roster: dict | None = None, doc:
         raise ValueError("Jersey prediction row count must match the crop count")
     per = defaultdict(list)
     for (tid, t, _), top in zip(crops, preds):
+        if not isinstance(top, list):
+            raise ValueError("Jersey prediction candidates must be a list")
         if top and not isinstance(top[0], list):  # older files kept only the best reading
             top = [top]
+        seen_numbers = set()
+        for candidate in top:
+            if not isinstance(candidate, list) or len(candidate) != 2:
+                raise ValueError("Jersey prediction candidate must contain a number and probability")
+            number, probability = candidate
+            if (not isinstance(number, str) or number not in JERSEY_LABELS or number in seen_numbers
+                    or isinstance(probability, bool) or not isinstance(probability, (int, float))
+                    or not math.isfinite(probability) or not 0 <= probability <= 1):
+                raise ValueError("Jersey prediction candidate has an invalid or duplicate number or probability")
+            seen_numbers.add(number)
         allowed = None
         if roster and doc:
             allowed = roster.get(doc["tracks"][str(tid)]["group"])
@@ -329,7 +342,9 @@ def vote_model(game_stem: str, preds_name: str, roster: dict | None = None, doc:
             need = MIN_PROB / 2  # the roster already rules out most wrong numbers
         else:
             need = MIN_PROB
-        num, p = top[0] if top else (None, 0.0)
+        p = max((probability for _, probability in top), default=0.0)
+        winners = [number for number, probability in top if probability == p]
+        num = winners[0] if len(winners) == 1 else None
         per[tid].append((t, num if p >= need else None, p))
     result = {}
     for tid, rs in per.items():
