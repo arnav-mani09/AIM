@@ -374,6 +374,13 @@ def off_court_share(doc: dict, window: dict | None) -> dict:
 
 # ---------- players ----------
 
+def track_sample_rate(doc: dict) -> float:
+    rate = doc.get("fps", 10)
+    if isinstance(rate, bool) or not isinstance(rate, (int, float)) or not math.isfinite(rate) or rate <= 0:
+        raise ValueError("Jersey track sample rate must be finite and positive")
+    return rate
+
+
 def join_players(doc: dict, numbers: dict, stitch_map: dict | None, min_conf: float = 0.3) -> dict:
     """Group tracks into players: same team and same confident number, never on screen at the same
     time. Stitched groups (stitch_tracks.py) come first, then numbers join them further.
@@ -381,6 +388,7 @@ def join_players(doc: dict, numbers: dict, stitch_map: dict | None, min_conf: fl
     wrong (or the team has two players with one number), so the track from the less confident
     group is left out. Only that track, not its whole group.
     Returns {player key: {"team", "number", "tracks": [...], "seconds"}}."""
+    fps = track_sample_rate(doc)
     tracks = doc["tracks"]
     group_of = {}
     if stitch_map:
@@ -449,7 +457,7 @@ def join_players(doc: dict, numbers: dict, stitch_map: dict | None, min_conf: fl
         if not p["tracks"]:
             continue
         out[k] = {"team": p["team"], "number": p["number"], "tracks": sorted(p["tracks"], key=int),
-                  "seconds": round(sum(tracks[t]["frames"] for t in p["tracks"]) / 10, 1)}
+                  "seconds": round(sum(tracks[t]["frames"] for t in p["tracks"]) / fps, 1)}
     return out
 
 
@@ -477,6 +485,7 @@ def parse_roster(items: list[str]) -> dict | None:
 
 def cmd_players(tracks_path: Path, preds: str, off_max: float, roster: dict | None = None) -> None:
     doc = json.loads(tracks_path.read_text())
+    fps = track_sample_rate(doc)
     stem = tracks_path.stem
     easy = json.loads((JER / f"{stem}.jerseys.json").read_text())
     if preds:
@@ -498,12 +507,14 @@ def cmd_players(tracks_path: Path, preds: str, off_max: float, roster: dict | No
         smap = {str(k): str(v if not isinstance(v, dict) else v.get("new")) for k, v in smap.items()} if smap else None
     players = join_players(doc, numbers, smap)
     tr = doc["tracks"]
-    total = sum(v["frames"] for t, v in tr.items() if t not in dropped) / 10
-    named_tracks = sum(tr[t]["frames"] for t, v in numbers.items() if v.get("number") and v.get("confidence", 0) >= 0.3) / 10
+    total = sum(v["frames"] for t, v in tr.items() if t not in dropped) / fps
+    named_tracks = sum(tr[t]["frames"] for t, v in numbers.items() if v.get("number") and v.get("confidence", 0) >= 0.3) / fps
     named_players = sum(p["seconds"] for p in players.values())
-    print(f"off court: {len(dropped)} tracks dropped ({sum(tr[t]['frames'] for t in dropped) / 600:.0f} player-min)")
-    print(f"player screen time with a number: tracks alone {named_tracks / total:.0%}, "
-          f"after joining {named_players / total:.0%} (of {total / 60:.0f} player-min)")
+    named_track_share = named_tracks / total if total else 0.0
+    named_player_share = named_players / total if total else 0.0
+    print(f"off court: {len(dropped)} tracks dropped ({sum(tr[t]['frames'] for t in dropped) / (fps * 60):.0f} player-min)")
+    print(f"player screen time with a number: tracks alone {named_track_share:.0%}, "
+          f"after joining {named_player_share:.0%} (of {total / 60:.0f} player-min)")
     for k, p in sorted(players.items(), key=lambda x: -x[1]["seconds"]):
         print(f"  {k}: {len(p['tracks'])} tracks, {p['seconds'] / 60:.1f} min")
     out = JER / f"{stem}.players{'-' + preds if preds else ''}.json"
