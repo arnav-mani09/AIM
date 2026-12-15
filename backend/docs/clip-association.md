@@ -45,6 +45,31 @@ home-only games, roster moves, unchanged stored references, and retained home,
 opponent and unassigned events. Test routes override authentication dependencies;
 these results do not establish live authorization or actual historical data quality.
 
+## Same-name player summaries
+
+Summary counters use the validated player ID, not display name. Two home players
+with the same name, or an opposing player sharing that name, retain separate
+counts. The additive summary fields `player_id`, `team_id`, `team`, and
+`jersey_number` identify each row. Existing `player` and `touches` fields remain;
+top-four ordering and overall linked-possession totals are unchanged. These are
+linked-row counts under the existing UI label, not an additional touch detector.
+
+The clip page keys rows by player ID and displays available jersey/team labels,
+including the distinct `00` jersey string. It still reads older summary payloads
+without those optional fields. This cannot split an already name-merged response
+from an old backend or reconstruct player identity from names alone.
+
+A synthetic backend fixture reproduced three namesakes merging into one row
+before the fix. The actual-source frontend harness separately reproduced duplicate
+keys and missing disambiguation labels. No database migration, stored-event edit,
+model inference, or new identity assignment is involved.
+
+After this fix, all 27 clip-boundary tests and all 524 backend tests pass with
+network access denied. The frontend passes its 22 multipart tests and 133 other
+actual-source checks, TypeScript, and targeted lint (zero errors, one unchanged
+clip-page effect warning). These are in-memory/mocked checks, not live browser,
+storage, authorization, or deployed-schema verification.
+
 ## Playback
 
 The clip lookup remains scoped to the route team. A source-backed clip requires

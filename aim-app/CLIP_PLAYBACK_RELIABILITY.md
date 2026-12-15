@@ -1,5 +1,20 @@
 # Clip playback and request-scope reliability
 
+## Namesake summary identity
+
+Clip player summaries now support optional player/team IDs, team labels and
+jersey strings. The page uses player IDs as row keys and renders available team
+and jersey labels without coercing `00` into `0`. Older payloads without those
+fields still display their names and counts. The backend independently groups
+by player ID, rather than merging namesakes into one person's total.
+
+The actual-source harness adds three checks: distinct keys for namesakes, exact
+jersey/team display, and old-server compatibility. Before the UI change two
+failed; afterward all 16 clip checks pass. The complete reliability command
+passes 22 multipart tests and 133 other checks. TypeScript passes; targeted lint
+has zero errors and one unchanged effect warning. No browser/DOM, live API,
+storage, model inference or deployed compatibility verification is claimed.
+
 ## Reproduced failures
 
 The clip detail route retained metadata and a signed playback URL when its team or

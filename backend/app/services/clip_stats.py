@@ -108,6 +108,8 @@ def hydrate_clip_stats(db: Session, clip: Clip) -> Clip:
             Possession.outcome,
             Possession.video_start_second,
             Possession.video_end_second,
+            Player.id.label("player_id"),
+            Player.team_id.label("player_team_id"),
             Player.name.label("player_name"),
             Player.jersey_number,
             Team.name.label("team_name"),
@@ -129,7 +131,8 @@ def hydrate_clip_stats(db: Session, clip: Clip) -> Clip:
     )
 
     contexts = []
-    player_counts: Counter[str] = Counter()
+    player_counts: Counter[int] = Counter()
+    player_details = {}
     for row in rows:
         player_name = row.player_name
         contexts.append(
@@ -143,16 +146,23 @@ def hydrate_clip_stats(db: Session, clip: Clip) -> Clip:
                 "end_second": row.video_end_second,
             }
         )
-        if player_name:
-            player_counts[player_name] += 1
+        if row.player_id is not None and player_name:
+            player_counts[row.player_id] += 1
+            player_details[row.player_id] = {
+                "player_id": row.player_id,
+                "team_id": row.player_team_id,
+                "player": player_name,
+                "team": row.team_name,
+                "jersey_number": row.jersey_number,
+            }
 
     clip.possession_context = contexts
     if contexts:
         clip.stats_summary = {
             "total_possessions": len(contexts),
             "players": [
-                {"player": name, "touches": count}
-                for name, count in player_counts.most_common(4)
+                dict(player_details[player_id], touches=count)
+                for player_id, count in player_counts.most_common(4)
             ],
         }
     else:

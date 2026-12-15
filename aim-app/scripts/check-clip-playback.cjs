@@ -250,6 +250,31 @@ async function main() {
     harness.reads.playback[0].resolve({ url: "synthetic-video" });
     assert.match(text(await harness.flush()), /Recovered clip/);
   });
+  await check("same-name summary rows retain distinct player keys", async (harness) => {
+    await harness.ready(record(11, "Player summary", { stats_summary: { total_possessions: 3, players: [
+      { player_id: 7, team_id: 1, player: "Alex Smith", team: "Home", jersey_number: "12", touches: 2 },
+      { player_id: 8, team_id: 2, player: "Alex Smith", team: "Opponent", jersey_number: "12", touches: 1 },
+    ] } }));
+    const rows = nodes(harness.render(), (node) => node.type === "li");
+    assert.equal(rows.length, 2);
+    assert.equal(new Set(rows.map((row) => row.key)).size, 2);
+  });
+  await check("summary shows team and exact jersey label", async (harness) => {
+    await harness.ready(record(11, "Player summary", { stats_summary: { total_possessions: 2, players: [
+      { player_id: 7, team_id: 1, player: "Alex Smith", team: "Home", jersey_number: "00", touches: 2 },
+    ] } }));
+    const tree = harness.render();
+    assert.match(text(tree), /Alex Smith.*#00.*Home/);
+    assert.match(text(tree), /2 touches/);
+  });
+  await check("legacy summary remains readable without new identity fields", async (harness) => {
+    await harness.ready(record(11, "Legacy summary", { stats_summary: { total_possessions: 2, players: [
+      { player: "Legacy Player", touches: 2 },
+    ] } }));
+    assert.match(text(harness.render()), /Legacy Player/);
+    assert.match(text(harness.render()), /2 touches/);
+    assert.doesNotMatch(text(harness.render()), /undefined|null/);
+  });
   console.log(`${passed} passed; ${failed} failed`);
   process.exitCode = failed ? 1 : 0;
 }

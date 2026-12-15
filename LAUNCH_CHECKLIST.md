@@ -6,14 +6,14 @@ or accurate basketball statistics. Review remains optional for coaches.
 
 ## Latest local verification
 
-- Backend discovery: 523 tests passed with network access denied, including nine
+- Backend discovery: 524 tests passed with network access denied, including nine
   deployment-workflow checks using fake HTTP commands.
 - The combined ML/worker regression suite passes 803 tests with network access
   denied. This does not measure basketball accuracy on additional games.
 - Frontend actual-source harnesses: library loading 8, link-import retries 15,
-  clip playback 13, unknown points 30, legacy possession values 64 checks passed.
+  clip playback 16, unknown points 30, legacy possession values 64 checks passed.
 - The actual multipart transport module passes 22 synthetic recovery tests.
-  `cd aim-app && npm run test:reliability` runs these and all 130 checks above
+  `cd aim-app && npm run test:reliability` runs these and all 133 checks above
   without real API calls or file transfers.
 - Application TypeScript and targeted dashboard/API lint passed.
 - Offline preflight verified the local migration graph through `0018` and the

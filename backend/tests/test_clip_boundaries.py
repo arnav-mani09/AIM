@@ -223,6 +223,33 @@ class ClipBoundariesTest(unittest.TestCase):
         self.assertIsNone(clip.possession_context[0]["team"])
         self.assertEqual(clip.stats_summary["players"], [])
 
+    def test_same_name_players_keep_separate_summary_counts_and_identity(self):
+        players = [
+            self.save(Player(team_id=self.team.id, name="Alex Smith", jersey_number="12")),
+            self.save(Player(team_id=self.team.id, name="Alex Smith", jersey_number="23")),
+            self.save(Player(team_id=self.opponent.id, name="Alex Smith", jersey_number="12")),
+        ]
+        clip = self.make_clip()
+        for player, count in zip(players, (3, 2, 1)):
+            for _ in range(count):
+                possession = self.possession(player_id=player.id)
+                self.save(ClipPossessionLink(clip_id=clip.id, possession_id=possession.id))
+        for url in (self.url, f"{self.url}/{clip.id}"):
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 200, response.text)
+            data = response.json()[0] if url == self.url else response.json()
+            self.assertEqual(data["stats_summary"]["total_possessions"], 6)
+            summary = data["stats_summary"]["players"]
+            self.assertEqual(len(summary), 3)
+            by_player = {row["player_id"]: row for row in summary}
+            for player, count in zip(players, (3, 2, 1)):
+                self.assertEqual(by_player[player.id], {
+                    "player_id": player.id, "team_id": player.team_id,
+                    "player": "Alex Smith", "jersey_number": player.jersey_number,
+                    "team": "Home" if player.team_id == self.team.id else "Opponent",
+                    "touches": count,
+                })
+
     def test_source_mismatches_block_linking_hydration_and_playback_without_fallback(self):
         sources = [self.make_source(team_id=self.foreign.id), self.make_source(game_id=self.other_game.id),
                    self.make_source(game_id=None)]

@@ -187,8 +187,12 @@ function ClipDetailContent({ teamId, clipId }: { teamId: string | null; clipId: 
                   {clip.stats_summary.players.length > 0 ? (
                     <ul className="mt-3 space-y-1 text-sm text-subtext">
                       {clip.stats_summary.players.map((player) => (
-                        <li key={player.player} className="flex items-center justify-between gap-2">
-                          <span>{player.player}</span>
+                        <li key={player.player_id ?? `${player.team_id ?? player.team ?? "unknown"}:${player.player}:${player.jersey_number ?? ""}`} className="flex items-center justify-between gap-2">
+                          <span>
+                            {player.player}
+                            {player.jersey_number ? ` · #${player.jersey_number}` : ""}
+                            {player.team ? ` · ${player.team}` : ""}
+                          </span>
                           <span className="font-semibold text-ink">{player.touches} touches</span>
                         </li>
                       ))}

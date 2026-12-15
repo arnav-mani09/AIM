@@ -13,6 +13,10 @@ class ClipBase(BaseModel):
 class ClipPlayerTouch(BaseModel):
     player: str
     touches: int
+    player_id: int | None = None
+    team_id: int | None = None
+    team: str | None = None
+    jersey_number: str | None = None
 
 
 class ClipStatSummary(BaseModel):

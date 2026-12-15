@@ -35,6 +35,10 @@ const baseUrl = process.env.NEXT_PUBLIC_BASE_URL ?? "http://127.0.0.1:8000";
 export type ClipPlayerTouch = {
   player: string;
   touches: number;
+  player_id?: number | null;
+  team_id?: number | null;
+  team?: string | null;
+  jersey_number?: string | null;
 };
 
 export type ClipStatSummary = {
