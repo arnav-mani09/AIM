@@ -158,11 +158,17 @@ class CropSet:
 
 
 def train_model(data: list[tuple[bytes, str]], device: str = "cuda", epochs: int = 14, batch: int = 128, workers: int = 6):
+    if not data:
+        raise ValueError("Jersey training requires at least one labeled crop")
+    for name, value, minimum in (("epochs", epochs, 1), ("batch", batch, 1), ("workers", workers, 0)):
+        if type(value) is not int or value < minimum:
+            raise ValueError(f"Jersey training {name} must be an integer >= {minimum}")
+
     import torch
     import torch.nn.functional as F
     from torch.utils.data import DataLoader
 
-    dl = DataLoader(CropSet(data), batch_size=batch, shuffle=True, num_workers=workers, drop_last=True,
+    dl = DataLoader(CropSet(data), batch_size=batch, shuffle=True, num_workers=workers, drop_last=False,
                     persistent_workers=workers > 0)
     model = build_model().to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-4)
@@ -173,7 +179,9 @@ def train_model(data: list[tuple[bytes, str]], device: str = "cuda", epochs: int
         for x, y in dl:
             x, y = x.to(device), y.to(device)
             a, b, c = model(x)
-            loss = F.cross_entropy(a, y[:, 0]) + F.cross_entropy(b, y[:, 1]) + F.cross_entropy(c, y[:, 2], ignore_index=-100)
+            loss = (F.cross_entropy(a, y[:, 0]) + F.cross_entropy(b, y[:, 1])
+                    + F.cross_entropy(c, y[:, 2], ignore_index=-100, reduction="sum")
+                    / (y[:, 2] != -100).sum().clamp_min(1))
             opt.zero_grad()
             loss.backward()
             opt.step()
