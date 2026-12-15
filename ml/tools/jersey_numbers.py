@@ -310,7 +310,8 @@ def report(tracks: Path, n_sheet: int) -> None:
     if set(result) - set(doc["tracks"]):
         raise ValueError("Jersey reads reference an unknown track in the selected document")
     numbered = {k: v for k, v in result.items() if v["number"]}
-    names = team_names(doc) if numbered else {}
+    has_known_team = any(doc["tracks"][track_id]["group"] != "unsure" for track_id in numbered)
+    names = team_names(doc) if has_known_team else {"unsure": "unsure"}
     long_tracks = [k for k, v in doc["tracks"].items() if v["frames"] / fps >= MIN_TRACK_SECONDS]
     seconds = lambda ks: sum(doc["tracks"][k]["frames"] for k in ks) / fps
     named_minutes, total_minutes = seconds(numbered) / 60, seconds(long_tracks) / 60

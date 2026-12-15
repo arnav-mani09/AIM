@@ -26,3 +26,17 @@ crop/read-bound training-selection paths. These run no OCR engine, model loading
 training, inference, real-image decoding or network calls. The validation does
 not prove the number is correct, calibrate confidence, certify source identity,
 repair historical labels or establish improved jersey accuracy.
+
+## Saved vote confidence before training selection
+
+The saved track-vote artifact had a separate trust gap: NaN/Infinity or boolean
+confidence bypassed the training-label cutoff, while malformed row structures
+raised incidental exceptions. Training selection now requires a track-keyed
+mapping of vote objects, finite non-boolean confidence in `[0, 1]`, and either
+an unresolved number or a supported model label. Missing confidence keeps its
+legacy zero default; valid below-cutoff/unresolved votes remain excluded.
+
+Two additional methods reproduced five failed assertions/subtests and six
+incidental errors before this validation. They pass after it. Valid confidence
+values are still only declared scores, not evidence of calibration or semantic
+label correctness; no training dataset or historical vote file was rewritten.

@@ -51,6 +51,12 @@ class JerseyReportIntegrityTest(unittest.TestCase):
         self.report()
         self.assertIsNone(json.loads(self.output.read_text())["7"]["number"])
 
+    def test_known_number_with_unsure_team_needs_no_invented_color_centers(self):
+        self.doc["tracks"]["7"]["group"] = "unsure"
+        self.doc["group_centers_lab"] = []
+        self.report()
+        self.assertEqual(json.loads(self.output.read_text())["7"]["number"], "12")
+
     def test_unknown_track_cannot_replace_existing_number_evidence(self):
         self.output.write_bytes(b"existing synthetic evidence")
         self.reads = [["8", 0.4, [["12", 0.95]]], ["8", 0.8, [["12", 0.95]]]]

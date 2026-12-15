@@ -88,6 +88,22 @@ class JerseyEvidenceIntegrityTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "vote"):
             jersey_model.training_set("mitty")
 
+    def test_training_rejects_invalid_vote_confidence(self):
+        for confidence in (-0.1, 1.1, float("nan"), float("inf"), True, None, "0.95"):
+            with self.subTest(confidence=confidence):
+                self.votes["7"]["confidence"] = confidence
+                self.write()
+                with self.assertRaisesRegex(ValueError, "Jersey vote"):
+                    jersey_model.training_set("mitty")
+
+    def test_training_rejects_nonmapping_vote_collections_and_entries(self):
+        for votes in ([], {"7": []}, {"7": None}, {"7": "12"}):
+            with self.subTest(votes=votes):
+                self.votes = votes
+                self.write()
+                with self.assertRaisesRegex(ValueError, "Jersey vote"):
+                    jersey_model.training_set("mitty")
+
     def test_model_vote_rejects_missing_or_extra_prediction_rows(self):
         for preds in (self.preds[:1], self.preds + [self.preds[0]]):
             with self.subTest(count=len(preds)):

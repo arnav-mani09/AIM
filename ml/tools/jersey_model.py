@@ -82,6 +82,8 @@ def training_set(game: str) -> list[tuple[bytes, str]]:
     crops = pickle.loads((base.parent / (base.name + ".crops.pkl")).read_bytes())
     reads = json.loads((base.parent / (base.name + ".reads.json")).read_text())
     votes = json.loads((base.parent / (base.name + ".jerseys.json")).read_text())
+    if not isinstance(votes, dict):
+        raise ValueError("Jersey votes must be a track-keyed mapping")
     if not isinstance(reads, list) or len(crops) != len(reads):
         raise ValueError("OCR row count must match the jersey crop count")
     by = defaultdict(list)
@@ -98,9 +100,18 @@ def training_set(game: str) -> list[tuple[bytes, str]]:
         by[str(tid)].append((jpg, best_reading(readings)))
     out = []
     for tid, v in votes.items():
-        if not v.get("number") or v.get("confidence", 0) < LABEL_CONF:
+        if not isinstance(v, dict):
+            raise ValueError("Jersey vote must contain number and confidence fields")
+        confidence = v.get("confidence", 0)
+        number = v.get("number")
+        if (isinstance(confidence, bool) or not isinstance(confidence, (int, float))
+                or not math.isfinite(confidence) or not 0 <= confidence <= 1):
+            raise ValueError("Jersey vote confidence must be finite and between zero and one")
+        if number is not None and (not isinstance(number, str) or number not in JERSEY_LABELS):
+            raise ValueError("Jersey vote number is outside the model label vocabulary")
+        if number is None or confidence < LABEL_CONF:
             continue
-        items, num = by[tid], v["number"]
+        items, num = by[tid], number
         hits = [i for i, (_, rd) in enumerate(items) if rd == num]
         if not hits:
             raise ValueError("Jersey vote has no supporting bound OCR reads")

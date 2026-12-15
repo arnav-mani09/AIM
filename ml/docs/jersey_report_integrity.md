@@ -45,3 +45,9 @@ Three further tests reproduced ten failing assertions/subtests: 20-FPS minute
 reporting, the three-second gate at 5/10/20/50 FPS, and invalid-rate preservation.
 All ten report-integrity tests pass after both fixes. Declared FPS remains trusted
 metadata, not independently verified source PTS or real-world player screen time.
+
+A further synthetic regression covers a valid known jersey number on an
+`unsure`-team track when no two-color clustering exists. It previously failed
+at color-center indexing. Such a report now keeps its jersey evidence under the
+existing `unsure` label without inventing centers or a team identity. Invalid
+known-team color context still fails before publication. All 11 report tests pass.
