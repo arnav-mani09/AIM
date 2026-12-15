@@ -38,7 +38,7 @@ except ImportError:
 ML = Path(__file__).resolve().parents[1]
 OUT = ML / "data" / "jerseys"
 
-MIN_TRACK_FRAMES = 30   # 3 s at 10 fps; shorter tracks are mostly fragments
+MIN_TRACK_SECONDS = 3.0
 MIN_HEIGHT = 150        # px at 1080p; smaller players' numbers are a few pixels tall
 MIN_SCORE = 0.8
 MAX_COVER = 0.15        # share of the torso another box may cover
@@ -62,8 +62,16 @@ def covered(rect, other):
 
 # ---------- step 1: crops ----------
 
+def track_sample_rate(doc: dict) -> float:
+    rate = doc.get("fps", 10)
+    if isinstance(rate, bool) or not isinstance(rate, (int, float)) or not math.isfinite(rate) or rate <= 0:
+        raise ValueError("Jersey track sample rate must be finite and positive")
+    return rate
+
+
 def pick_crops(doc: dict) -> dict:
     """track id -> list of (time, torso rect) to cut, spread evenly over the track."""
+    fps = track_sample_rate(doc)
     cands = defaultdict(list)
     for t, boxes in doc["frames"]:
         people = [b for b in boxes if b[0] in (1, 2)]
@@ -77,7 +85,7 @@ def pick_crops(doc: dict) -> dict:
     picks = {}
     for tid, info in doc["tracks"].items():
         c = cands.get(int(tid), [])
-        if info["frames"] < MIN_TRACK_FRAMES or len(c) < MIN_CANDIDATES:
+        if info["frames"] / fps < MIN_TRACK_SECONDS or len(c) < MIN_CANDIDATES:
             continue
         n = min(CROPS_PER_TRACK, len(c))
         picks[tid] = [c[round(i * (len(c) - 1) / max(1, n - 1))] for i in range(n)]
@@ -252,6 +260,9 @@ def team_names(doc: dict) -> dict:
 
 
 def sheet(crops_path: Path, result: dict, n: int, out: Path) -> list:
+    available = sorted(k for k, v in result.items() if v["number"])
+    if n <= 0 or not available:
+        return []
     import cv2
     import numpy as np
 
@@ -260,7 +271,7 @@ def sheet(crops_path: Path, result: dict, n: int, out: Path) -> list:
     for tid, t, jpg in crops:
         by[tid].append(jpg)
     random.seed(1)
-    picked = random.sample(sorted(k for k, v in result.items() if v["number"]), n)
+    picked = random.sample(available, min(n, len(available)))
     rows = []
     for k, tid in enumerate(picked):
         jp = by[tid]
@@ -274,29 +285,38 @@ def sheet(crops_path: Path, result: dict, n: int, out: Path) -> list:
         rows.append(np.hstack([label] + tiles))
     half = -(-len(rows) // 2)
     for part, rs in ((1, rows[:half]), (2, rows[half:])):
+        if not rs:
+            continue
         cv2.imwrite(str(out.with_name(out.stem + f"_{part}.jpg")), np.vstack(rs), [cv2.IMWRITE_JPEG_QUALITY, 85])
     return picked
 
 
 def report(tracks: Path, n_sheet: int) -> None:
     doc = json.loads(tracks.read_text())
+    fps = track_sample_rate(doc)
     reads_path = OUT / (tracks.stem + ".reads.json")
     result = vote(json.loads(reads_path.read_text()))
-    (OUT / (tracks.stem + ".jerseys.json")).write_text(json.dumps(result, indent=1))
-    names = team_names(doc)
+    if set(result) - set(doc["tracks"]):
+        raise ValueError("Jersey reads reference an unknown track in the selected document")
     numbered = {k: v for k, v in result.items() if v["number"]}
-    long_tracks = [k for k, v in doc["tracks"].items() if v["frames"] >= MIN_TRACK_FRAMES]
-    seconds = lambda ks: sum(doc["tracks"][k]["frames"] for k in ks) / 10
-    print(f"{len(long_tracks)} tracks of 3 s or more, {len(result)} had usable crops, {len(numbered)} got a number")
-    print(f"screen time covered: {seconds(numbered) / 60:.0f} of {seconds(long_tracks) / 60:.0f} player-minutes")
+    names = team_names(doc) if numbered else {}
+    long_tracks = [k for k, v in doc["tracks"].items() if v["frames"] / fps >= MIN_TRACK_SECONDS]
+    seconds = lambda ks: sum(doc["tracks"][k]["frames"] for k in ks) / fps
+    named_minutes, total_minutes = seconds(numbered) / 60, seconds(long_tracks) / 60
     team_time = defaultdict(Counter)
     for k, v in numbered.items():
-        team_time[names[doc["tracks"][k]["group"]]][v["number"]] += doc["tracks"][k]["frames"] / 10
+        team_time[names[doc["tracks"][k]["group"]]][v["number"]] += doc["tracks"][k]["frames"] / fps
+    (OUT / (tracks.stem + ".jerseys.json")).write_text(json.dumps(result, indent=1))
+    print(f"{len(long_tracks)} tracks of 3 s or more, {len(result)} had usable crops, {len(numbered)} got a number")
+    print(f"screen time covered: {named_minutes:.0f} of {total_minutes:.0f} player-minutes")
     for team, c in sorted(team_time.items()):
         print(f"  {team}: " + ", ".join(f"#{num} {sec / 60:.0f}m" for num, sec in c.most_common() if sec >= 30))
     if n_sheet:
         picked = sheet(OUT / (tracks.stem + ".crops.pkl"), result, n_sheet, OUT / (tracks.stem + ".check.jpg"))
-        print("hand-check sheets:", OUT / (tracks.stem + ".check_{1,2}.jpg"))
+        if not picked:
+            print("No numbered tracks available for hand-check sheets.")
+            return
+        print("hand-check sheets:", OUT / (tracks.stem + ".check_*.jpg"))
         for k, tid in enumerate(picked):
             v = result[tid]
             print(f"  #{k + 1} track {tid} -> {v['number']} conf {v['confidence']} votes {v['votes']}")
