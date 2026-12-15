@@ -326,12 +326,14 @@ def summary(tracks: dict, fps: float) -> dict:
     lengths = [v["end"] - v["start"] for v in tracks.values()]
     total = sum(v["frames"] for v in tracks.values())
     long_ = sum(v["frames"] for v in tracks.values() if v["end"] - v["start"] > 10)
-    return {"tracks": len(tracks), "median_s": round(statistics.median(lengths), 1),
-            "share_time_in_tracks_over_10s": round(long_ / total, 3)}
+    return {"tracks": len(tracks), "median_s": round(statistics.median(lengths), 1) if lengths else None,
+            "share_time_in_tracks_over_10s": round(long_ / total, 3) if total else None}
 
 
 def check_sheets(video: Path, ends: dict, links: list, n: int, out_stem: Path) -> list[Path]:
     """One image per sampled join: crop before the gap (left) and after it (right)."""
+    if n <= 0 or not links:
+        return []
     import cv2
     import numpy as np
 
