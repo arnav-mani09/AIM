@@ -204,13 +204,13 @@ def predict(model, jpgs: list[bytes], device: str = "cuda", top: int = 5) -> lis
         for k in range(0, len(jpgs), 256):
             x = torch.stack([to_tensor(j, False) for j in jpgs[k:k + 256]]).to(device)
             a, b, c = (t.softmax(1).cpu() for t in model(x))
-            # 10 one-digit numbers, then 90 two-digit ones (10 to 99; "05" is not a jersey number)
             one = a[:, :1] * b
-            two = (a[:, 1, None, None] * b[:, :, None] * c[:, None, :]).reshape(len(x), 100)[:, 10:]
-            probs = torch.cat([one, two], 1)
+            two = (a[:, 1, None, None] * b[:, :, None] * c[:, None, :]).reshape(len(x), 100)
+            probs = torch.cat([one, two[:, 10:], two[:, :1]], 1)
             p, idx = probs.topk(top, 1)
             for i in range(len(x)):
-                out.append([[str(int(j)), round(float(q), 3)] for q, j in zip(p[i], idx[i])])
+                out.append([["00" if int(number) == 100 else str(int(number)), round(float(probability), 3)]
+                            for probability, number in zip(p[i], idx[i])])
     return out
 
 
