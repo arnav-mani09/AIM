@@ -108,6 +108,8 @@ def all_crops(game: str) -> list[bytes]:
 
 def encode(num: str):
     """'7' -> (0, 7, -100); '25' -> (1, 2, 5). -100 means 'no second digit' (ignored in the loss)."""
+    if not isinstance(num, str) or num not in JERSEY_LABELS:
+        raise ValueError("Jersey label must be an ASCII number from 0 through 99, or 00")
     return (0, int(num), -100) if len(num) == 1 else (1, int(num[0]), int(num[1]))
 
 
@@ -168,6 +170,11 @@ def train_model(data: list[tuple[bytes, str]], device: str = "cuda", epochs: int
     for name, value, minimum in (("epochs", epochs, 1), ("batch", batch, 1), ("workers", workers, 0)):
         if type(value) is not int or value < minimum:
             raise ValueError(f"Jersey training {name} must be an integer >= {minimum}")
+    for sample in data:
+        if (not isinstance(sample, (list, tuple)) or len(sample) != 2
+                or not isinstance(sample[0], bytes) or not sample[0]):
+            raise ValueError("Jersey training crop must contain nonempty image bytes and a label")
+        encode(sample[1])
 
     import torch
     import torch.nn.functional as F

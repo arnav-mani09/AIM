@@ -31,3 +31,24 @@ small CPU tensors and check loss values and gradients. Loader setup checks stop
 before constructing a model. No model training, pretrained weight loading,
 inference, images, network calls, or checkpoint writes run. These fixes establish
 arithmetic/setup correctness, not improved jersey accuracy or label quality.
+
+## Representable labels before model construction
+
+The encoder also treated every non-single-digit string as a two-digit label,
+silently truncating `123` to the encoding of `12`. It accepted labels such as
+`01` and non-ASCII digits that the prediction vocabulary cannot represent.
+Invalid rows or labels otherwise reached loader/model construction before
+failing during training.
+
+Encoding now requires the same 101-label vocabulary as prediction: ASCII
+`0` through `99`, plus distinct `00`. Training validates every row's pair shape,
+nonempty image-byte payload, and representable label before constructing either
+the loader or model. This does not decode the payload or certify that those
+bytes contain an image, the depicted number is correct, or the dataset is
+independent of validation data. No training or model initialization runs in
+these checks.
+
+Four additional methods exercise the complete valid encoding set and early
+rejection. Before changes, they reproduced 21 failing assertions/subtests and
+four incidental errors. All nine training-integrity tests now pass; existing
+loss arithmetic and valid-data loader controls remain unchanged.

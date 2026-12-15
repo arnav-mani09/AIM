@@ -70,6 +70,40 @@ class JerseyTrainingIntegrityTest(unittest.TestCase):
                 jersey_model.train_model([(b"synthetic", "7")], device="cpu", epochs=1, batch=128, workers=0)
         self.assertFalse(loader.call_args.kwargs["drop_last"])
 
+    def test_encoder_rejects_labels_outside_prediction_vocabulary(self):
+        for number in (None, True, 7, "", "123", "01", "-1", " 7", "７"):
+            with self.subTest(number=number):
+                with self.assertRaisesRegex(ValueError, "label"):
+                    jersey_model.encode(number)
+
+    def test_supported_labels_have_distinct_encoding_and_valid_heads(self):
+        numbers = {str(number) for number in range(100)} | {"00"}
+        encoded = {jersey_model.encode(number) for number in numbers}
+        self.assertEqual(len(encoded), 101)
+        for length, first, second in encoded:
+            self.assertIn(length, (0, 1))
+            self.assertIn(first, range(10))
+            self.assertIn(second, range(10) if length else (-100,))
+
+    def test_invalid_labels_fail_before_loader_or_model_construction(self):
+        for number in (None, True, 7, "", "123", "01", "-1", " 7", "７"):
+            with self.subTest(number=number), patch("torch.utils.data.DataLoader") as loader, \
+                    patch.object(jersey_model, "build_model", side_effect=AssertionError("Model forbidden")) as model:
+                with self.assertRaisesRegex(ValueError, "label"):
+                    jersey_model.train_model([(b"synthetic", number)], device="cpu", workers=0)
+                loader.assert_not_called()
+                model.assert_not_called()
+
+    def test_invalid_crop_rows_fail_before_loader_or_model_construction(self):
+        for row in (None, [b"synthetic"], [b"synthetic", "7", "extra"], "invalid",
+                    (None, "7"), (b"", "7"), ("synthetic", "7")):
+            with self.subTest(row=row), patch("torch.utils.data.DataLoader") as loader, \
+                    patch.object(jersey_model, "build_model", side_effect=AssertionError("Model forbidden")) as model:
+                with self.assertRaisesRegex(ValueError, "crop"):
+                    jersey_model.train_model([row], device="cpu", workers=0)
+                loader.assert_not_called()
+                model.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
