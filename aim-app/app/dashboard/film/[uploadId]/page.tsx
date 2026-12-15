@@ -35,6 +35,10 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
   const [token, setToken] = useState<string | null>(null);
   const [upload, setUpload] = useState<GameUploadRecord | null>(null);
   const [segments, setSegments] = useState<FilmSegment[]>([]);
+  const [segmentsLoading, setSegmentsLoading] = useState(false);
+  const [segmentsError, setSegmentsError] = useState<string | null>(null);
+  const [segmentsRevision, setSegmentsRevision] = useState(0);
+  const [publishError, setPublishError] = useState<string | null>(null);
   const [clips, setClips] = useState<ClipRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -93,21 +97,11 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
         if (cancelled) return;
         setUpload(uploadData);
         setError(null);
-        if (uploadData.status === "error") {
+        if (uploadData.status === "error" || uploadData.status === "ready") {
           clearInterval(interval);
           interval = undefined;
         } else if (interval === undefined) {
           interval = setInterval(() => void load(false), 5000);
-        }
-        if (uploadData.status === "ready") {
-          const segmentsData = await fetchFilmSegments(token, Number(teamId), uploadId);
-          if (!cancelled) {
-            setSegments(segmentsData);
-            clearInterval(interval);
-            interval = undefined;
-          }
-        } else {
-          setSegments([]);
         }
       } catch (err) {
         if (!cancelled && initial) {
@@ -125,6 +119,28 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
       clearInterval(interval);
     };
   }, [token, teamId, uploadId]);
+
+  useEffect(() => {
+    if (!token || !teamId || !isReady) return;
+    let cancelled = false;
+    setSegmentsLoading(true);
+    setSegmentsError(null);
+    fetchFilmSegments(token, Number(teamId), uploadId)
+      .then((loaded) => {
+        if (!cancelled) setSegments((current) => {
+          const combined = new Map(loaded.map((segment) => [segment.id, segment]));
+          for (const segment of current) combined.set(segment.id, segment);
+          return [...combined.values()].sort((first, second) => first.start_second - second.start_second);
+        });
+      })
+      .catch((err) => {
+        if (!cancelled) setSegmentsError(err instanceof Error ? err.message : "Failed to load segments");
+      })
+      .finally(() => {
+        if (!cancelled) setSegmentsLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [token, teamId, uploadId, isReady, segmentsRevision]);
 
   const playable = upload != null && ["processing", "ready"].includes(upload.status);
   const hasProxy = upload?.has_proxy ?? false;
@@ -248,13 +264,14 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
     if (!token || !teamId || !activeRef.current || publishPendingRef.current.has(segmentId)) return;
     publishPendingRef.current.add(segmentId);
     setPublishingIds(new Set(publishPendingRef.current));
+    setPublishError(null);
     try {
       const clip = await publishFilmSegment(token, Number(teamId), uploadId, segmentId);
       if (!activeRef.current) return;
       setClips((prev) => [clip, ...prev]);
     } catch (err) {
       if (!activeRef.current) return;
-      setError(err instanceof Error ? err.message : "Failed to publish clip");
+      setPublishError(err instanceof Error ? err.message : "Failed to publish clip");
     } finally {
       publishPendingRef.current.delete(segmentId);
       if (activeRef.current) setPublishingIds(new Set(publishPendingRef.current));
@@ -342,11 +359,30 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
                 <p className="dashboard-eyebrow">Find the moments that matter</p>
                 <h2 className="text-xl font-semibold text-ink">Film segments</h2>
               </div>
-              <span className="pill">{segments.length} segments</span>
+              <span className="pill">
+                {segmentsLoading ? "Loading segments…" : segmentsError && segments.length === 0
+                  ? "Segments unavailable" : `${segments.length} segments`}
+              </span>
             </div>
-            {segments.length === 0 ? (
-              <p className="mt-3 text-sm text-subtext">We&apos;ll suggest cuts as soon as processing finishes.</p>
-            ) : (
+            {segmentsError && (
+              <div className="mt-3 flex items-center gap-3">
+                <p role="alert" className="text-sm text-red-700">{segmentsError}</p>
+                <button
+                  type="button"
+                  onClick={() => setSegmentsRevision((value) => value + 1)}
+                  disabled={segmentsLoading}
+                  className="text-sm font-semibold text-accent"
+                >
+                  Retry segments
+                </button>
+              </div>
+            )}
+            {segmentsLoading && <p role="status" className="mt-3 text-sm text-subtext">Loading segments…</p>}
+            {publishError && <p role="alert" className="mt-3 text-sm text-red-700">{publishError}</p>}
+            {segments.length === 0 && !segmentsError && !segmentsLoading && (
+              <p className="mt-3 text-sm text-subtext">{isReady ? "No segments yet. Create a segment below." : "We'll suggest cuts as soon as processing finishes."}</p>
+            )}
+            {segments.length > 0 && (
               <ul className="mt-4 space-y-3 text-sm">
                 {segments.map((segment) => (
                   <li key={segment.id} className="rounded-2xl border border-stroke p-4">

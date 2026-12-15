@@ -1,5 +1,29 @@
 # Film editor reliability
 
+## Playback failure isolation follow-up
+
+The current route separates upload metadata/polling from segment loading. Ready
+metadata stops processing polls immediately; slow or failed segment reads do not
+block the player or optional shot review. Segment failures have an inline retry,
+and publication failures stay inline rather than replacing the workspace. A late
+segment-list response merges by ID with locally created segments so it cannot
+discard a save that completed while loading. Unknown segment availability is not
+presented as an empty successful list.
+
+Run `node scripts/check-film-workspace.cjs` from `aim-app`, or use
+`npm run test:reliability`. The committed actual-source mocked-hook harness has
+18 assertions covering pending reads, failed reads/retry, publishing failure/retry,
+processing-poll termination, concurrent creation, metadata failure, and unmount
+cleanup. The original source fails its first assertion: pending segments hide the
+player. These are offline component contracts, not browser or live API evidence.
+TypeScript passes; targeted lint has no errors and four effect-state warnings
+(three retained, one in the new segment-loading effect).
+
+The earlier record and embedded harness below describe the original scoped
+change. Its expectation that processing polling retries segment reads is now
+superseded by explicit segment retry; use the committed harness above for the
+current failure-isolation contract.
+
 ## Scope and behavior
 
 Only `app/dashboard/film/[uploadId]/page.tsx` and this document belong to this change. Other shared-checkout edits are intentionally untouched. Followed `AGENTS.md` and the installed Next.js `node_modules/next/dist/docs/01-app/03-api-reference/01-directives/use-client.md` guide.

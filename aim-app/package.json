@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "test:reliability": "node --test scripts/check-film-upload.cjs && node scripts/check-library-loading.cjs && node scripts/check-link-import-retries.cjs && node scripts/check-clip-playback.cjs && node scripts/check-unknown-points.cjs && node scripts/check-possession-values.cjs && node scripts/check-email-verification.cjs && node scripts/check-auth-submissions.cjs"
+    "test:reliability": "node --test scripts/check-film-upload.cjs && node scripts/check-library-loading.cjs && node scripts/check-link-import-retries.cjs && node scripts/check-clip-playback.cjs && node scripts/check-unknown-points.cjs && node scripts/check-possession-values.cjs && node scripts/check-email-verification.cjs && node scripts/check-auth-submissions.cjs && node scripts/check-film-workspace.cjs"
   },
   "dependencies": {
     "@sentry/nextjs": "11.4.0",

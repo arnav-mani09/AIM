@@ -1,0 +1,161 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const ts = require("typescript");
+
+const filename = path.resolve(__dirname, "../app/dashboard/film/[uploadId]/page.tsx");
+const source = fs.readFileSync(process.argv[2] || filename, "utf8");
+const output = ts.transpileModule(source + "\nexport { FilmEditor };", {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+}).outputText;
+const element = (type, props) => ({ type, props: props || {} });
+const text = (node) => node == null || typeof node === "boolean" ? "" : Array.isArray(node)
+  ? node.map(text).join("") : typeof node === "object" ? text(node.props.children) : String(node);
+function nodes(node, predicate) {
+  if (!node || typeof node !== "object") return [];
+  if (Array.isArray(node)) return node.flatMap((child) => nodes(child, predicate));
+  return [...(predicate(node) ? [node] : []), ...nodes(node.props.children, predicate)];
+}
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((success, failure) => { resolve = success; reject = failure; });
+  return { promise, resolve, reject };
+}
+async function mount() {
+  const slots = [], effects = [], intervals = new Map();
+  let cursor = 0, intervalId = 0;
+  const reads = { upload: [], segments: [], playback: [], publish: [], create: [] };
+  const request = (kind) => (...args) => {
+    const pending = { ...deferred(), args };
+    reads[kind].push(pending);
+    return pending.promise;
+  };
+  const react = {
+    useState(initial) {
+      const index = cursor++;
+      if (!(index in slots)) slots[index] = typeof initial === "function" ? initial() : initial;
+      return [slots[index], (value) => { slots[index] = typeof value === "function" ? value(slots[index]) : value; }];
+    },
+    useRef(initial) { return react.useState(() => ({ current: initial }))[0]; },
+    useMemo(factory) { cursor++; return factory(); },
+    useEffect(effect, deps) {
+      const index = cursor++, previous = slots[index];
+      if (!previous || deps.some((value, offset) => !Object.is(value, previous.deps[offset]))) {
+        previous?.cleanup?.();
+        slots[index] = { deps };
+        effects.push(() => { slots[index].cleanup = effect(); });
+      }
+    },
+  };
+  const subject = { exports: {} };
+  vm.runInNewContext(output, {
+    module: subject, exports: subject.exports, Error,
+    window: { localStorage: { getItem: () => "synthetic-token" } },
+    setInterval(callback) { intervals.set(++intervalId, callback); return intervalId; },
+    clearInterval(id) { intervals.delete(id); },
+    require(specifier) {
+      if (specifier === "react") return react;
+      if (specifier === "react/jsx-runtime") return { jsx: element, jsxs: element, Fragment: "fragment" };
+      if (specifier === "next/link") return { default: "a" };
+      if (specifier === "next/navigation") return { useRouter: () => router };
+      if (specifier === "@/lib/teamApi") return {
+        fetchGameUpload: request("upload"), fetchFilmSegments: request("segments"),
+        fetchFilmPlaybackUrl: request("playback"), publishFilmSegment: request("publish"),
+        createFilmSegment: request("create"),
+      };
+      if (specifier === "@/lib/dateTime") return { formatLocalDateTime: () => "Synthetic date" };
+      if (specifier === "@/lib/filmIntake") return { filmStatusLabel: (status) => status };
+      throw new Error(`Unexpected import ${specifier}`);
+    },
+  });
+  const router = { push() { throw new Error("Unexpected redirect"); } };
+  function render() {
+    cursor = 0;
+    const tree = subject.exports.FilmEditor({ teamId: "1", uploadId: 11 });
+    for (const effect of effects.splice(0)) effect();
+    return tree;
+  }
+  async function flush() {
+    for (let turn = 0; turn < 12; turn++) { render(); await Promise.resolve(); }
+    return render();
+  }
+  await flush();
+  return {
+    reads, render, flush, intervals,
+    async ready() {
+      reads.upload[0].resolve({ id: 11, title: "Authorized game", status: "ready", uploaded_at: "2026-12-15" });
+      await flush();
+      reads.playback[0].resolve({ url: "synthetic-film" });
+      await flush();
+    },
+    click(label) {
+      const button = nodes(render(), (node) => node.type === "button" && text(node) === label)[0];
+      assert.ok(button, `Missing ${label}`);
+      return button.props.onClick();
+    },
+    submit() { return nodes(render(), (node) => node.type === "form")[0].props.onSubmit({ preventDefault() {} }); },
+    close() { for (const slot of slots) slot?.cleanup?.(); },
+  };
+}
+
+(async () => {
+  const workspace = await mount();
+  await workspace.ready();
+  assert.equal(nodes(workspace.render(), (node) => node.type === "video").length, 1,
+    "Pending segments must not hold playback behind page loading");
+  workspace.reads.segments[0].reject(new Error("Segments unavailable"));
+  await workspace.flush();
+  assert.equal(nodes(workspace.render(), (node) => node.type === "video").length, 1);
+  assert.ok(text(workspace.render()).includes("Segments unavailable"));
+  assert.equal(workspace.intervals.size, 0, "Ready metadata must stop processing polling");
+  workspace.click("Retry segments");
+  await workspace.flush();
+  assert.equal(workspace.reads.segments.length, 2);
+  workspace.reads.segments[1].resolve([{ id: 7, label: "Late run", start_second: 10, end_second: 20 }]);
+  await workspace.flush();
+  assert.ok(text(workspace.render()).includes("Late run"));
+  assert.ok(!text(workspace.render()).includes("Segments unavailable"));
+  const publication = workspace.click("Publish clip");
+  workspace.reads.publish[0].reject(new Error("Publishing unavailable"));
+  await publication;
+  await workspace.flush();
+  assert.equal(nodes(workspace.render(), (node) => node.type === "video").length, 1);
+  assert.ok(text(workspace.render()).includes("Publishing unavailable"));
+  const retry = workspace.click("Publish clip");
+  workspace.reads.publish[1].resolve({ id: 5, title: "Published moment" });
+  await retry;
+  await workspace.flush();
+  assert.ok(text(workspace.render()).includes("Published moment"));
+  assert.ok(!text(workspace.render()).includes("Publishing unavailable"));
+  workspace.close();
+
+  const concurrent = await mount();
+  await concurrent.ready();
+  const save = concurrent.submit();
+  concurrent.reads.create[0].resolve({ id: 8, label: "New manual cut", start_second: 30, end_second: 40 });
+  await save;
+  await concurrent.flush();
+  concurrent.reads.segments[0].resolve([{ id: 7, label: "Existing cut", start_second: 10, end_second: 20 }]);
+  await concurrent.flush();
+  assert.ok(text(concurrent.render()).includes("New manual cut"), "A late list must not discard a saved segment");
+  assert.ok(text(concurrent.render()).includes("Existing cut"));
+  assert.equal(nodes(concurrent.render(), (node) => node.type === "video").length, 1);
+  concurrent.close();
+
+  const failed = await mount();
+  failed.reads.upload[0].reject(new Error("Film unavailable"));
+  await failed.flush();
+  assert.ok(text(failed.render()).includes("Film unavailable"));
+  assert.equal(failed.reads.segments.length, 0);
+  assert.equal(failed.reads.playback.length, 0);
+  failed.close();
+
+  const abandoned = await mount();
+  await abandoned.ready();
+  abandoned.close();
+  abandoned.reads.segments[0].resolve([{ id: 9, label: "Stale result", start_second: 0, end_second: 1 }]);
+  await abandoned.flush();
+  assert.ok(!text(abandoned.render()).includes("Stale result"));
+  console.log("Film workspace: 18 failure-isolation and recovery checks passed");
+})().catch((error) => { console.error(error); process.exitCode = 1; });
