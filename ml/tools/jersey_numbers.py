@@ -223,6 +223,17 @@ def read_crops(crops_path: Path, local: bool) -> Path:
 # ---------- step 3: vote ----------
 
 def best_reading(r: list) -> str | None:
+    if not isinstance(r, (list, tuple)):
+        raise ValueError("OCR candidates must be a sequence")
+    for candidate in r:
+        if not isinstance(candidate, (list, tuple)) or len(candidate) != 2:
+            raise ValueError("OCR candidate must contain a number and confidence")
+        number, confidence = candidate
+        if (not isinstance(number, str) or not 1 <= len(number) <= 2
+                or not number.isascii() or not number.isdigit()
+                or isinstance(confidence, bool) or not isinstance(confidence, (int, float))
+                or not math.isfinite(confidence) or not 0 <= confidence <= 1):
+            raise ValueError("OCR candidate has an invalid number or confidence")
     r = [x for x in r if x[1] >= MIN_READ_CONF and not (len(x[0]) == 2 and x[0][0] == "0" and x[0] != "00")]
     if not r:
         return None
