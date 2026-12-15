@@ -104,6 +104,48 @@ class JerseyEvidenceIntegrityTest(unittest.TestCase):
                     jersey_numbers.read_crops(self.path, local=True)
                 self.assertEqual(read_path.read_bytes(), previous)
 
+    def votes_for(self, numbers):
+        self.crops = [("7", index / 10, b"synthetic") for index in range(len(numbers))]
+        self.reads = [[track, time, [[number, 0.95]]] for (track, time, _), number in zip(self.crops, numbers)]
+        self.preds = [[[number, 0.95]] for number in numbers]
+        self.write()
+        return jersey_numbers.vote(self.reads)["7"], jersey_model.vote_model(self.stem, "synthetic")["7"]
+
+    def test_tied_votes_cannot_publish_an_encounter_order_jersey_identity(self):
+        for numbers in (["12"] * 3 + ["23"] * 3, ["23"] * 3 + ["12"] * 3):
+            with self.subTest(numbers=numbers):
+                for source, vote in zip(("ocr", "model"), self.votes_for(numbers)):
+                    with self.subTest(source=source):
+                        self.assertIsNone(vote["number"])
+                        self.assertEqual(vote["confidence"], 0.0)
+                        self.assertEqual(vote["votes"], {"12": 3, "23": 3})
+
+    def test_unique_majority_and_unanimous_votes_keep_existing_rules(self):
+        for numbers in (["12"] * 4 + ["23"] * 3, ["12"] * 2):
+            with self.subTest(numbers=numbers):
+                for vote in self.votes_for(numbers):
+                    self.assertEqual(vote["number"], "12")
+                    self.assertGreater(vote["confidence"], 0)
+
+    def test_unsupported_or_insufficient_votes_stay_unknown(self):
+        for numbers in (["12"], ["12", "23", "34"]):
+            with self.subTest(numbers=numbers):
+                for vote in self.votes_for(numbers):
+                    self.assertIsNone(vote["number"])
+
+    def test_tied_ocr_candidate_scores_cannot_choose_a_number_by_order(self):
+        for readings in ([["12", 0.95], ["23", 0.95]], [["23", 0.95], ["12", 0.95]]):
+            for reader in (jersey_model.best_reading, jersey_numbers.best_reading):
+                with self.subTest(readings=readings, reader=reader.__module__):
+                    self.assertIsNone(reader(readings))
+
+    def test_repeated_same_number_and_unique_best_candidate_remain_readable(self):
+        for readings in ([["12", 0.95], ["12", 0.95]], [["23", 0.90], ["12", 0.95]],
+                         [["05", 0.99], ["12", 0.95]]):
+            for reader in (jersey_model.best_reading, jersey_numbers.best_reading):
+                with self.subTest(readings=readings, reader=reader.__module__):
+                    self.assertEqual(reader(readings), "12")
+
 
 if __name__ == "__main__":
     unittest.main()

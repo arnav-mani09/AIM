@@ -216,7 +216,11 @@ def read_crops(crops_path: Path, local: bool) -> Path:
 
 def best_reading(r: list) -> str | None:
     r = [x for x in r if x[1] >= MIN_READ_CONF and not (len(x[0]) == 2 and x[0][0] == "0" and x[0] != "00")]
-    return max(r, key=lambda x: x[1])[0] if r else None
+    if not r:
+        return None
+    highest = max(score for _, score in r)
+    winners = {number for number, score in r if score == highest}
+    return winners.pop() if len(winners) == 1 else None
 
 
 def vote(reads: list) -> dict:
@@ -229,12 +233,13 @@ def vote(reads: list) -> dict:
         if not got:
             result[tid] = {"number": None, "crops": len(rs), "reads": 0}
             continue
-        (num, agree), = Counter(got).most_common(1)
+        ranked = Counter(got).most_common(4)
+        num, agree = ranked[0]
         share = agree / len(got)
-        ok = agree >= 2 and share >= 0.5
+        ok = agree >= 2 and share >= 0.5 and (len(ranked) == 1 or agree > ranked[1][1])
         result[tid] = {"number": num if ok else None, "crops": len(rs), "reads": len(got), "agree": agree,
                        "confidence": round(share * min(1.0, agree / 4), 2) if ok else 0.0,
-                       "votes": dict(Counter(got).most_common(4))}
+                       "votes": dict(ranked)}
     return result
 
 
