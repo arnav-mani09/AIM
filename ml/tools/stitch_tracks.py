@@ -35,6 +35,7 @@ numbers, not looser rules.
 import argparse
 import bisect
 import json
+import math
 import random
 import statistics
 import time
@@ -101,44 +102,60 @@ def appearance(video: Path, doc: dict, ends: dict, cache: Path) -> None:
     import cv2
     import numpy as np
 
+    if not ends:
+        return
+    frame_size = doc.get("frame_size")
+    if (not isinstance(frame_size, (list, tuple)) or len(frame_size) != 2
+            or any(type(dimension) is not int or dimension <= 0 for dimension in frame_size)):
+        raise ValueError("Appearance tracks require a positive integer [width, height] frame_size")
     if cache.exists():
-        saved = np.load(cache)
-        for key in saved.files:
-            tid, side = key.rsplit("_", 1)
-            if int(tid) in ends:
-                ends[int(tid)]["hist_" + side] = saved[key]
+        with np.load(cache) as saved:
+            for key in saved.files:
+                tid, side = key.rsplit("_", 1)
+                if int(tid) in ends:
+                    ends[int(tid)]["hist_" + side] = saved[key]
         return
 
     want = defaultdict(list)  # video frame number -> [(track, "start"/"end", box)]
     cap = cv2.VideoCapture(str(video))
-    vfps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-    for tid, e in ends.items():
-        for side in ("start", "end"):
-            t, *_, box = e["probe_" + side]
-            want[round(t * vfps)].append((tid, side, box))
-    last = max(want)
-    n = 0
-    while n <= last:
-        if not cap.grab():
-            break
-        if n in want:
-            ok, img = cap.retrieve()
-            if ok:
-                hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
-                for tid, side, (x0, y0, x1, y1) in want[n]:
-                    x0, y0 = max(0, int(x0)), max(0, int(y0))
-                    # Trim the box sides, where the background and neighbors show.
-                    pad = int((x1 - x0) * 0.2)
-                    crop = hsv[y0:int(y1), x0 + pad:max(x0 + pad + 1, int(x1) - pad)]
-                    if crop.size == 0:
-                        continue
-                    parts = []
-                    for lo, hi in ((0.0, 0.5), (0.5, 1.0)):  # top half (jersey, head), bottom (shorts, legs)
-                        part = crop[int(lo * len(crop)):max(int(lo * len(crop)) + 1, int(hi * len(crop)))]
-                        h = cv2.calcHist([part], [0, 1, 2], None, [8, 4, 4], [0, 180, 0, 256, 0, 256])
-                        parts.append(cv2.normalize(h, None).flatten())
-                    ends[tid]["hist_" + side] = np.concatenate(parts).astype("float32")
-        n += 1
+    try:
+        vfps = cap.get(cv2.CAP_PROP_FPS)
+        if not isinstance(vfps, (int, float)) or isinstance(vfps, bool) or not math.isfinite(vfps) or vfps <= 0:
+            raise ValueError("Appearance video frame rate must be finite and positive")
+        for tid, e in ends.items():
+            for side in ("start", "end"):
+                t, *_, box = e["probe_" + side]
+                want[round(t * vfps)].append((tid, side, box))
+        last = max(want)
+        n = 0
+        while n <= last:
+            if not cap.grab():
+                break
+            if n in want:
+                ok, img = cap.retrieve()
+                if ok:
+                    if (img.shape[1], img.shape[0]) != tuple(frame_size):
+                        img = cv2.resize(img, tuple(frame_size))
+                    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+                    image_height, image_width = hsv.shape[:2]
+                    for tid, side, (x0, y0, x1, y1) in want[n]:
+                        if x1 <= x0 or y1 <= y0:
+                            continue
+                        pad = int((x1 - x0) * 0.2)
+                        left, right = (min(image_width, max(0, int(value))) for value in (x0 + pad, x1 - pad))
+                        top, bottom = (min(image_height, max(0, int(value))) for value in (y0, y1))
+                        crop = hsv[top:bottom, left:right]
+                        if crop.size == 0:
+                            continue
+                        parts = []
+                        for lo, hi in ((0.0, 0.5), (0.5, 1.0)):
+                            part = crop[int(lo * len(crop)):max(int(lo * len(crop)) + 1, int(hi * len(crop)))]
+                            h = cv2.calcHist([part], [0, 1, 2], None, [8, 4, 4], [0, 180, 0, 256, 0, 256])
+                            parts.append(cv2.normalize(h, None).flatten())
+                        ends[tid]["hist_" + side] = np.concatenate(parts).astype("float32")
+            n += 1
+    finally:
+        cap.release()
     np.savez_compressed(cache, **{f"{tid}_{side}": e["hist_" + side]
                                   for tid, e in ends.items() for side in ("start", "end") if "hist_" + side in e})
 
