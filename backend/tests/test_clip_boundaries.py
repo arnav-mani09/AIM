@@ -168,6 +168,61 @@ class ClipBoundariesTest(unittest.TestCase):
                 link_clip_to_possessions(self.db, clip)
                 self.assertEqual(self.linked_ids(clip), set())
 
+    def test_historical_player_labels_require_participating_team_on_detail_and_list(self):
+        players = [
+            self.save(Player(team_id=self.team.id, name="Home Player", jersey_number="1")),
+            self.save(Player(team_id=self.opponent.id, name="Away Player", jersey_number="2")),
+            self.save(Player(team_id=self.foreign.id, name="Unrelated Player", jersey_number="3")),
+            self.save(Player(team_id=None, name="Unassigned Player", jersey_number="4")),
+        ]
+        possessions = [self.possession(player_id=player.id) for player in players]
+        possessions.append(self.possession())
+        for source_backed in (False, True):
+            with self.subTest(source_backed=source_backed):
+                clip = self.make_clip(**({"source_upload_id": self.make_source().id} if source_backed else {}))
+                for possession in possessions:
+                    self.save(ClipPossessionLink(clip_id=clip.id, possession_id=possession.id))
+                for url in (self.url, f"{self.url}/{clip.id}"):
+                    response = self.client.get(url)
+                    self.assertEqual(response.status_code, 200, response.text)
+                    data = next(row for row in response.json() if row["id"] == clip.id) if url == self.url else response.json()
+                    contexts = {row["possession_id"]: row for row in data["possession_context"]}
+                    self.assertEqual(set(contexts), {possession.id for possession in possessions})
+                    for possession, name, team in zip(possessions, ("Home Player", "Away Player", None, None, None),
+                                                      ("Home", "Opponent", None, None, None)):
+                        self.assertEqual(contexts[possession.id]["player"], name)
+                        self.assertEqual(contexts[possession.id]["team"], team)
+                    self.assertEqual(data["stats_summary"]["total_possessions"], 5)
+                    self.assertEqual({row["player"] for row in data["stats_summary"]["players"]},
+                                     {"Home Player", "Away Player"})
+                self.assertEqual(self.linked_ids(clip), {possession.id for possession in possessions})
+        for possession, player in zip(possessions, players):
+            self.assertEqual(self.db.get(Possession, possession.id).player_id, player.id)
+
+    def test_home_only_game_does_not_label_teamless_players(self):
+        player = self.save(Player(team_id=None, name="No Team", jersey_number="4"))
+        possession = self.possession(game_id=self.other_game.id, player_id=player.id)
+        clip = self.make_clip(game_id=self.other_game.id)
+        self.save(ClipPossessionLink(clip_id=clip.id, possession_id=possession.id))
+        hydrate_clip_stats(self.db, clip)
+        self.assertIsNone(clip.possession_context[0]["player"])
+        self.assertIsNone(clip.possession_context[0]["team"])
+        self.assertEqual(clip.stats_summary, {"total_possessions": 1, "players": []})
+
+    def test_rehydration_removes_labels_after_player_moves_outside_game(self):
+        player = self.save(Player(team_id=self.team.id, name="Moved Player", jersey_number="5"))
+        possession = self.possession(player_id=player.id)
+        clip = self.make_clip()
+        self.save(ClipPossessionLink(clip_id=clip.id, possession_id=possession.id))
+        hydrate_clip_stats(self.db, clip)
+        self.assertEqual(clip.possession_context[0]["player"], "Moved Player")
+        player.team_id = self.foreign.id
+        self.db.commit()
+        hydrate_clip_stats(self.db, clip)
+        self.assertIsNone(clip.possession_context[0]["player"])
+        self.assertIsNone(clip.possession_context[0]["team"])
+        self.assertEqual(clip.stats_summary["players"], [])
+
     def test_source_mismatches_block_linking_hydration_and_playback_without_fallback(self):
         sources = [self.make_source(team_id=self.foreign.id), self.make_source(game_id=self.other_game.id),
                    self.make_source(game_id=None)]

@@ -27,12 +27,23 @@ Hydration independently revalidates game/team/source consistency and filters
 stored links to the exact authorized game. Thus historical cross-game links cannot
 populate list/detail stats. It resets stale in-memory context and summaries when
 no safe stats exist. Reads do not delete or repair historical database links, and
-do not recheck their timestamp overlap (same-game manual/historical links remain).
+independently filter their timestamp overlap as well.
 
-The game is the authorization boundary, **not the player's team**. Opposing-player
-and playerless possessions within that game remain included. Player/team labels
-are taken from the possession's player record; this change does not repair invalid
-player assignments within an otherwise authorized game.
+The game is the event authorization boundary. Opposing-player and playerless
+possessions within that game remain included. Player/team labels are hydrated
+only when the referenced player's current team is one of that game's participating
+teams. Historical references to unrelated or teamless players retain the event,
+but return null player/team labels and do not populate player summary counts.
+Both valid home and opponent players remain visible. This also clears stale
+in-memory labels after a roster move; it does not reconstruct historical rosters,
+rewrite player references, or repair wrong attribution within a correct game.
+
+Three synthetic regressions reproduced four failing assertions before the label
+guard. All 26 clip-boundary tests and all 523 backend tests pass afterward with
+network access denied. Tests exercise detail/list responses, source-backed clips,
+home-only games, roster moves, unchanged stored references, and retained home,
+opponent and unassigned events. Test routes override authentication dependencies;
+these results do not establish live authorization or actual historical data quality.
 
 ## Playback
 

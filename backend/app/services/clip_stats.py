@@ -1,6 +1,7 @@
 from collections import Counter
 from typing import List
 
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
 from app.models.clip import Clip
@@ -112,7 +113,11 @@ def hydrate_clip_stats(db: Session, clip: Clip) -> Clip:
             Team.name.label("team_name"),
         )
         .join(Possession, ClipPossessionLink.possession_id == Possession.id)
-        .outerjoin(Player, Possession.player_id == Player.id)
+        .join(Game, Possession.game_id == Game.id)
+        .outerjoin(Player, and_(
+            Possession.player_id == Player.id,
+            or_(Player.team_id == Game.home_team_id, Player.team_id == Game.away_team_id),
+        ))
         .outerjoin(Team, Player.team_id == Team.id)
         .filter(ClipPossessionLink.clip_id == clip.id)
         .filter(Possession.game_id == game_id)
