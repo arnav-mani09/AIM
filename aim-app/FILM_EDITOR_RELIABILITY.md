@@ -12,12 +12,19 @@ presented as an empty successful list.
 
 Run `node scripts/check-film-workspace.cjs` from `aim-app`, or use
 `npm run test:reliability`. The committed actual-source mocked-hook harness has
-18 assertions covering pending reads, failed reads/retry, publishing failure/retry,
+29 assertions covering pending reads, failed reads/retry, publishing failure/retry,
 processing-poll termination, concurrent creation, metadata failure, and unmount
-cleanup. The original source fails its first assertion: pending segments hide the
+cleanup, playback URL failure/retry, browser media errors, and importing status.
+The original source fails its first assertion: pending segments hide the
 player. These are offline component contracts, not browser or live API evidence.
 TypeScript passes; targeted lint has no errors and four effect-state warnings
-(three retained, one in the new segment-loading effect).
+(three retained, one in the segment-loading effect).
+
+Playback has distinct pending, unavailable, and failed states. A failed signed
+playback request or browser media error exposes a deliberate retry, which obtains
+a new URL without reloading film metadata. A pending import is not labeled a
+playback failure. A failed proxy URL refresh does not discard an existing player.
+Signed URLs remain component-local; no URLs or private film data enter the tests.
 
 The earlier record and embedded harness below describe the original scoped
 change. Its expectation that processing polling retries segment reads is now

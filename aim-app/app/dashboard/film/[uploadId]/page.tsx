@@ -50,6 +50,9 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
   const [formStatus, setFormStatus] = useState<"idle" | "loading" | "error" | "success">("idle");
   const [formMessage, setFormMessage] = useState("");
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const [videoLoading, setVideoLoading] = useState(true);
+  const [videoError, setVideoError] = useState(false);
+  const [playbackAttempt, setPlaybackAttempt] = useState(0);
   const [previewBounds, setPreviewBounds] = useState<{ start: number; end: number } | null>(null);
   const [publishingIds, setPublishingIds] = useState<Set<number>>(new Set());
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -150,17 +153,22 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
       return;
     }
     let cancelled = false;
+    setVideoLoading(true);
+    setVideoError(false);
     fetchFilmPlaybackUrl(token, Number(teamId), uploadId)
       .then(({ url }) => {
         if (!cancelled) setVideoUrl(url);
       })
       .catch(() => {
-        if (!cancelled) setVideoUrl(null);
+        if (!cancelled) setVideoError(true);
+      })
+      .finally(() => {
+        if (!cancelled) setVideoLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [token, teamId, uploadId, playable, hasProxy]);
+  }, [token, teamId, uploadId, playable, hasProxy, playbackAttempt]);
 
   const durationMinutes = useMemo(() => {
     if (!upload?.duration_seconds) return null;
@@ -338,7 +346,7 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
               Watch the film, preview suggested segments, or publish clips for your team. Manual segments are
               available after processing finishes. Shot review is optional.
             </p>
-            {videoUrl ? (
+            {videoUrl && (
               <div className="mt-6 overflow-hidden rounded-xl bg-ink">
                 <video
                   ref={videoRef}
@@ -346,10 +354,31 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
                   src={videoUrl}
                   className="max-h-[65vh] w-full"
                   onLoadedMetadata={handleMetadataLoaded}
+                  onError={() => {
+                    setVideoUrl(null);
+                    setVideoLoading(false);
+                    setVideoError(true);
+                  }}
                 />
               </div>
-            ) : (
-              <p className="mt-6 text-sm text-red-500">Video preview failed to load.</p>
+            )}
+            {playable && videoLoading && !videoUrl && (
+              <p role="status" className="mt-6 text-sm text-subtext">Loading video…</p>
+            )}
+            {playable && videoError && (
+              <div role="alert" className="mt-6 space-y-3">
+                <p className="text-sm text-red-500">Video preview failed to load. Your film and segments have not been deleted.</p>
+                <button type="button" className="btn-secondary" disabled={videoLoading} onClick={() => {
+                  setVideoLoading(true);
+                  setVideoError(false);
+                  setPlaybackAttempt((attempt) => attempt + 1);
+                }}>
+                  Retry video
+                </button>
+              </div>
+            )}
+            {!playable && !isError && (
+              <p role="status" className="mt-6 text-sm text-subtext">Video will be available after the film transfer finishes.</p>
             )}
           </section>
 
