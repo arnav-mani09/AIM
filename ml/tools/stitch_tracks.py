@@ -101,6 +101,10 @@ def appearance(video: Path, doc: dict, ends: dict, cache: Path) -> None:
     Saved to `cache` so reruns skip the film."""
     import cv2
     import numpy as np
+    try:
+        from .video_clock import capture_clock_matches
+    except ImportError:
+        from video_clock import capture_clock_matches
 
     if not ends:
         return
@@ -133,7 +137,7 @@ def appearance(video: Path, doc: dict, ends: dict, cache: Path) -> None:
                 break
             if n in want:
                 ok, img = cap.retrieve()
-                if ok:
+                if ok and capture_clock_matches(cap, n / vfps):
                     if (img.shape[1], img.shape[0]) != tuple(frame_size):
                         img = cv2.resize(img, tuple(frame_size))
                     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)

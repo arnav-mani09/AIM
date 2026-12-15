@@ -2,6 +2,8 @@
 
 from contextlib import ExitStack
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -24,12 +26,18 @@ class StitchAppearanceIntegrityTest(unittest.TestCase):
         self.frame = np.arange(20 * 20 * 3, dtype=np.uint8).reshape(20, 20, 3)
         self.capture = Mock()
         self.capture.get.return_value = 10.0
+        self.capture.get.side_effect = lambda field: (
+            self.capture.get.return_value if field == cv2.CAP_PROP_FPS
+            else self.capture.grab.call_count if field == cv2.CAP_PROP_POS_FRAMES
+            else (self.capture.grab.call_count - 1) * 1000 / self.capture.get.return_value
+        )
         self.capture.grab.return_value = True
         self.capture.retrieve.side_effect = lambda: (True, self.frame.copy())
         self.open_capture = self.stack.enter_context(patch.object(cv2, "VideoCapture", return_value=self.capture))
         self.doc = {"frame_size": [20, 20]}
 
     def extract(self, box=(4, 2, 16, 18)):
+        self.capture.grab.reset_mock()
         probe = (0.0, 10, 18, 16, 1, 0, box)
         ends = {7: {"probe_start": probe, "probe_end": probe}}
         stitch_tracks.appearance(Path("never-open.mp4"), self.doc, ends, self.cache)
@@ -105,6 +113,82 @@ class StitchAppearanceIntegrityTest(unittest.TestCase):
         self.assertIsNone(saved.zip)
         np.testing.assert_array_equal(result["hist_start"], np.ones(256, dtype=np.float32))
         self.open_capture.assert_not_called()
+
+    def test_inconsistent_decoded_clock_cannot_publish_appearance(self):
+        self.capture.get.side_effect = lambda field: {
+            cv2.CAP_PROP_FPS: 10.0, cv2.CAP_PROP_POS_FRAMES: 1.0, cv2.CAP_PROP_POS_MSEC: 100.0,
+        }[field]
+        result = self.extract()
+        self.assertNotIn("hist_start", result)
+        self.assertNotIn("hist_end", result)
+
+    def test_consistent_but_wrong_decoded_frame_cannot_publish_appearance(self):
+        self.capture.get.side_effect = lambda field: {
+            cv2.CAP_PROP_FPS: 10.0, cv2.CAP_PROP_POS_FRAMES: 2.0, cv2.CAP_PROP_POS_MSEC: 100.0,
+        }[field]
+        result = self.extract()
+        self.assertNotIn("hist_start", result)
+        self.assertNotIn("hist_end", result)
+
+    def test_unavailable_decoded_clock_cannot_publish_appearance(self):
+        self.capture.get.side_effect = lambda field: 10.0 if field == cv2.CAP_PROP_FPS else float("nan")
+        result = self.extract()
+        self.assertNotIn("hist_start", result)
+        self.assertNotIn("hist_end", result)
+
+    def test_valid_later_probe_keeps_native_frame_sampling(self):
+        probe = (0.4, 10, 18, 16, 1, 4, (4, 2, 16, 18))
+        ends = {7: {"probe_start": probe, "probe_end": probe}}
+        stitch_tracks.appearance(Path("never-open.mp4"), self.doc, ends, self.cache)
+        self.assertIn("hist_start", ends[7])
+        self.assertIn("hist_end", ends[7])
+        self.assertEqual(self.capture.grab.call_count, 5)
+        self.capture.release.assert_called_once()
+
+
+class StitchAppearanceDecodedClockTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("ffmpeg"), "Synthetic video tools unavailable")
+    def test_actual_constant_rate_decode_preserves_probe_pixels(self):
+        base = np.arange(32 * 32 * 3, dtype=np.uint16).reshape(32, 32, 3)
+        frames = np.stack([((base + frame_index * 19) % 256).astype(np.uint8) for frame_index in range(10)])
+        self.assertFalse(np.array_equal(frames[4], frames[8]))
+        with tempfile.TemporaryDirectory(prefix="aim-stitch-cfr-") as directory:
+            source = Path(directory) / "synthetic.mov"
+            cache = Path(directory) / "synthetic.npz"
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24",
+                            "-s", "32x32", "-r", "10", "-i", "pipe:0", "-c:v", "png", str(source)],
+                           input=frames.tobytes(), check=True, capture_output=True, timeout=15)
+            ends = {7: {"probe_start": (0.4, 8, 14, 12, 1, 4, (2, 2, 14, 14)),
+                        "probe_end": (0.8, 8, 14, 12, 1, 8, (2, 2, 14, 14))}}
+            with patch.object(cv2, "calcHist", wraps=cv2.calcHist) as histogram:
+                stitch_tracks.appearance(source, {"frame_size": [16, 16]}, ends, cache)
+            self.assertEqual(histogram.call_count, 4)
+            for call, frame_index, top, bottom in zip(histogram.call_args_list, (4, 4, 8, 8),
+                                                      (2, 8, 2, 8), (8, 14, 8, 14)):
+                expected = cv2.cvtColor(cv2.resize(frames[frame_index], (16, 16)), cv2.COLOR_BGR2HSV)
+                np.testing.assert_array_equal(call.args[0][0], expected[top:bottom, 4:12])
+            with np.load(cache) as saved:
+                self.assertEqual(set(saved.files), {"7_start", "7_end"})
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "Synthetic video tools unavailable")
+    def test_actual_variable_rate_decode_cannot_publish_grid_mismatched_pixels(self):
+        frames = np.concatenate([np.full((4, 32, 32, 3), [0, 0, 255], dtype=np.uint8),
+                                 np.full((4, 32, 32, 3), [255, 0, 0], dtype=np.uint8)])
+        with tempfile.TemporaryDirectory(prefix="aim-stitch-vfr-") as directory:
+            source = Path(directory) / "synthetic.mov"
+            cache = Path(directory) / "synthetic.npz"
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24",
+                            "-s", "32x32", "-r", "10", "-i", "pipe:0", "-vf",
+                            "setpts='if(lt(N,5),N/(10*TB),(N-4)/TB+0.4/TB)'",
+                            "-fps_mode", "vfr", "-c:v", "png", str(source)],
+                           input=frames.tobytes(), check=True, capture_output=True, timeout=15)
+            probe = (0.4, 16, 32, 32, 1, 4, (0, 0, 32, 32))
+            ends = {7: {"probe_start": probe, "probe_end": probe}}
+            stitch_tracks.appearance(source, {"frame_size": [32, 32]}, ends, cache)
+            self.assertNotIn("hist_start", ends[7])
+            self.assertNotIn("hist_end", ends[7])
+            with np.load(cache) as saved:
+                self.assertEqual(saved.files, [])
 
 
 if __name__ == "__main__":

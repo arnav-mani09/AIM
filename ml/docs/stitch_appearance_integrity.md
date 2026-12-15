@@ -37,3 +37,27 @@ cache certification, and no private caches were regenerated here. Short reads
 can still leave partial appearance coverage under the existing optional-evidence
 policy. No real film, inference, training, network calls, or accuracy evaluation
 was used.
+
+## Decoded-frame clock guard
+
+The loop's requested ordinal alone did not prove that `retrieve()` supplied that
+frame. Fresh histogram extraction now uses the shared conservative OpenCV clock
+guard: decoded frame index, timestamp and FPS must agree, and the timestamp must
+match the requested native-grid time. Inconsistent, unavailable, or consistently
+wrong-frame clocks yield no histogram for that observation. Existing caches
+still bypass fresh decoding and are not retrospectively clock-certified.
+
+Three new synthetic checks fail against the previous implementation, which
+published histograms for each wrong/unknown clock. They pass with the guard;
+an additional positive control confirms a valid later probe still decodes through
+the expected native frame. All 14 appearance tests pass. This is conservative
+constant-frame-rate evidence validation, not VFR support, source-film identity
+proof, or completeness assurance. The existing optional-appearance matching
+policy is unchanged when histograms are unavailable.
+
+Two generated-video integration controls additionally exercise actual FFmpeg
+encoding and OpenCV decoding, without game footage. Distinct constant-rate
+frames at .4/.8 seconds reproduce the exact expected resized histogram inputs;
+a variable-rate fixture cannot publish grid-mismatched pixels. All 16 appearance
+tests pass. These small codec fixtures do not establish compatibility with every
+container, source PTS layout, rotation, or camera format.
