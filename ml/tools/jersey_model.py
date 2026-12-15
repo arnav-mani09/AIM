@@ -37,6 +37,7 @@ Everything stays in ml/data (gitignored); the crops show minors.
 import argparse
 import io
 import json
+import math
 import pickle
 import random
 from collections import Counter, defaultdict
@@ -65,15 +66,28 @@ def training_set(game: str) -> list[tuple[bytes, str]]:
     crops = pickle.loads((base.parent / (base.name + ".crops.pkl")).read_bytes())
     reads = json.loads((base.parent / (base.name + ".reads.json")).read_text())
     votes = json.loads((base.parent / (base.name + ".jerseys.json")).read_text())
+    if not isinstance(reads, list) or len(crops) != len(reads):
+        raise ValueError("OCR row count must match the jersey crop count")
     by = defaultdict(list)
-    for (tid, t, jpg), (_, _, r) in zip(crops, reads):
-        by[tid].append((jpg, best_reading(r)))
+    for crop, read in zip(crops, reads):
+        if (not isinstance(crop, (list, tuple)) or len(crop) != 3
+                or not isinstance(read, list) or len(read) != 3):
+            raise ValueError("OCR rows and jersey crops must contain track, time, and payload")
+        tid, time, jpg = crop
+        read_tid, read_time, readings = read
+        if (any(isinstance(value, bool) or not isinstance(value, (int, float))
+                or not math.isfinite(value) or value < 0 for value in (time, read_time))
+                or str(tid) != str(read_tid) or time != read_time):
+            raise ValueError("OCR rows must match jersey crop tracks and timestamps in order")
+        by[str(tid)].append((jpg, best_reading(readings)))
     out = []
     for tid, v in votes.items():
         if not v.get("number") or v.get("confidence", 0) < LABEL_CONF:
             continue
         items, num = by[tid], v["number"]
         hits = [i for i, (_, rd) in enumerate(items) if rd == num]
+        if not hits:
+            raise ValueError("Jersey vote has no supporting bound OCR reads")
         for jpg, rd in items[hits[0]:hits[-1] + 1]:
             if rd in (None, num):
                 out.append((jpg, num))
@@ -289,6 +303,8 @@ def vote_model(game_stem: str, preds_name: str, roster: dict | None = None, doc:
     and the tracks doc, each crop's reading is its likeliest number on that team's roster."""
     crops = pickle.loads((JER / f"{game_stem}.crops.pkl").read_bytes())
     preds = json.loads((JER / f"{game_stem}.preds-{preds_name}.json").read_text())
+    if not isinstance(preds, list) or len(preds) != len(crops):
+        raise ValueError("Jersey prediction row count must match the crop count")
     per = defaultdict(list)
     for (tid, t, _), top in zip(crops, preds):
         if top and not isinstance(top[0], list):  # older files kept only the best reading

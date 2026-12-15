@@ -4,11 +4,11 @@ This checklist separates code-level evidence from live verification. A source
 push, passing tests, or healthy web process does not certify a usable film pipeline
 or accurate basketball statistics. Review remains optional for coaches.
 
-## Verified locally on December 13, 2026
+## Latest local verification
 
-- Backend discovery: 513 tests passed with network access denied, including nine
+- Backend discovery: 520 tests passed with network access denied, including nine
   deployment-workflow checks using fake HTTP commands.
-- The combined ML/worker regression suite passes 739 tests with network access
+- The combined ML/worker regression suite passes 748 tests with network access
   denied. This does not measure basketball accuracy on additional games.
 - Frontend actual-source harnesses: library loading 8, link-import retries 15,
   clip playback 13, unknown points 30, legacy possession values 64 checks passed.

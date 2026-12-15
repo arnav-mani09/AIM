@@ -204,6 +204,8 @@ def read_crops(crops_path: Path, local: bool) -> Path:
         with app.run():
             parts = list(remote_read.map([jpegs[k:k + size] for k in range(0, len(jpegs), size)]))
         reads = [r for p in parts for r in p]
+    if not isinstance(reads, list) or len(reads) != len(crops):
+        raise ValueError("OCR result count must match the jersey crop count")
     path = crops_path.with_name(crops_path.name.replace(".crops.pkl", ".reads.json"))
     path.write_text(json.dumps([[tid, t, r] for (tid, t, _), r in zip(crops, reads)]))
     print(f"{len(reads)} crops read, {sum(1 for r in reads if r)} with digits -> {path}")
