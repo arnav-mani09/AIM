@@ -5,6 +5,7 @@ links player boxes into tracks with ByteTrack, and keeps each track's jersey col
 the backend can name the two teams once it knows their colors.
 """
 
+import math
 import subprocess
 import sys
 from collections.abc import Mapping
@@ -53,8 +54,13 @@ def load_model(weights: Path, device: str = "cuda"):
 
 def output_size(width: int, height: int) -> tuple[int, int]:
     """Frame size the detector sees: at most MAX_HEIGHT tall, even width. Boxes use it."""
+    if any(type(value) is not int or value <= 0 for value in (width, height)):
+        raise ValueError("Video dimensions must be positive integers")
     out_h = min(height, MAX_HEIGHT)
-    return round(width * out_h / height / 2) * 2, out_h
+    out_w = round(width * out_h / height / 2) * 2
+    if out_w <= 0:
+        raise ValueError("Video dimensions produce an empty detector raster")
+    return out_w, out_h
 
 
 def _close_decoder(proc, stop: bool) -> int:
@@ -92,6 +98,8 @@ def _close_decoder(proc, stop: bool) -> int:
 
 def read_frames(path: Path, fps: int, width: int, height: int):
     """Yield (seconds, BGR frame) at `fps`, scaled to output_size()."""
+    if type(fps) is not int or fps <= 0:
+        raise ValueError("Sampling rate must be a positive integer")
     out_w, out_h = output_size(width, height)
     cmd = ["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:v:0", "-vf", f"fps={fps},scale={out_w}:{out_h}",
            "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
@@ -180,7 +188,20 @@ def detect_and_track(path: Path, info: dict, weights: Path, model_version: str, 
 
     Player boxes down to cutoffs["player"] go to ByteTrack, which uses the weak ones only to
     keep existing tracks alive; a new track needs a box scoring new_track_score or more."""
-    cutoffs = cutoffs or {"ball": 0.2, "player": 0.1, "referee": 0.35, "rim": 0.5}
+    if type(fps) is not int or fps <= 0:
+        raise ValueError("Sampling rate must be a positive integer")
+    if type(batch_size) is not int or batch_size <= 0:
+        raise ValueError("Detector batch size must be a positive integer")
+    output_size(info["width"], info["height"])
+    if cutoffs is None:
+        cutoffs = {"ball": 0.2, "player": 0.1, "referee": 0.35, "rim": 0.5}
+    if not isinstance(cutoffs, Mapping) or set(cutoffs) != set(CLASSES.values()):
+        raise ValueError("Detector cutoffs must specify exactly the four AIM classes")
+    for value in (*cutoffs.values(), new_track_score):
+        if (not isinstance(value, (int, float)) or isinstance(value, bool)
+                or not 0 <= value <= 1 or not math.isfinite(value)):
+            raise ValueError("Detector thresholds must be finite probabilities")
+    cutoffs = dict(cutoffs)
     from yolox.utils import postprocess
 
     model, num_classes, size = load_model(weights, device)
