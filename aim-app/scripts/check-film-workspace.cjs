@@ -143,6 +143,55 @@ async function mount() {
   assert.equal(nodes(concurrent.render(), (node) => node.type === "video").length, 1);
   concurrent.close();
 
+  const readBeforeSave = await mount();
+  await readBeforeSave.ready();
+  const overlappingSave = readBeforeSave.submit();
+  const savedSegment = { id: 8, label: "Single saved cut", start_second: 30, end_second: 40 };
+  readBeforeSave.reads.segments[0].resolve([savedSegment]);
+  await readBeforeSave.flush();
+  readBeforeSave.reads.create[0].resolve({ ...savedSegment, label: "Canonical saved cut" });
+  await overlappingSave;
+  await readBeforeSave.flush();
+  assert.equal(nodes(readBeforeSave.render(), (node) => node.type === "li").length, 1,
+    "An overlapping list and save for the same segment must render one card");
+  assert.ok(text(readBeforeSave.render()).includes("Canonical saved cut"));
+  readBeforeSave.close();
+
+  const recoveredRange = await mount();
+  await recoveredRange.ready();
+  const rangeVideo = () => nodes(recoveredRange.render(), (node) => node.type === "video")[0];
+  const rangeControl = (id) => nodes(recoveredRange.render(), (node) => node.props.id === id)[0];
+  async function loadRangeMetadata(duration) {
+    rangeVideo().props.ref.current = { duration };
+    rangeVideo().props.onLoadedMetadata();
+    await recoveredRange.flush();
+  }
+  await loadRangeMetadata(3600);
+  assert.equal(rangeControl("segment-start").props.value, 0);
+  assert.equal(rangeControl("segment-end").props.value, 3600);
+  rangeControl("segment-start").props.onChange({ target: { value: "30" } });
+  await recoveredRange.flush();
+  rangeControl("segment-end").props.onChange({ target: { value: "40" } });
+  await recoveredRange.flush();
+  rangeVideo().props.onError();
+  await recoveredRange.flush();
+  recoveredRange.click("Retry video");
+  await recoveredRange.flush();
+  recoveredRange.reads.playback[1].resolve({ url: "recovered-film" });
+  await recoveredRange.flush();
+  await loadRangeMetadata(3600);
+  assert.equal(rangeControl("segment-start").props.value, 30);
+  assert.equal(rangeControl("segment-end").props.value, 40);
+  for (const invalidDuration of [NaN, Infinity, -1, 0]) await loadRangeMetadata(invalidDuration);
+  assert.equal(rangeControl("segment-start").props.value, 30);
+  assert.equal(rangeControl("segment-end").props.value, 40);
+  const rangeSave = recoveredRange.submit();
+  assert.equal(recoveredRange.reads.create[0].args[3].start_second, 30);
+  assert.equal(recoveredRange.reads.create[0].args[3].end_second, 40);
+  recoveredRange.reads.create[0].resolve(savedSegment);
+  await rangeSave;
+  recoveredRange.close();
+
   const failed = await mount();
   failed.reads.upload[0].reject(new Error("Film unavailable"));
   await failed.flush();
@@ -190,5 +239,5 @@ async function mount() {
   assert.ok(!text(importing.render()).includes("Video preview failed"));
   assert.equal(importing.reads.playback.length, 0);
   importing.close();
-  console.log("Film workspace: 29 failure-isolation and recovery checks passed");
+  console.log("Film workspace: 39 failure-isolation and recovery checks passed");
 })().catch((error) => { console.error(error); process.exitCode = 1; });

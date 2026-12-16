@@ -69,6 +69,9 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
   const [shotChart, setShotChart] = useState<ShotChartRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshRevision = useRef(0);
 
   const [selectedZone, setSelectedZone] = useState<ShotZone | null>(null);
   const [selectedPlayerId, setSelectedPlayerId] = useState<number | "">("");
@@ -141,18 +144,30 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
   useEffect(() => {
     if (!token || !teamId) return;
     loadAll(token, Number(teamId));
+    return () => { refreshRevision.current += 1; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, teamId, gameId]);
 
-  const refresh = () => {
+  const refresh = async () => {
     if (!token || !teamId) return;
-    Promise.all([
-      fetchPossessions(token, Number(teamId), gameId, { shotOnly: true }),
-      fetchShotChart(token, Number(teamId), gameId),
-    ]).then(([possessionsData, chartData]) => {
+    const revision = ++refreshRevision.current;
+    setRefreshing(true);
+    setRefreshError(null);
+    try {
+      const [possessionsData, chartData] = await Promise.all([
+        fetchPossessions(token, Number(teamId), gameId, { shotOnly: true }),
+        fetchShotChart(token, Number(teamId), gameId),
+      ]);
+      if (revision !== refreshRevision.current) return;
       setPossessions(possessionsData);
       setShotChart(chartData);
-    });
+    } catch {
+      if (revision === refreshRevision.current) {
+        setRefreshError("Could not refresh shots. Your last saved changes may not appear yet.");
+      }
+    } finally {
+      if (revision === refreshRevision.current) setRefreshing(false);
+    }
   };
 
   const resetForm = () => {
@@ -321,6 +336,15 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
         <p className="text-red-500">{error}</p>
       ) : game ? (
         <>
+          {refreshError && (
+            <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+              <p>{refreshError}</p>
+              <button type="button" onClick={() => { void refresh(); }} disabled={refreshing} className="mt-2 font-semibold underline">
+                Retry loading shots
+              </button>
+            </div>
+          )}
+          {refreshing && <p role="status" className="text-sm text-subtext">Refreshing shots…</p>}
           <section className="section-card">
             <h1 className="text-3xl font-semibold text-ink">{game.matchup}</h1>
             <p className="mt-1 text-sm text-subtext">{formatLocalDateTime(game.scheduled_at)}</p>

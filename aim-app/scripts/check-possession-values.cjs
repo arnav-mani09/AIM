@@ -63,8 +63,11 @@ async function mount(records, role = "coach", createPlayer = async () => ({ id: 
     fetchFilmPlaybackUrl: async () => ({ url: "mock-film-url" }),
     createPlayer,
     fetchPlayers: async () => [{ id: 9, name: "Shooter", jersey_number: "9" }, { id: 10, name: "Other", jersey_number: "10" }],
-    fetchPossessions: async (token, team, game) => { reads.push({ team, game }); return scopeRecords(team, game); },
-    fetchShotChart: async () => null,
+    fetchPossessions: async (token, team, game) => {
+      reads.push({ team, game });
+      return options.readPossessions ? options.readPossessions(reads.length, team, game) : scopeRecords(team, game);
+    },
+    fetchShotChart: async () => options.readChart ? options.readChart() : null,
     async updatePossession(token, team, game, id, payload) {
       const serialized = JSON.parse(JSON.stringify(payload));
       calls.push({ method: "PATCH", token, team, game, id, payload: serialized });
@@ -155,6 +158,56 @@ async function main() {
     catch (error) { failed += 1; console.error(`FAIL ${name}: ${error.message}`); }
     finally { clearTimeout(timer); }
   }
+  await check("older refresh cannot overwrite newer shot list and chart", async () => {
+    const older = deferred();
+    const newer = deferred();
+    const olderChart = deferred();
+    const newerChart = deferred();
+    let chartReads = 0;
+    const editor = await mount([{ ...base }], "coach", undefined, {
+      readPossessions: (count) => count === 1 ? [{ ...base }] : count === 2 ? older.promise : newer.promise,
+      readChart: () => ++chartReads === 1 ? null : chartReads === 2 ? olderChart.promise : newerChart.promise,
+    });
+    editor.edit(); editor.notes("First save"); await editor.submit();
+    editor.edit(); editor.notes("Second save"); await editor.submit();
+    newer.resolve([{ ...base, outcome: "Newest server snapshot" }]);
+    newerChart.resolve({ marker: "newest" });
+    await settle();
+    assert.match(text(editor.render()), /Newest server snapshot/);
+    older.resolve([{ ...base, outcome: "Stale server snapshot" }]);
+    olderChart.resolve({ marker: "stale" });
+    await settle();
+    assert.match(text(editor.render()), /Newest server snapshot/);
+    assert.doesNotMatch(text(editor.render()), /Stale server snapshot/);
+    assert.equal(nodes(editor.render(), (node) => node.type === "chart")[0].props.data.marker, "newest");
+  });
+  await check("failed post-save refresh preserves workspace and has a working retry", async () => {
+    const unhandled = [];
+    const onUnhandled = (error) => unhandled.push(error);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const editor = await mount([{ ...base }], "coach", undefined, {
+        readPossessions: (count) => {
+          if (count === 2) return Promise.reject(new Error("Private server diagnostics"));
+          return [{ ...base, outcome: count === 1 ? "Original" : "Refreshed after retry" }];
+        },
+      });
+      editor.edit(); editor.notes("Saved notes"); await editor.submit();
+      await new Promise(setImmediate);
+      assert.equal(unhandled.length, 0, "Refresh rejection escaped its handler");
+      assert.match(text(editor.render()), /Test game/);
+      assert.match(text(editor.render()), /Original/);
+      assert.match(text(editor.render()), /could not refresh/i);
+      assert.doesNotMatch(text(editor.render()), /Private server diagnostics/);
+      assert.equal(editor.calls.length, 1);
+      editor.click("Retry loading shots"); await settle();
+      assert.match(text(editor.render()), /Refreshed after retry/);
+      assert.doesNotMatch(text(editor.render()), /could not refresh/i);
+      assert.equal(editor.calls.length, 1, "Read retry must not repeat the saved mutation");
+    } finally {
+      process.removeListener("unhandledRejection", onUnhandled);
+    }
+  });
   for (const method of ["POST", "PATCH"]) {
     await check(`same-render duplicate ${method} sends only one request`, async () => {
       const save = deferred();

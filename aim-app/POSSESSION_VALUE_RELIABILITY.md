@@ -1,5 +1,26 @@
 # Legacy possession editor value reliability
 
+## Shot refresh recovery follow-up
+
+The editor previously launched post-save and post-delete refreshes without a
+rejection handler. A failed read produced an unhandled rejection despite a
+successful mutation. Two refreshes could also finish out of order, letting the
+older shot list and chart overwrite the newer server snapshot.
+
+Refreshes now carry a monotonically increasing request revision. Only the latest
+request may update the list, chart, pending status or error. Effect cleanup
+invalidates old refreshes. Read failure keeps the existing workspace visible and
+shows a sanitized warning with a read-only retry; retry never repeats the saved
+mutation. The warning explicitly says saved changes may not yet be visible, rather
+than treating stale displayed data as current or claiming that saving failed.
+
+`node scripts/check-possession-values.cjs` runs 66 actual-source mocked-hook checks.
+The two added checks fail against `f7e0f70`: stale data overwrites the newer result,
+and a rejected refresh escapes handling. They pass after the fix, including a
+working retry, chart/list consistency, retained workspace, and no duplicate save.
+TypeScript and targeted lint pass (three existing effect-state warnings). No
+browser or live API behavior is certified by this offline harness.
+
 ## Scope and behavior
 
 This change applies only to the manual game breakdown editor in

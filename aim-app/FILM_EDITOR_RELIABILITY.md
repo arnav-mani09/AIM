@@ -12,7 +12,7 @@ presented as an empty successful list.
 
 Run `node scripts/check-film-workspace.cjs` from `aim-app`, or use
 `npm run test:reliability`. The committed actual-source mocked-hook harness has
-29 assertions covering pending reads, failed reads/retry, publishing failure/retry,
+39 assertions covering pending reads, failed reads/retry, publishing failure/retry,
 processing-poll termination, concurrent creation, metadata failure, and unmount
 cleanup, playback URL failure/retry, browser media errors, and importing status.
 The original source fails its first assertion: pending segments hide the
@@ -25,6 +25,23 @@ playback request or browser media error exposes a deliberate retry, which obtain
 a new URL without reloading film metadata. A pending import is not labeled a
 playback failure. A failed proxy URL refresh does not discard an existing player.
 Signed URLs remain component-local; no URLs or private film data enter the tests.
+
+### Recovery preserves selected cuts
+
+Independent offline review of `f7e0f70` reproduced two further failures. A video
+error/retry remount reset a selected 30–40 second cut to the entire 3,600-second
+film on the next metadata event. An overlapping list response and segment POST
+response for ID 8 rendered two cards with the same React key.
+
+Metadata now initializes the default range only once per keyed film instance;
+manual edits and applying an existing segment also mark the range initialized.
+Subsequent metadata updates duration without replacing the selection, and invalid
+or nonpositive whole-second durations do not modify it. Successful segment saves
+upsert by ID, complementing the existing list-side merge. The expanded harness
+checks both response orders, canonical save fields, playback recovery, unchanged
+selected endpoints, and the eventual submitted range. Before the fixes, the new
+overlap regression fails with two cards instead of one. Both regressions pass
+afterward. These remain mocked component checks, not live media/API verification.
 
 The earlier record and embedded harness below describe the original scoped
 change. Its expectation that processing polling retries segment reads is now

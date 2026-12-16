@@ -58,6 +58,7 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const activeRef = useRef(false);
   const createPendingRef = useRef(false);
+  const rangeInitializedRef = useRef(false);
   const publishPendingRef = useRef(new Set<number>());
   const statusLabel = upload?.status ?? "processing";
   const isReady = statusLabel === "ready";
@@ -177,14 +178,18 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
 
   const handleMetadataLoaded = () => {
     const video = videoRef.current;
-    if (!video) return;
+    if (!video || !Number.isFinite(video.duration) || video.duration < 1) return;
     const total = Math.floor(video.duration);
     setDuration(total);
-    setStartValue(0);
-    setEndValue(total);
+    if (!rangeInitializedRef.current) {
+      rangeInitializedRef.current = true;
+      setStartValue(0);
+      setEndValue(total);
+    }
   };
 
   const handleStartChange = (value: number) => {
+    rangeInitializedRef.current = true;
     if (value >= endValue) {
       setStartValue(endValue - 1);
     } else {
@@ -193,6 +198,7 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
   };
 
   const handleEndChange = (value: number) => {
+    rangeInitializedRef.current = true;
     if (value <= startValue) {
       setEndValue(startValue + 1);
     } else {
@@ -234,6 +240,7 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
   };
 
   const applySegmentToForm = (segment: FilmSegment) => {
+    rangeInitializedRef.current = true;
     setStartValue(segment.start_second);
     setEndValue(segment.end_second);
     setLabel(segment.label ?? "");
@@ -254,7 +261,8 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
         notes: notes || undefined,
       });
       if (!activeRef.current) return;
-      setSegments((prev) => [...prev, segment].sort((a, b) => a.start_second - b.start_second));
+      setSegments((prev) => [...prev.filter((entry) => entry.id !== segment.id), segment]
+        .sort((a, b) => a.start_second - b.start_second));
       setLabel("");
       setNotes("");
       setFormStatus("success");
