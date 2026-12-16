@@ -55,12 +55,17 @@ async function mount(records, role = "coach", createPlayer = async () => ({ id: 
   let route = { teamId: "5", gameId: 7 };
   const calls = [];
   const reads = [];
+  const playbackCalls = [];
   const scopeRecords = (team, game) => options.recordsByScope?.[`${team}:${game}`] ?? records;
   const api = {
     fetchTeams: async () => [5, 6].map((id) => ({ team: { id }, role })),
     canManageRoster: (membership) => ["coach", "admin"].includes(membership?.role),
-    fetchGame: async (token, team, game) => ({ id: game, matchup: "Test game", scheduled_at: "2026-12-10T12:00:00Z", primary_upload_id: 21 }),
-    fetchFilmPlaybackUrl: async () => ({ url: "mock-film-url" }),
+    fetchGame: async (token, team, game) => ({ id: game, matchup: "Test game", scheduled_at: "2026-12-10T12:00:00Z",
+      primary_upload_id: Object.hasOwn(options, "primaryUploadId") ? options.primaryUploadId : 21 }),
+    fetchFilmPlaybackUrl: async (...args) => {
+      playbackCalls.push(args);
+      return options.readPlayback ? options.readPlayback(playbackCalls.length) : { url: "mock-film-url" };
+    },
     createPlayer,
     fetchPlayers: async () => [{ id: 9, name: "Shooter", jersey_number: "9" }, { id: 10, name: "Other", jersey_number: "10" }],
     fetchPossessions: async (token, team, game) => {
@@ -121,7 +126,7 @@ async function mount(records, role = "coach", createPlayer = async () => ({ id: 
     return result;
   };
   return {
-    calls, reads, render,
+    calls, reads, playbackCalls, render,
     async navigate(teamId, gameId) {
       route = { teamId, gameId };
       for (let turn = 0; turn < 5; turn += 1) { render(); await settle(); }
@@ -158,6 +163,48 @@ async function main() {
     catch (error) { failed += 1; console.error(`FAIL ${name}: ${error.message}`); }
     finally { clearTimeout(timer); }
   }
+  await check("linked film loading is distinct from missing film", async () => {
+    const playback = deferred();
+    const editor = await mount([{ ...base }], "coach", undefined, { readPlayback: () => playback.promise });
+    assert.match(text(editor.render()), /Loading video/);
+    assert.doesNotMatch(text(editor.render()), /No film linked/);
+    assert.equal(editor.playbackCalls.length, 1);
+    playback.resolve({ url: "loaded-film" }); await settle();
+    assert.equal(nodes(editor.render(), (node) => node.type === "video")[0].props.src, "loaded-film");
+  });
+  await check("playback failure retries only the signed URL and preserves edits", async () => {
+    const editor = await mount([{ ...base }], "coach", undefined, {
+      readPlayback: (count) => count === 1 ? Promise.reject(new Error("Private provider detail")) : { url: "recovered-game-film" },
+    });
+    assert.match(text(editor.render()), /Video preview could not load/);
+    assert.doesNotMatch(text(editor.render()), /No film linked|Private provider detail/);
+    editor.edit(); editor.notes("Unsaved notes survive playback recovery");
+    const shotReads = editor.reads.length;
+    editor.click("Retry video"); editor.render(); await settle();
+    assert.equal(editor.playbackCalls.length, 2);
+    assert.deepEqual(editor.playbackCalls[1], ["test-token", 5, 21]);
+    assert.equal(editor.reads.length, shotReads);
+    assert.equal(editor.notesValue(), "Unsaved notes survive playback recovery");
+    assert.equal(nodes(editor.render(), (node) => node.type === "video")[0].props.src, "recovered-game-film");
+  });
+  await check("browser media errors expose playback retry rather than lost film", async () => {
+    const editor = await mount([{ ...base }]);
+    const video = nodes(editor.render(), (node) => node.type === "video")[0];
+    assert.equal(typeof video.props.onError, "function");
+    video.props.onError();
+    assert.match(text(editor.render()), /Video preview could not load/);
+    assert.doesNotMatch(text(editor.render()), /No film linked/);
+    editor.click("Retry video"); editor.render(); await settle();
+    assert.equal(editor.playbackCalls.length, 2);
+    assert.equal(nodes(editor.render(), (node) => node.type === "video").length, 1);
+  });
+  await check("unlinked games retain manual logging without playback requests", async () => {
+    const editor = await mount([{ ...base }], "coach", undefined, { primaryUploadId: null });
+    assert.match(text(editor.render()), /No film linked/);
+    assert.equal(editor.playbackCalls.length, 0);
+    editor.edit(); editor.notes("Manual correction"); await editor.submit();
+    assert.equal(editor.calls.length, 1);
+  });
   await check("older refresh cannot overwrite newer shot list and chart", async () => {
     const older = deferred();
     const newer = deferred();

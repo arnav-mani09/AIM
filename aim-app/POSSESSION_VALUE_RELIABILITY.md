@@ -14,12 +14,27 @@ shows a sanitized warning with a read-only retry; retry never repeats the saved
 mutation. The warning explicitly says saved changes may not yet be visible, rather
 than treating stale displayed data as current or claiming that saving failed.
 
-`node scripts/check-possession-values.cjs` runs 66 actual-source mocked-hook checks.
+`node scripts/check-possession-values.cjs` runs 70 actual-source mocked-hook checks.
 The two added checks fail against `f7e0f70`: stale data overwrites the newer result,
 and a rejected refresh escapes handling. They pass after the fix, including a
 working retry, chart/list consistency, retained workspace, and no duplicate save.
 TypeScript and targeted lint pass (three existing effect-state warnings). No
 browser or live API behavior is certified by this offline harness.
+
+### Linked-film playback states
+
+The same editor used to show “No film linked” both while a linked film's URL was
+loading and after a signing/network failure. A browser media error had no recovery
+control. Loading and failed playback are now explicit states. A failure retains
+the workspace and unsaved corrections, shows sanitized feedback and offers a
+fresh signed-URL request without reloading shots. A truly unlinked game still
+supports manual logging and sends no playback request.
+
+Four additional actual-source checks cover pending URL loading, failed URL
+recovery, media-error recovery and truly missing film. The first three fail
+against `633cfbe`; all four pass after the fix. Retry preserves the draft and
+does not repeat a save or shot-list read. These tests simulate media events and
+APIs; they do not exercise an actual browser, signing provider or video decoder.
 
 ## Scope and behavior
 

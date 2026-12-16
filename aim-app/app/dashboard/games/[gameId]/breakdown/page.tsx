@@ -303,6 +303,8 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
   };
 
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const [videoState, setVideoState] = useState<"loading" | "ready" | "error">("loading");
+  const [playbackAttempt, setPlaybackAttempt] = useState(0);
   const primaryUploadId = game?.primary_upload_id ?? null;
   useEffect(() => {
     if (!token || !teamId || !primaryUploadId) {
@@ -310,17 +312,21 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
       return;
     }
     let cancelled = false;
+    setVideoState("loading");
     fetchFilmPlaybackUrl(token, Number(teamId), primaryUploadId)
       .then(({ url }) => {
-        if (!cancelled) setVideoUrl(url);
+        if (!cancelled) {
+          setVideoUrl(url);
+          setVideoState("ready");
+        }
       })
       .catch(() => {
-        if (!cancelled) setVideoUrl(null);
+        if (!cancelled) setVideoState("error");
       });
     return () => {
       cancelled = true;
     };
-  }, [token, teamId, primaryUploadId]);
+  }, [token, teamId, primaryUploadId, playbackAttempt]);
 
   if (!teamId) return null;
 
@@ -349,11 +355,21 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
             <h1 className="text-3xl font-semibold text-ink">{game.matchup}</h1>
             <p className="mt-1 text-sm text-subtext">{formatLocalDateTime(game.scheduled_at)}</p>
 
-            {videoUrl ? (
-              <video ref={videoRef} controls src={videoUrl} className="mt-6 w-full rounded-xl border border-stroke" />
-            ) : (
+            {!primaryUploadId ? (
               <p className="mt-6 text-sm text-subtext">No film linked to this game yet — you can still log shots.</p>
-            )}
+            ) : videoState === "loading" ? (
+              <p role="status" className="mt-6 text-sm text-subtext">Loading video…</p>
+            ) : videoState === "error" ? (
+              <div role="alert" className="mt-6 text-sm text-red-700">
+                <p>Video preview could not load. Your linked film and shots have not been deleted.</p>
+                <button type="button" onClick={() => {
+                  setVideoState("loading");
+                  setPlaybackAttempt((attempt) => attempt + 1);
+                }} className="mt-2 font-semibold underline">Retry video</button>
+              </div>
+            ) : videoUrl ? (
+              <video ref={videoRef} controls src={videoUrl} onError={() => setVideoState("error")} className="mt-6 w-full rounded-xl border border-stroke" />
+            ) : null}
 
             <div className="mt-6">
               <p className="label-text">Tap a zone to log a shot</p>
