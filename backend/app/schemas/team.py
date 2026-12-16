@@ -1,6 +1,7 @@
 from datetime import datetime
+from typing import Annotated, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, StringConstraints
 
 
 class TeamBase(BaseModel):
@@ -33,9 +34,9 @@ class TeamMembershipRead(BaseModel):
 
 
 class TeamInviteCreate(BaseModel):
-    role: str | None = None
-    expires_in_hours: int | None = None
-    max_uses: int | None = None
+    role: Literal["member", "coach", "admin"] | None = None
+    expires_in_hours: Annotated[int, Field(strict=True, gt=0)] | None = None
+    max_uses: Annotated[int, Field(strict=True, gt=0, le=2147483647)] | None = None
 
 
 class TeamInviteRead(BaseModel):
@@ -51,4 +52,7 @@ class TeamInviteRead(BaseModel):
 
 
 class TeamJoinRequest(BaseModel):
-    code: str
+    code: Annotated[str, StringConstraints(
+        strip_whitespace=True, to_upper=True, min_length=1, max_length=128,
+        pattern=r"^[A-Za-z0-9_-]+$",
+    )]

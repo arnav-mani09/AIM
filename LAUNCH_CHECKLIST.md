@@ -6,7 +6,7 @@ or accurate basketball statistics. Review remains optional for coaches.
 
 ## Latest local verification
 
-- Backend discovery: 524 tests passed with network access denied, including nine
+- Backend discovery: 537 tests passed with network access denied, including nine
   deployment-workflow checks using fake HTTP commands.
 - The combined ML/worker regression suite passes 844 tests with network access
   denied. This does not measure basketball accuracy on additional games.

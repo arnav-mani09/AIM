@@ -9,6 +9,36 @@
 
 Refer to `backend/app/api/v1/routes/teams.py` for implementation details.
 
+## Invite validation and concurrent joins
+
+Pasted invite codes trim surrounding whitespace and normalize ASCII case before
+lookup. Codes accept 1–128 ASCII letters, digits, underscores or hyphens, matching
+the generated-code alphabet; blank or malformed input returns 422. Valid unknown
+codes still return 404. No authentication or membership requirement is relaxed.
+
+New invites accept only the existing `member`, `coach`, and `admin` roles. Optional
+usage/expiration limits must be strictly positive integers, not booleans or numeric
+strings. Max uses fits a signed 32-bit database integer. Unrepresentable expiration
+dates return a controlled 422 before code generation or persistence. Null limits
+retain the existing unbounded behavior, and only coach/admin members mint codes.
+
+Joins take the existing team-row transaction lock before reloading the invite and
+checking its expiration, capacity and existing membership. This serializes joins
+through different codes for the same team as well as a shared last-use code. An
+already-existing member does not spend another use of an otherwise valid invite.
+The counter increment and membership insert commit together. Failure rolls back
+both. Expired/exhausted codes retain their existing 400 response even if the user
+already belongs to the team; inactive/unknown codes retain 404.
+
+`tests.test_team_invites` contains 13 offline API and deterministic two-session
+SQLite tests. Against the original source they report 26 failed checks/subtests;
+the revised suite passes, including last-use admission, complete use counting,
+same-user/different-code races, failed-insert rollback, pasted codes and role/limit
+validation. All 537 backend tests pass with network access denied. No schema
+migration is required. The lock is a no-op `UPDATE team SET name=team.name`, shared
+with cooperating roster/film writers. Direct database writers that bypass this
+protocol remain outside its guarantee; live PostgreSQL concurrency is unverified.
+
 ## Roster management
 
 Team membership responses include `can_manage_roster`, computed from the same

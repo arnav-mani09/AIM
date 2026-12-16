@@ -75,7 +75,11 @@ def create_invite(
 
     expires_at = None
     if payload.expires_in_hours:
-        expires_at = datetime.utcnow() + timedelta(hours=payload.expires_in_hours)
+        try:
+            expires_at = datetime.utcnow() + timedelta(hours=payload.expires_in_hours)
+        except OverflowError as exc:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                detail="Invite expiration is outside the supported date range") from exc
 
     invite = TeamInvite(
         team_id=team_id,
@@ -97,8 +101,11 @@ def join_team_by_code(
     db: Session = Depends(deps.get_db_session),
     current_user=Depends(deps.get_current_user),
 ):
+    invite_team = db.query(TeamInvite.team_id).filter(TeamInvite.code == payload.code).scalar_subquery()
+    db.query(Team).filter(Team.id == invite_team).update({Team.name: Team.name}, synchronize_session=False)
     invite = (
         db.query(TeamInvite)
+        .populate_existing()
         .filter(TeamInvite.code == payload.code, TeamInvite.is_active.is_(True))
         .first()
     )
