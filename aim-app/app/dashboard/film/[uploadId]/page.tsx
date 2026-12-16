@@ -59,9 +59,12 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
   const activeRef = useRef(false);
   const createPendingRef = useRef(false);
   const rangeInitializedRef = useRef(false);
+  const segmentDraftRevisionRef = useRef(0);
   const publishPendingRef = useRef(new Set<number>());
   const statusLabel = upload?.status ?? "processing";
   const isReady = statusLabel === "ready";
+  const rangeIsValid = Number.isSafeInteger(startValue) && Number.isSafeInteger(endValue)
+    && startValue >= 0 && endValue > startValue && (duration === 0 || endValue <= duration);
   const isError = statusLabel === "error";
   const isProcessing = !isReady && !isError;
 
@@ -189,26 +192,22 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
   };
 
   const handleStartChange = (value: number) => {
+    if (duration < 1 || !Number.isFinite(value) || endValue < 1) return;
+    segmentDraftRevisionRef.current += 1;
     rangeInitializedRef.current = true;
-    if (value >= endValue) {
-      setStartValue(endValue - 1);
-    } else {
-      setStartValue(value);
-    }
+    setStartValue(Math.max(0, Math.min(Math.floor(value), endValue - 1)));
   };
 
   const handleEndChange = (value: number) => {
+    if (duration < 1 || !Number.isFinite(value) || startValue >= duration) return;
+    segmentDraftRevisionRef.current += 1;
     rangeInitializedRef.current = true;
-    if (value <= startValue) {
-      setEndValue(startValue + 1);
-    } else {
-      setEndValue(value);
-    }
+    setEndValue(Math.min(duration, Math.max(startValue + 1, Math.floor(value))));
   };
 
   const handleSetFromCurrent = (type: "start" | "end") => {
     const video = videoRef.current;
-    if (!video) return;
+    if (!video || !isReady || duration < 1) return;
     const current = Math.floor(video.currentTime);
     if (type === "start") {
       handleStartChange(current);
@@ -240,6 +239,7 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
   };
 
   const applySegmentToForm = (segment: FilmSegment) => {
+    segmentDraftRevisionRef.current += 1;
     rangeInitializedRef.current = true;
     setStartValue(segment.start_second);
     setEndValue(segment.end_second);
@@ -250,7 +250,13 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
   const handleCreateSegment = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!token || !teamId || !activeRef.current || createPendingRef.current) return;
+    if (!isReady || !rangeIsValid) {
+      setFormStatus("error");
+      setFormMessage("Choose a valid start and end time before saving.");
+      return;
+    }
     createPendingRef.current = true;
+    const submittedRevision = segmentDraftRevisionRef.current;
     setFormStatus("loading");
     setFormMessage("");
     try {
@@ -263,10 +269,13 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
       if (!activeRef.current) return;
       setSegments((prev) => [...prev.filter((entry) => entry.id !== segment.id), segment]
         .sort((a, b) => a.start_second - b.start_second));
-      setLabel("");
-      setNotes("");
+      const draftUnchanged = segmentDraftRevisionRef.current === submittedRevision;
+      if (draftUnchanged) {
+        setLabel("");
+        setNotes("");
+      }
       setFormStatus("success");
-      setFormMessage("Segment saved.");
+      setFormMessage(draftUnchanged ? "Segment saved." : "Segment saved. Your newer draft is still here.");
     } catch (err) {
       if (!activeRef.current) return;
       setFormStatus("error");
@@ -479,7 +488,7 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
                   max={Math.max(duration, endValue)}
                   value={startValue}
                   onChange={(event) => handleStartChange(Number(event.target.value))}
-                  disabled={!isReady}
+                  disabled={!isReady || duration < 1}
                 />
                 <div className="flex items-center justify-between text-xs text-subtext">
                   <span>{formatTimestamp(startValue)}</span>
@@ -487,6 +496,7 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
                     type="button"
                     className="text-accent"
                     onClick={() => handleSetFromCurrent("start")}
+                    disabled={!isReady || duration < 1}
                   >
                     Use current time
                   </button>
@@ -501,7 +511,7 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
                   max={Math.max(duration, endValue)}
                   value={endValue}
                   onChange={(event) => handleEndChange(Number(event.target.value))}
-                  disabled={!isReady}
+                  disabled={!isReady || duration < 1}
                 />
                 <div className="flex items-center justify-between text-xs text-subtext">
                   <span>{formatTimestamp(endValue)}</span>
@@ -509,6 +519,7 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
                     type="button"
                     className="text-accent"
                     onClick={() => handleSetFromCurrent("end")}
+                    disabled={!isReady || duration < 1}
                   >
                     Use current time
                   </button>
@@ -519,7 +530,10 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
                 <input
                   type="text"
                   value={label}
-                  onChange={(event) => setLabel(event.target.value)}
+                  onChange={(event) => {
+                    segmentDraftRevisionRef.current += 1;
+                    setLabel(event.target.value);
+                  }}
                   className="rounded-xl border border-stroke px-3 py-2 text-ink"
                   placeholder="e.g., Lane crunch-time floater"
                   disabled={!isReady}
@@ -530,7 +544,10 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
                 <textarea
                   rows={3}
                   value={notes}
-                  onChange={(event) => setNotes(event.target.value)}
+                  onChange={(event) => {
+                    segmentDraftRevisionRef.current += 1;
+                    setNotes(event.target.value);
+                  }}
                   className="rounded-xl border border-stroke px-3 py-2 text-ink"
                   disabled={!isReady}
                 />
@@ -538,7 +555,7 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
               <button
                 type="submit"
                 className="rounded-2xl bg-accent px-4 py-2 font-semibold text-white disabled:opacity-60"
-                disabled={formStatus === "loading" || !isReady}
+                disabled={formStatus === "loading" || !isReady || !rangeIsValid}
               >
                 {formStatus === "loading" ? "Saving…" : "Save segment"}
               </button>

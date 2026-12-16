@@ -83,11 +83,17 @@ async function mount() {
   await flush();
   return {
     reads, render, flush, intervals,
-    async ready() {
+    async ready({ metadata = true } = {}) {
       reads.upload[0].resolve({ id: 11, title: "Authorized game", status: "ready", uploaded_at: "2026-12-15" });
       await flush();
       reads.playback[0].resolve({ url: "synthetic-film" });
       await flush();
+      if (metadata) {
+        const video = nodes(render(), (node) => node.type === "video")[0];
+        video.props.ref.current = { duration: 3600, currentTime: 0 };
+        video.props.onLoadedMetadata();
+        await flush();
+      }
     },
     click(label) {
       const button = nodes(render(), (node) => node.type === "button" && text(node) === label)[0];
@@ -129,6 +135,69 @@ async function mount() {
   assert.ok(text(workspace.render()).includes("Published moment"));
   assert.ok(!text(workspace.render()).includes("Publishing unavailable"));
   workspace.close();
+
+  for (const buttonIndex of [0, 1]) {
+    const early = await mount();
+    await early.ready({ metadata: false });
+    const video = nodes(early.render(), (node) => node.type === "video")[0];
+    video.props.ref.current = { duration: NaN, currentTime: 0 };
+    const currentButton = nodes(early.render(), (node) => node.type === "button" && text(node) === "Use current time")[buttonIndex];
+    currentButton.props.onClick();
+    await early.flush();
+    const control = (id) => nodes(early.render(), (node) => node.props.id === id)[0];
+    assert.equal(control("segment-start").props.value, 0);
+    assert.equal(control("segment-end").props.value, 0);
+    assert.equal(currentButton.props.disabled, true);
+    assert.equal(nodes(early.render(), (node) => node.type === "button" && text(node) === "Save segment")[0].props.disabled, true);
+    const prematureSave = early.submit();
+    early.reads.create[0]?.resolve({ id: 90, start_second: 0, end_second: 0 });
+    await prematureSave;
+    assert.equal(early.reads.create.length, 0, "Invalid initial bounds must not reach the API");
+    video.props.ref.current = { duration: 3600, currentTime: 0 };
+    video.props.onLoadedMetadata();
+    await early.flush();
+    assert.equal(control("segment-start").props.value, 0);
+    assert.equal(control("segment-end").props.value, 3600);
+    const validSave = early.submit();
+    assert.deepEqual([early.reads.create[0].args[3].start_second, early.reads.create[0].args[3].end_second], [0, 3600]);
+    early.reads.create[0].resolve({ id: 91, start_second: 0, end_second: 3600 });
+    await validSave;
+    early.close();
+  }
+
+  for (const outcome of ["success", "failure"]) {
+    const draft = await mount();
+    await draft.ready();
+    const label = () => nodes(draft.render(), (node) => node.type === "input" && node.props.type === "text")[0];
+    const notes = () => nodes(draft.render(), (node) => node.type === "textarea")[0];
+    label().props.onChange({ target: { value: "First clip" } });
+    notes().props.onChange({ target: { value: "First notes" } });
+    await draft.flush();
+    const saving = draft.submit();
+    await draft.submit();
+    assert.equal(draft.reads.create.length, 1, "A pending save must block duplicate submission");
+    label().props.onChange({ target: { value: "Next clip" } });
+    notes().props.onChange({ target: { value: "Next notes" } });
+    nodes(draft.render(), (node) => node.props.id === "segment-start")[0].props.onChange({ target: { value: "30" } });
+    await draft.flush();
+    nodes(draft.render(), (node) => node.props.id === "segment-end")[0].props.onChange({ target: { value: "40" } });
+    await draft.flush();
+    if (outcome === "success") draft.reads.create[0].resolve({ id: 92, label: "First clip", notes: "First notes", start_second: 0, end_second: 3600 });
+    else draft.reads.create[0].reject(new Error("First save failed"));
+    await saving;
+    await draft.flush();
+    assert.equal(label().props.value, "Next clip");
+    assert.equal(notes().props.value, "Next notes");
+    assert.deepEqual([draft.reads.create[0].args[3].label, draft.reads.create[0].args[3].notes], ["First clip", "First notes"]);
+    assert.deepEqual([nodes(draft.render(), (node) => node.props.id === "segment-start")[0].props.value,
+      nodes(draft.render(), (node) => node.props.id === "segment-end")[0].props.value], [30, 40]);
+    const nextSave = draft.submit();
+    const nextPayload = draft.reads.create[1].args[3];
+    assert.deepEqual([nextPayload.label, nextPayload.notes, nextPayload.start_second, nextPayload.end_second], ["Next clip", "Next notes", 30, 40]);
+    draft.reads.create[1].resolve({ id: 93, ...nextPayload });
+    await nextSave;
+    draft.close();
+  }
 
   const concurrent = await mount();
   await concurrent.ready();
@@ -182,6 +251,13 @@ async function mount() {
   await loadRangeMetadata(3600);
   assert.equal(rangeControl("segment-start").props.value, 30);
   assert.equal(rangeControl("segment-end").props.value, 40);
+  for (const currentTime of [NaN, Infinity]) {
+    rangeVideo().props.ref.current = { duration: 3600, currentTime };
+    nodes(recoveredRange.render(), (node) => node.type === "button" && text(node) === "Use current time")[0].props.onClick();
+    await recoveredRange.flush();
+    assert.equal(rangeControl("segment-start").props.value, 30);
+    assert.equal(rangeControl("segment-end").props.value, 40);
+  }
   for (const invalidDuration of [NaN, Infinity, -1, 0]) await loadRangeMetadata(invalidDuration);
   assert.equal(rangeControl("segment-start").props.value, 30);
   assert.equal(rangeControl("segment-end").props.value, 40);
@@ -239,5 +315,5 @@ async function mount() {
   assert.ok(!text(importing.render()).includes("Video preview failed"));
   assert.equal(importing.reads.playback.length, 0);
   importing.close();
-  console.log("Film workspace: 39 failure-isolation and recovery checks passed");
+  console.log("Film workspace: 71 failure-isolation and recovery checks passed");
 })().catch((error) => { console.error(error); process.exitCode = 1; });

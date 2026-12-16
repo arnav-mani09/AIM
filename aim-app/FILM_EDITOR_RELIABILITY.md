@@ -12,7 +12,7 @@ presented as an empty successful list.
 
 Run `node scripts/check-film-workspace.cjs` from `aim-app`, or use
 `npm run test:reliability`. The committed actual-source mocked-hook harness has
-39 assertions covering pending reads, failed reads/retry, publishing failure/retry,
+71 assertions covering pending reads, failed reads/retry, publishing failure/retry,
 processing-poll termination, concurrent creation, metadata failure, and unmount
 cleanup, playback URL failure/retry, browser media errors, and importing status.
 The original source fails its first assertion: pending segments hide the
@@ -47,6 +47,34 @@ The earlier record and embedded harness below describe the original scoped
 change. Its expectation that processing polling retries segment reads is now
 superseded by explicit segment retry; use the committed harness above for the
 current failure-isolation contract.
+
+### Early controls and in-flight drafts
+
+Review of `e7402ee` reproduced an initialization regression: capturing the current
+start before the first metadata event changed `[0, 0]` to `[-1, 0]` and marked it
+initialized, so the first real duration could no longer repair it. Range controls
+and time-capture buttons now wait for usable metadata; the handlers independently
+ignore unavailable/nonfinite input, and clamp valid edits within the known film
+duration. Invalid bounds or a non-ready film cannot reach segment creation even
+through direct handler invocation. A valid existing segment can still be saved
+without requiring successful browser playback. The first metadata event now
+initializes normally after an ignored early interaction, while recovery continues
+to preserve an already selected valid range.
+
+An adjacent repro showed a successful in-flight create clearing the label/notes
+typed for the next cut. A revision counter now covers range changes, label/notes
+changes and applying an existing segment. Save results still upsert the committed
+segment, but clear fields only if the submitted draft is unchanged. Successful
+older saves explicitly acknowledge that the newer draft remains. Failure preserves
+the draft, and the synchronous save lock remains effective until settlement.
+
+The expanded actual-source harness reproduced `-1 !== 0` before the range fix and
+`'' !== 'Next clip'` before the draft fix. Its 32 added assertions cover both early
+time buttons, direct invalid saves, first metadata initialization, nonfinite time
+capture, duplicate pending submission and late success/failure with newer drafts.
+Default harness setup now explicitly delivers metadata before normal create tests;
+those tests no longer fake successful zero-length segment creation. All 71 checks
+pass without a browser, real media, network or live APIs.
 
 ## Scope and behavior
 
