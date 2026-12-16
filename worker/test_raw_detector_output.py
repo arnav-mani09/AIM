@@ -1,6 +1,7 @@
 """Static model outputs through actual CPU YOLOX postprocessing; no inference."""
 
 from pathlib import Path
+import json
 import sys
 from types import SimpleNamespace
 import unittest
@@ -96,6 +97,33 @@ class RawDetectorOutputTest(unittest.TestCase):
         predictions[0, 0, 4:6] = 1.0
         document = self.detect([predictions])
         self.assertEqual(document["frames"], [[0.0, [[0, 8.0, 8.0, 12.0, 12.0, 1.0, -1]]], [0.1, []]])
+
+    def test_box_serialization_cannot_collapse_valid_geometry(self):
+        for class_id in range(4):
+            for width, height in ((0.02, 0.02), (0.02, 4.0), (4.0, 0.02)):
+                with self.subTest(class_id=class_id, width=width, height=height):
+                    predictions = self.raw()
+                    predictions[0, 0, :4] = torch.tensor([10.01, 10.01, width, height])
+                    predictions[0, 0, 4] = 0.9
+                    predictions[0, 0, 5 + class_id] = 0.9
+                    document = self.detect([predictions])
+                    boxes = document["frames"][0][1]
+                    self.assertEqual(len(boxes), 1)
+                    box = json.loads(json.dumps(boxes, allow_nan=False))[0]
+                    self.assertEqual(box[0], class_id)
+                    self.assertGreater(box[3], box[1], "Published box lost its positive width")
+                    self.assertGreater(box[4], box[2], "Published box lost its positive height")
+                    self.assertEqual(box[5], 0.81)
+                    self.assertEqual(box[6], 1 if class_id == 1 else -1)
+
+    def test_narrow_serialized_boxes_preserve_unrounded_coordinates(self):
+        predictions = self.raw()
+        predictions[0, 0, :4] = torch.tensor([10.01, 10.01, 0.02, 4.0])
+        predictions[0, 0, 4] = 0.9
+        predictions[0, 0, 8] = 0.9
+        expected = actual_postprocess(predictions.clone(), 4, 0.1, 0.45)[0][0, :4].tolist()
+        document = self.detect([predictions])
+        self.assertEqual(document["frames"][0][1][0][1:5], expected)
 
     def test_finite_low_confidence_predictions_preserve_empty_observations(self):
         document = self.detect([self.raw()])

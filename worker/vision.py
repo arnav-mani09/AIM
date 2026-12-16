@@ -158,6 +158,13 @@ def torso_lab(image, box):
     return np.median(cv2.cvtColor(crop, cv2.COLOR_BGR2LAB).reshape(-1, 3), axis=0)
 
 
+def box_coordinates(box):
+    """Compact coordinates without collapsing a positive-width or positive-height box."""
+    original = [float(value) for value in box]
+    rounded = [round(value, 1) for value in original]
+    return rounded if rounded[2] > rounded[0] and rounded[3] > rounded[1] else original
+
+
 def color_groups(colors: dict, min_samples: int = 5) -> dict:
     """Split tracks into two jersey-color groups (0 and 1), or "unsure" near the middle.
     Gym light shifts brightness much more than hue, so brightness counts for half."""
@@ -246,11 +253,11 @@ def detect_and_track(path: Path, info: dict, weights: Path, model_version: str, 
                 class_id=np.full(len(players), PLAYER, dtype=int),
             )
             tracked = tracker.update_with_detections(dets)
-            boxes = [[c, round(a, 1), round(b, 1), round(x, 1), round(y, 1), round(s, 3), -1]
-                     for c, a, b, x, y, s in keep if c != PLAYER]
+            boxes = [[entry[0], *box_coordinates(entry[1:5]), round(entry[5], 3), -1]
+                     for entry in keep if entry[0] != PLAYER]
             for box, score, tid in zip(tracked.xyxy, tracked.confidence, tracked.tracker_id):
                 tid = int(tid)
-                boxes.append([PLAYER, *[round(float(v), 1) for v in box], round(float(score), 3), tid])
+                boxes.append([PLAYER, *box_coordinates(box), round(float(score), 3), tid])
                 lab = torso_lab(image, box)
                 if lab is not None:
                     colors.setdefault(tid, []).append(lab)
