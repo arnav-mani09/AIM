@@ -12,9 +12,10 @@ or accurate basketball statistics. Review remains optional for coaches.
   denied. This does not measure basketball accuracy on additional games.
 - Frontend actual-source harnesses: library loading 8, link-import retries 15,
   clip playback 16, unknown points 30, legacy possession values 64, email
-  verification 12, auth submission 17, film workspace failure isolation 29 checks passed.
+  verification 12, auth submission 17, film workspace failure isolation 29,
+  team actions 16, team loading 6 checks passed.
 - The actual multipart transport module passes 22 synthetic recovery tests.
-  `cd aim-app && npm run test:reliability` runs these and all 191 checks above
+  `cd aim-app && npm run test:reliability` runs these and all 213 checks above
   without real API calls or file transfers.
 - Application TypeScript and targeted dashboard/API lint passed.
 - Offline preflight verified the local migration graph through `0018` and the

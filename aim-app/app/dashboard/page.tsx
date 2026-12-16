@@ -79,11 +79,14 @@ function Dashboard() {
   const [teams, setTeams] = useState<TeamMembership[]>([]);
   const [teamsLoading, setTeamsLoading] = useState(true);
   const [teamsError, setTeamsError] = useState<string | null>(null);
+  const [teamsRefreshRevision, setTeamsRefreshRevision] = useState(0);
   const [teamCode, setTeamCode] = useState("");
   const [teamMessage, setTeamMessage] = useState("");
+  const [joinStatus, setJoinStatus] = useState<"idle" | "loading" | "error" | "success">("idle");
   const [createForm, setCreateForm] = useState({ name: "", level: "", season: "" });
   const [createStatus, setCreateStatus] = useState<"idle" | "loading">("idle");
   const [inviteStatus, setInviteStatus] = useState<"idle" | "loading">("idle");
+  const [inviteMessage, setInviteMessage] = useState("");
   const [inviteResult, setInviteResult] = useState<TeamInvite | null>(null);
   const [inviteTeamId, setInviteTeamId] = useState<number | "">("");
   const [clipList, setClipList] = useState<ClipRecord[]>([]);
@@ -129,6 +132,15 @@ function Dashboard() {
   const [newGameForm, setNewGameForm] = useState({ matchup: "", scheduledAt: "", location: "" });
   const [newGameStatus, setNewGameStatus] = useState<"idle" | "loading">("idle");
   const gameSubmitOwner = useRef<typeof dataScope | null>(null);
+  const teamActionsActive = useRef(false);
+  const createTeamPending = useRef(false);
+  const joinTeamPending = useRef(false);
+  const invitePending = useRef(false);
+
+  useEffect(() => {
+    teamActionsActive.current = true;
+    return () => { teamActionsActive.current = false; };
+  }, []);
 
   useEffect(() => {
     activeDataScope.current = dataScope;
@@ -149,17 +161,28 @@ function Dashboard() {
     } catch {
       setCurrentUserId(null);
     }
-    fetchTeams(token)
+  }, [router]);
+
+  useEffect(() => {
+    if (!authToken) return;
+    let cancelled = false;
+    fetchTeams(authToken)
       .then((data) => {
+        if (cancelled) return;
         setTeams(data);
         setTeamsError(null);
-        if (data.length > 0 && filmTeamId === "") {
-          setFilmTeamId(data[0].team.id);
+        if (data.length > 0) {
+          setFilmTeamId((current) => current === "" ? data[0].team.id : current);
         }
       })
-      .catch((error) => setTeamsError(error instanceof Error ? error.message : "Failed to load teams"))
-      .finally(() => setTeamsLoading(false));
-  }, [filmTeamId, router]);
+      .catch((error) => {
+        if (!cancelled) setTeamsError(error instanceof Error ? error.message : "Failed to load teams");
+      })
+      .finally(() => {
+        if (!cancelled) setTeamsLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [authToken, teamsRefreshRevision]);
 
   useEffect(() => {
     const version = ++filmRequestVersion.current;
@@ -514,8 +537,13 @@ function Dashboard() {
       router.push("/auth/login");
       return;
     }
+    if (!teamActionsActive.current || joinTeamPending.current) return;
+    joinTeamPending.current = true;
+    setJoinStatus("loading");
+    setTeamMessage("");
     try {
       const membership = await joinTeam(authToken, teamCode);
+      if (!teamActionsActive.current) return;
       setTeams((prev) => {
         const exists = prev.find((item) => item.id === membership.id);
         if (exists) {
@@ -525,8 +553,14 @@ function Dashboard() {
       });
       setTeamMessage(`Joined ${membership.team.name} as ${membership.role}.`);
       setTeamCode("");
+      setJoinStatus("success");
+      setTeamsRefreshRevision((value) => value + 1);
     } catch (error) {
+      if (!teamActionsActive.current) return;
       setTeamMessage(error instanceof Error ? error.message : "Unable to join team");
+      setJoinStatus("error");
+    } finally {
+      joinTeamPending.current = false;
     }
   };
 
@@ -536,19 +570,26 @@ function Dashboard() {
       router.push("/auth/login");
       return;
     }
+    if (!teamActionsActive.current || createTeamPending.current) return;
+    createTeamPending.current = true;
     setCreateStatus("loading");
+    setTeamsError(null);
     try {
       const membership = await createTeam(authToken, {
         name: createForm.name,
         level: createForm.level || undefined,
         season_label: createForm.season || undefined,
       });
-      setTeams((prev) => [membership, ...prev]);
+      if (!teamActionsActive.current) return;
+      setTeams((prev) => [membership, ...prev.filter((item) => item.id !== membership.id)]);
       setCreateForm({ name: "", level: "", season: "" });
+      setTeamsRefreshRevision((value) => value + 1);
     } catch (error) {
+      if (!teamActionsActive.current) return;
       setTeamsError(error instanceof Error ? error.message : "Unable to create team");
     } finally {
-      setCreateStatus("idle");
+      createTeamPending.current = false;
+      if (teamActionsActive.current) setCreateStatus("idle");
     }
   };
 
@@ -557,21 +598,28 @@ function Dashboard() {
     if (!authToken || inviteTeamId === "") {
       return;
     }
+    if (!teamActionsActive.current || invitePending.current) return;
+    invitePending.current = true;
     setInviteStatus("loading");
-    const formData = new FormData(event.currentTarget);
-    const expires = formData.get("expires")?.toString();
-    const maxUsesRaw = formData.get("maxUses")?.toString();
+    setInviteMessage("");
+    setInviteResult(null);
     try {
+      const formData = new FormData(event.currentTarget);
+      const expires = formData.get("expires")?.toString();
+      const maxUsesRaw = formData.get("maxUses")?.toString();
       const invite = await createInvite(authToken, Number(inviteTeamId), {
         expires_in_hours: expires ? Number(expires) : undefined,
         max_uses: maxUsesRaw ? Number(maxUsesRaw) : undefined,
       });
+      if (!teamActionsActive.current) return;
       setInviteResult(invite);
     } catch (error) {
+      if (!teamActionsActive.current) return;
       setInviteResult(null);
-      setTeamMessage(error instanceof Error ? error.message : "Failed to create invite");
+      setInviteMessage(error instanceof Error ? error.message : "Failed to create invite");
     } finally {
-      setInviteStatus("idle");
+      invitePending.current = false;
+      if (teamActionsActive.current) setInviteStatus("idle");
     }
   };
 
@@ -1091,6 +1139,7 @@ function Dashboard() {
                 <input
                   type="text"
                   value={createForm.name}
+                  disabled={createStatus === "loading"}
                   onChange={(event) => setCreateForm((prev) => ({ ...prev, name: event.target.value }))}
                   className="rounded-xl border border-stroke px-3 py-2 text-ink"
                   required
@@ -1101,6 +1150,7 @@ function Dashboard() {
                 <input
                   type="text"
                   value={createForm.level}
+                  disabled={createStatus === "loading"}
                   onChange={(event) => setCreateForm((prev) => ({ ...prev, level: event.target.value }))}
                   className="rounded-xl border border-stroke px-3 py-2 text-ink"
                   placeholder="Varsity, JV, etc."
@@ -1111,6 +1161,7 @@ function Dashboard() {
                 <input
                   type="text"
                   value={createForm.season}
+                  disabled={createStatus === "loading"}
                   onChange={(event) => setCreateForm((prev) => ({ ...prev, season: event.target.value }))}
                   className="rounded-xl border border-stroke px-3 py-2 text-ink"
                   placeholder="2024-25"
@@ -1134,6 +1185,7 @@ function Dashboard() {
                 <input
                   type="text"
                   value={teamCode}
+                  disabled={joinStatus === "loading"}
                   onChange={(event) => setTeamCode(event.target.value)}
                   className="rounded-xl border border-stroke px-3 py-2 text-ink"
                   placeholder="e.g., VALLEY-BOYS-2025"
@@ -1143,10 +1195,12 @@ function Dashboard() {
               <button
                 type="submit"
                 className="w-fit rounded-2xl border border-stroke px-4 py-2 font-semibold text-ink"
+                disabled={joinStatus === "loading"}
               >
-                Request access
+                {joinStatus === "loading" ? "Joining…" : "Join team"}
               </button>
-              {teamMessage && <p className="text-xs text-green-600">{teamMessage}</p>}
+              {teamMessage && <p role={joinStatus === "error" ? "alert" : "status"}
+                className={`text-xs ${joinStatus === "error" ? "text-red-700" : "text-green-600"}`}>{teamMessage}</p>}
             </form>
 
             <form onSubmit={handleCreateInvite} className="flex flex-col gap-3 rounded-2xl border border-stroke p-4 text-sm">
@@ -1155,9 +1209,12 @@ function Dashboard() {
                 Select team
                 <select
                   value={inviteTeamId}
-                  onChange={(event) =>
-                    setInviteTeamId(event.target.value === "" ? "" : Number(event.target.value))
-                  }
+                  disabled={inviteStatus === "loading"}
+                  onChange={(event) => {
+                    setInviteTeamId(event.target.value === "" ? "" : Number(event.target.value));
+                    setInviteResult(null);
+                    setInviteMessage("");
+                  }}
                   className="rounded-xl border border-stroke px-3 py-2 text-ink"
                 >
                   <option value="">Choose a team</option>
@@ -1172,6 +1229,7 @@ function Dashboard() {
                 Expires in hours
                 <input
                   name="expires"
+                  disabled={inviteStatus === "loading"}
                   type="number"
                   min={1}
                   className="rounded-xl border border-stroke px-3 py-2 text-ink"
@@ -1181,6 +1239,7 @@ function Dashboard() {
                 Max uses
                 <input
                   name="maxUses"
+                  disabled={inviteStatus === "loading"}
                   type="number"
                   min={1}
                   className="rounded-xl border border-stroke px-3 py-2 text-ink"
@@ -1198,6 +1257,7 @@ function Dashboard() {
                   Share code <strong>{inviteResult.code}</strong> ({inviteResult.role})
                 </div>
               )}
+              {inviteMessage && <p role="alert" className="text-xs text-red-700">{inviteMessage}</p>}
               {!inviteResult && inviteTeamId === "" && (
                 <p className="text-xs text-subtext">Select a coach team to generate invites.</p>
               )}
