@@ -116,6 +116,7 @@ class EventLaunchTest(ProcessingFixture):
                 upload = self.db.get(GameUpload, self.upload_id)
                 upload.events_status = previous
                 upload.events_error = "previous failure"
+                upload.events_job_id = None
                 self.db.commit()
                 self.service().start_events(self.upload_id)
                 self.assertEqual(upload.events_status, "running")

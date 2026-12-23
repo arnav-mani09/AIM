@@ -56,7 +56,7 @@ class ProcessingDiagnosticsTest(ProcessingFixture):
                 upload.status = "processing" if stage == "processing" else "ready"
                 upload.processing_started_at = None
                 upload.processing_job_id = None
-                upload.detection_status = None
+                upload.detection_status = "done" if stage == "events" else None
                 upload.processing_error = None
                 upload.detection_error = None
                 upload.events_error = None

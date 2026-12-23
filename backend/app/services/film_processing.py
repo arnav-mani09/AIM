@@ -159,16 +159,21 @@ class FilmProcessingService:
         print(f"[FILM] Upload {upload.id} processed: {result.get('timings_seconds')}")
         self.start_detection(upload.id)
 
-    def start_detection(self, upload_id: int) -> None:
+    def start_detection(self, upload_id: int) -> bool:
         """Start player detection on the GPU. The film stays playable whatever happens here."""
         if not self.settings.detection_enabled:
-            return
+            return False
         claimed = (
             self.db.query(GameUpload)
             .filter(
                 GameUpload.id == upload_id,
                 GameUpload.status == "ready",
                 GameUpload.storage_upload_id.is_(None),
+                GameUpload.import_job_id.is_(None),
+                or_(GameUpload.import_started_at.is_(None), GameUpload.size_bytes > 0),
+                GameUpload.processing_job_id.is_(None),
+                GameUpload.events_job_id.is_(None),
+                or_(GameUpload.events_status.is_(None), GameUpload.events_status != "running"),
                 GameUpload.detection_job_id.is_(None),
                 or_(GameUpload.detection_status.is_(None), GameUpload.detection_status.in_(("pending", "error"))),
             )
@@ -180,12 +185,12 @@ class FilmProcessingService:
         )
         if not claimed:
             self.db.rollback()
-            return
+            return False
         upload = self.db.query(GameUpload).populate_existing().filter(GameUpload.id == upload_id).one()
         key = storage.key_from_storage_url(upload.storage_url)
         if not key:
             self.db.rollback()
-            return
+            return False
         try:
             detect = modal.Function.from_name(self.settings.modal_film_app, "detect_players")
             call = detect.spawn(key, environment=deployment_environment())
@@ -194,11 +199,12 @@ class FilmProcessingService:
             upload.detection_status = "error"
             upload.detection_error = "Could not start player detection. Please retry processing."
             self.db.commit()
-            return
+            return True
         upload.detection_status = "running"
         upload.detection_job_id = call.object_id
         upload.detection_error = None
         self.db.commit()
+        return True
 
     def refresh_detection(self, upload_id: int) -> None:
         """Collect a finished detection job, if there is one."""
@@ -260,12 +266,20 @@ class FilmProcessingService:
         print(f"[DETECT] Upload {upload.id}: {result['tracks']} tracks, {result.get('timings_seconds')}")
         self.start_events(upload.id)
 
-    def start_events(self, upload_id: int) -> None:
+    def start_events(self, upload_id: int) -> bool:
         """Draft shots, team rebounds and turnovers from the tracks (CPU, a few minutes). Also used to rerun on old uploads."""
         claimed = (
             self.db.query(GameUpload)
             .filter(
                 GameUpload.id == upload_id,
+                GameUpload.status == "ready",
+                GameUpload.storage_upload_id.is_(None),
+                GameUpload.import_job_id.is_(None),
+                or_(GameUpload.import_started_at.is_(None), GameUpload.size_bytes > 0),
+                GameUpload.processing_job_id.is_(None),
+                GameUpload.detection_status == "done",
+                GameUpload.detection_job_id.is_(None),
+                GameUpload.events_job_id.is_(None),
                 GameUpload.tracks_url.isnot(None),
                 or_(GameUpload.events_status.is_(None), GameUpload.events_status != "running"),
             )
@@ -273,12 +287,12 @@ class FilmProcessingService:
         )
         if not claimed:
             self.db.rollback()
-            return
+            return False
         upload = self.db.query(GameUpload).populate_existing().filter(GameUpload.id == upload_id).one()
         key = storage.key_from_storage_url(upload.tracks_url)
         if not key:
             self.db.rollback()
-            return
+            return False
         try:
             make_events = modal.Function.from_name(self.settings.modal_film_app, "make_events")
             call = make_events.spawn(key, upload.valley_jersey, upload.opponent_jersey,
@@ -289,12 +303,13 @@ class FilmProcessingService:
             upload.events_status = "error"
             upload.events_error = "Could not start the event step. Please retry processing."
             self.db.commit()
-            return
+            return True
         upload.events_status = "running"
         upload.events_job_id = call.object_id
         upload.events_error = None
         upload.events_started_at = datetime.utcnow()
         self.db.commit()
+        return True
 
     def refresh_events(self, upload_id: int) -> None:
         """Collect a finished event job and store its shots."""

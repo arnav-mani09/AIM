@@ -6,8 +6,8 @@ or accurate basketball statistics. Review remains optional for coaches.
 
 ## Latest local verification
 
-- Backend discovery: 551 tests passed with network access denied and dotenv
-  loading disabled, including six processing-retry methods and nine
+- Backend discovery: 568 tests passed with network access denied and dotenv
+  loading disabled, including processing-retry and fallback recovery checks and nine
   deployment-workflow checks using fake HTTP commands.
 - The combined ML/worker regression suite passes 852 tests with network access
   denied. This does not measure basketball accuracy on additional games.
@@ -20,6 +20,17 @@ or accurate basketball statistics. Review remains optional for coaches.
   harnesses without real API calls or file transfers. The December 22 follow-up
   adds processing retry/reconciliation checks and 16 game-list/create regression
   groups, including list retries, independent errors, newer drafts and ID upserts.
+- Explicit analysis recovery now uses the existing review rerun endpoint to
+  restart absent/failed detection or redraft events from completed tracks, with
+  configuration, source/intake, membership and unresolved-worker guards. The
+  review UI reconciles successful or ambiguous POST responses with GET, never
+  automatically repeats POST, and ignores abandoned responses. Its new
+  actual-source regression fails against the previous lost-response behavior.
+- A composed offline API smoke passes account verification/login, team/invite/
+  roster setup, game association, multipart replay/completion, actual processing
+  service result ingestion, proxy signing and segment-to-clip publication. It
+  checks member/outsider/cross-team reads. Email, storage and worker transports
+  remain synthetic; see `backend/docs/coach-prototype-smoke.md`.
 - Full-game evaluation passes 25 focused tests, including prediction-withheld
   preparation and a frozen-hash-checked prediction join. These are synthetic
   correctness tests, not independent basketball labels or accuracy measurements.

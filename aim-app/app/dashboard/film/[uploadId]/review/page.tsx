@@ -142,22 +142,29 @@ function ReviewScope({ uploadId, teamId, teamParam, mockOnly }: {
   const rerun = useCallback(() => {
     if (!token || savingRef.current) return;
     savingRef.current = true;
-    loadVersionRef.current += 1;
+    const version = ++loadVersionRef.current;
     setSaving(true);
     setActionError(null);
     rerunReviewEvents(token, teamId, uploadId)
       .then((result) => {
+        if (version !== loadVersionRef.current) return;
         setData(result);
         setEvents(result.events);
         setPlays(result.plays ?? []);
         setLoadError(null);
       })
-      .catch((err) => setActionError(err instanceof Error ? err.message : "Couldn't start finding shots."))
+      .catch((err) => {
+        if (version === loadVersionRef.current) {
+          setActionError(`${err instanceof Error ? err.message : "Couldn't start finding shots."} Checking the latest analysis state; do not retry automatically.`);
+        }
+      })
       .finally(() => {
         savingRef.current = false;
+        if (version !== loadVersionRef.current) return;
         setSaving(false);
+        load();
       });
-  }, [token, teamId, uploadId]);
+  }, [token, teamId, uploadId, load]);
 
   // Swap teams: flip Valley and Opponent on every shot when AIM picked the wrong team.
   const [swapping, setSwapping] = useState(false);

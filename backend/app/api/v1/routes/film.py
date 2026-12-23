@@ -116,8 +116,9 @@ def _get_game(db: Session, team_id: int, game_id: int) -> Game:
 
 
 def _storage_error(exc: Exception) -> HTTPException:
-    print(f"[FILM] Storage error: {exc}")
-    sentry_sdk.capture_exception(exc)
+    message = f"[FILM] Storage operation failed ({type(exc).__name__})"
+    print(message)
+    sentry_sdk.capture_message(message, level="error")
     return HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Film storage is unavailable, try again")
 
 
@@ -688,7 +689,7 @@ def _events_response(db: Session, upload: GameUpload) -> ShotEventsRead:
     coverage = shot_events.play_coverage(upload, events)
     status = shot_events.review_status(upload)
     box = shot_events.box_score(events, coverage)
-    if status != "ready":
+    if status != "ready" and not upload.events_url and not events:
         for line in box.values():
             line.update(pts=None, point_coverage="unavailable", fg_value_coverage="unavailable")
     return ShotEventsRead(
@@ -831,14 +832,32 @@ def rerun_shot_events(
     db: Session = Depends(deps.get_db_session),
     _membership=Depends(deps.require_team_membership),
 ):
-    """Draft the shots, rebounds and turnovers again from this film's tracks (after the rules
-    improve, or for films drafted before a step existed). If a coach reviewed any shot, all the
-    shots are kept as they are, and the same for rebounds and turnovers; the rest is redrafted."""
-    upload = _get_upload(db, team_id, upload_id)
-    if upload.detection_status != "done" or not upload.tracks_url:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Player detection hasn't finished for this film")
-    if upload.events_status == "running":
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Shots are already being drafted")
-    FilmProcessingService(db).start_events(upload.id)
+    """Explicitly recover missing/failed detection or redraft events from completed tracks.
+    Reviewed event categories are retained by the existing result-loading rules."""
+    upload = _get_upload(db, team_id, upload_id, for_update=True)
+    service = FilmProcessingService(db)
+    if not service.settings.detection_enabled:
+        raise HTTPException(409, "Film analysis is not enabled. No analysis was started.")
+    if (upload.status != "ready" or upload.storage_upload_id or upload.import_job_id
+            or (upload.import_started_at is not None and not upload.size_bytes)
+            or upload.processing_job_id):
+        raise HTTPException(409, "Film intake and processing must finish before analysis can be retried.")
+    if (not storage.key_from_storage_url(upload.storage_url)
+            or not upload.storage_url.startswith(f"r2://{service.settings.r2_bucket}/")):
+        raise HTTPException(409, "Film has no valid stored source for analysis.")
+    if (upload.detection_status == "running" or upload.detection_job_id
+            or upload.events_status == "running" or upload.events_job_id):
+        raise HTTPException(409, "Film analysis is already in progress or has an unresolved worker.")
+    if upload.detection_status == "done" and upload.tracks_url:
+        if (not storage.key_from_storage_url(upload.tracks_url)
+                or not upload.tracks_url.startswith(f"r2://{service.settings.r2_bucket}/")):
+            raise HTTPException(409, "Film has no valid stored tracks for event analysis.")
+        started = service.start_events(upload.id)
+    elif upload.detection_status in {None, "pending", "error"}:
+        started = service.start_detection(upload.id)
+    else:
+        raise HTTPException(409, "Player detection has no usable tracks. Contact support.")
+    if not started:
+        raise HTTPException(409, "Film analysis could not be claimed; refresh before retrying.")
     db.refresh(upload)
     return _events_response(db, upload)
