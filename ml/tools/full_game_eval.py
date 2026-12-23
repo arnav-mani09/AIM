@@ -38,9 +38,15 @@ def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def load_snapshot(path):
+    with Path(path).open("rb") as stream:
+        content = stream.read(MAX_BYTES + 1)
+    require(len(content) <= MAX_BYTES, "input exceeds byte limit")
+    return json.loads(content), hashlib.sha256(content).hexdigest()
+
+
 def load(path):
-    require(Path(path).stat().st_size <= MAX_BYTES, "input exceeds byte limit")
-    return json.loads(Path(path).read_text())
+    return load_snapshot(path)[0]
 
 
 def write_new(path, value):
@@ -250,8 +256,7 @@ def export_template(window_path, game, output, width=120):
     return template
 
 
-def prepare_review(input_path, output):
-    document = load(input_path)
+def require_unreviewed(document):
     validate(document)
     require(not document["truth_events"] and not document["review_log"],
             "review preparation requires no existing truth or review logs")
@@ -262,6 +267,12 @@ def prepare_review(input_path, output):
     require(bool(intervals) and intervals[0]["start"] == start and intervals[-1]["end"] == end
             and all(left["end"] == right["start"] for left, right in zip(intervals, intervals[1:])),
             "review preparation requires exhaustive timeline coverage")
+
+
+def prepare_review(input_path, output):
+    document, input_hash = load_snapshot(input_path)
+    require_unreviewed(document)
+    intervals = document["intervals"]
     packet = {key: document[key] for key in ("schema_version", "game", "teams", "timeline")}
     packet.update(
         source={key: document["source"][key] for key in ("path", "sha256", "split_role")},
@@ -269,13 +280,44 @@ def prepare_review(input_path, output):
         intervals=[{key: interval[key] for key in ("id", "start", "end", "status")}
                    for interval in intervals],
         truth_events=[], predicted_events=[], review_log=[],
-        review_preparation={"input_sha256": digest(input_path),
+        review_preparation={"input_sha256": input_hash,
                             "implementation_sha256": digest(__file__),
                             "predictions_withheld": True,
                             "independent_review_established": False})
     validate(packet)
     write_new(output, packet)
     return packet
+
+
+def join_review(input_path, reviewed_path, output, reviewed_sha256):
+    document, input_hash = load_snapshot(input_path)
+    reviewed, reviewed_hash = load_snapshot(reviewed_path)
+    require(reviewed_hash == reviewed_sha256, "reviewed file differs from frozen review hash")
+    require_unreviewed(document)
+    validate(reviewed)
+    preparation = reviewed.get("review_preparation", {})
+    require(isinstance(preparation, dict)
+            and preparation.get("input_sha256") == input_hash
+            and preparation.get("predictions_withheld") is True,
+            "review packet does not match frozen prediction input")
+    require(not reviewed["predicted_events"] and "prediction_join" not in reviewed,
+            "review packet already contains predictions or a prediction join")
+    for key in ("schema_version", "game", "teams", "timeline"):
+        require(reviewed[key] == document[key], "review packet identity or timeline changed")
+    for key in ("path", "sha256", "split_role"):
+        require(reviewed["source"][key] == document["source"][key], "review packet source changed")
+    boundaries = lambda intervals: [(item["id"], item["start"], item["end"]) for item in intervals]
+    require(boundaries(reviewed["intervals"]) == boundaries(document["intervals"]),
+            "review packet interval boundaries changed")
+    reviewed["predicted_events"] = document["predicted_events"]
+    reviewed["review_preparation"] = {**preparation, "predictions_withheld": False}
+    reviewed["prediction_join"] = {
+        "input_sha256": input_hash, "reviewed_sha256": reviewed_hash,
+        "implementation_sha256": digest(__file__), "independent_review_established": False,
+    }
+    validate(reviewed)
+    write_new(output, reviewed)
+    return reviewed
 
 
 def main():
@@ -289,6 +331,11 @@ def main():
     review = commands.add_parser("prepare-review", help="Create a prediction-blind unreviewed packet")
     review.add_argument("input", type=Path)
     review.add_argument("output", type=Path)
+    join = commands.add_parser("join-review", help="Join frozen predictions to a hashed review packet")
+    join.add_argument("input", type=Path)
+    join.add_argument("reviewed", type=Path)
+    join.add_argument("output", type=Path)
+    join.add_argument("--review-sha256", required=True)
     score = commands.add_parser("evaluate")
     score.add_argument("input", type=Path)
     score.add_argument("output", type=Path)
@@ -299,9 +346,12 @@ def main():
             export_template(args.window, args.game, args.output, args.width)
         elif args.command == "prepare-review":
             prepare_review(args.input, args.output)
+        elif args.command == "join-review":
+            join_review(args.input, args.reviewed, args.output, args.review_sha256)
         else:
-            result = evaluate(load(args.input), args.tolerance)
-            result.update(input_sha256=digest(args.input), implementation_sha256=digest(__file__))
+            document, input_hash = load_snapshot(args.input)
+            result = evaluate(document, args.tolerance)
+            result.update(input_sha256=input_hash, implementation_sha256=digest(__file__))
             write_new(args.output, result)
     except (ValueError, KeyError, TypeError, OSError) as error:
         parser.error(str(error))

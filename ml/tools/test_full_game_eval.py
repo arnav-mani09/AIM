@@ -295,6 +295,92 @@ class FullGameEvalTest(unittest.TestCase):
                         evaluation.prepare_review(source, output)
                     self.assertFalse(output.exists())
 
+    def test_join_review_preserves_frozen_predictions_and_human_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "input.json"
+            review = Path(directory) / "review.json"
+            output = Path(directory) / "joined.json"
+            original = self.review_input()
+            source.write_text(json.dumps(original))
+            packet = evaluation.prepare_review(source, review)
+            packet["intervals"] = fixture()["intervals"]
+            packet["truth_events"] = fixture()["truth_events"]
+            packet["timeline_independently_confirmed"] = True
+            packet["timeline_evidence"] = "independent boundary adjudication"
+            packet["review_log"] = [{"id": "session", "evidence": "actual timer record",
+                                      "reviewer_role": "analyst", "active_seconds": 30,
+                                      "reviewed_events": 1, "corrections": 0}]
+            review.write_text(json.dumps(packet))
+            source_bytes, review_bytes = source.read_bytes(), review.read_bytes()
+            frozen_hash = evaluation.digest(review)
+            joined = evaluation.join_review(source, review, output, frozen_hash)
+            self.assertEqual(source.read_bytes(), source_bytes)
+            self.assertEqual(review.read_bytes(), review_bytes)
+            self.assertEqual(joined["predicted_events"], original["predicted_events"])
+            self.assertEqual(joined["truth_events"], packet["truth_events"])
+            self.assertEqual(joined["review_log"], packet["review_log"])
+            self.assertEqual(joined["prediction_join"]["reviewed_sha256"], frozen_hash)
+            self.assertFalse(joined["review_preparation"]["predictions_withheld"])
+            self.assertFalse(joined["prediction_join"]["independent_review_established"])
+            self.assertEqual(evaluation.evaluate(joined)["interval_metrics"]["point"]["matched"], 1)
+            with self.assertRaises(FileExistsError):
+                evaluation.join_review(source, review, output, frozen_hash)
+
+    def test_join_review_rejects_changed_identity_scope_and_contamination(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "input.json"
+            review = Path(directory) / "review.json"
+            output = Path(directory) / "joined.json"
+            source.write_text(json.dumps(self.review_input()))
+            packet = evaluation.prepare_review(source, review)
+            variants = []
+            for key, value in (("game", "other"), ("teams", ["Opponent", "Valley"]),
+                               ("timeline", [0, 61]), ("predicted_events", [event("leaked")]),
+                               ("prediction_join", {}), ("review_preparation", {})):
+                variants.append({**packet, key: value})
+            for key, value in (("path", "other.json"), ("sha256", "1" * 64),
+                               ("split_role", "held_out")):
+                variants.append({**packet, "source": {**packet["source"], key: value}})
+            for key, value in (("id", "other"), ("end", 59)):
+                variant = copy.deepcopy(packet)
+                variant["intervals"][0][key] = value
+                variants.append(variant)
+            for variant in variants:
+                with self.subTest(variant=variant):
+                    review.write_text(json.dumps(variant))
+                    with self.assertRaises(ValueError):
+                        evaluation.join_review(source, review, output, evaluation.digest(review))
+                    self.assertFalse(output.exists())
+
+    def test_join_review_rejects_source_or_review_changes_after_freeze(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "input.json"
+            review = Path(directory) / "review.json"
+            output = Path(directory) / "joined.json"
+            source.write_text(json.dumps(self.review_input()))
+            evaluation.prepare_review(source, review)
+            frozen_hash = evaluation.digest(review)
+            review.write_text(review.read_text() + "\n")
+            with self.assertRaisesRegex(ValueError, "frozen review hash"):
+                evaluation.join_review(source, review, output, frozen_hash)
+            source.write_text(source.read_text() + "\n")
+            with self.assertRaisesRegex(ValueError, "frozen prediction input"):
+                evaluation.join_review(source, review, output, evaluation.digest(review))
+            self.assertFalse(output.exists())
+
+    def test_join_unreviewed_packet_never_establishes_accuracy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "input.json"
+            review = Path(directory) / "review.json"
+            output = Path(directory) / "joined.json"
+            source.write_text(json.dumps(self.review_input()))
+            evaluation.prepare_review(source, review)
+            joined = evaluation.join_review(source, review, output, evaluation.digest(review))
+            report = evaluation.evaluate(joined)
+            self.assertIsNone(report["full_game_metrics"])
+            self.assertEqual(report["reviewed_complete_seconds"], 0)
+            self.assertIsNone(report["interval_metrics"]["point"]["precision"])
+
     def test_deterministic_export_hashes_no_truth_and_no_overwrite(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

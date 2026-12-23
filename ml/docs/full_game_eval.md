@@ -60,10 +60,34 @@ original input private from the reviewer and frozen for later prediction joining
 No film is opened and no event labels or review timings are generated.
 
 The packet is still a normal evaluation input: annotate its intervals and truth
-using the contract below, then freeze/hash that annotated copy before inserting
-the original prediction list into a separately named evaluation copy. Verify the
-preparation input hash and unchanged game/source/teams/timeline/interval boundaries
-before that manual join; this command does not automate or certify the join.
+using the contract below, then freeze/hash that annotated copy before joining
+the original predictions into a separately named evaluation copy:
+
+```sh
+shasum -a 256 REVIEWED.json
+python3 ml/tools/full_game_eval.py join-review INPUT.json REVIEWED.json NEW_EVALUATION.json \
+  --review-sha256 FROZEN_REVIEW_SHA256
+python3 ml/tools/full_game_eval.py evaluate NEW_EVALUATION.json NEW_REPORT.json
+```
+
+Record the reviewed hash when adjudication is finished, before predictions are
+revealed. Do not recompute it merely to bypass a changed-file rejection. The join
+checks the exact original input hash from preparation and the explicitly supplied
+reviewed hash, unchanged game/source/teams/timeline/interval boundaries, and an
+empty prediction list in the reviewed packet. It copies only the frozen original
+predictions, preserves labels, boundary evidence and review logs, records both
+input hashes and the joining implementation hash, and refuses existing outputs.
+Changing interval boundaries or game/source identity requires a new preparation
+and independent review handoff; the tool never repairs mismatches or shifts events
+to improve scores. Input hashes are calculated from the same bounded byte
+snapshots used for parsing. Hashes establish file consistency, not that the
+recorded source hash identifies actual footage or that a human reviewed it.
+
+Partial and unreviewed packets can be joined for diagnostics but retain their
+coverage restrictions: joining does not mark time reviewed, create labels, or
+certify independence. `predictions_withheld` becomes false in the joined copy;
+the original reviewed packet is unchanged. Keep the frozen reviewed packet
+separate from the prediction-bearing output.
 Prediction removal cannot undo prior exposure, and free-text identity/source
 fields can themselves reveal information: arrange an actually independent reviewer
 and inspect those required fields before handoff. `predictions_withheld` describes
