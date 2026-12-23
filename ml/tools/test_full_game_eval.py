@@ -235,6 +235,66 @@ class FullGameEvalTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             evaluation.evaluate(document)
 
+    def review_input(self):
+        document = fixture()
+        document["truth_events"] = []
+        document["intervals"][0]["status"] = "unreviewed"
+        return document
+
+    def test_prepare_review_blinds_metadata_and_resets_confirmation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source, output = Path(directory) / "input.json", Path(directory) / "review.json"
+            document = self.review_input()
+            document["prediction_notes"] = "secret prediction"
+            document["source"]["notes"] = "secret prediction"
+            source.write_text(json.dumps(document))
+            original = source.read_bytes()
+            packet = evaluation.prepare_review(source, output)
+            self.assertEqual(source.read_bytes(), original)
+            self.assertEqual(packet["predicted_events"], [])
+            self.assertEqual(packet["truth_events"], [])
+            self.assertNotIn("secret prediction", output.read_text())
+            self.assertNotIn("reviewer", packet["intervals"][0])
+            self.assertEqual(packet["source"]["sha256"], document["source"]["sha256"])
+            self.assertEqual(packet["review_preparation"]["input_sha256"], evaluation.digest(source))
+            self.assertFalse(packet["timeline_independently_confirmed"])
+            report = evaluation.evaluate(packet)
+            self.assertIsNone(report["full_game_metrics"])
+            self.assertEqual(report["reviewed_complete_seconds"], 0)
+            with self.assertRaises(FileExistsError):
+                evaluation.prepare_review(source, output)
+
+    def test_prepare_review_rejects_labels_logs_and_coverage_gaps(self):
+        variants = []
+        variants.append(fixture())
+        document = self.review_input()
+        document["intervals"][0]["start"] = 1
+        variants.append(document)
+        document = self.review_input()
+        document["intervals"] = []
+        variants.append(document)
+        document = self.review_input()
+        document["intervals"] = [
+            {"id": "first", "start": 0, "end": 20, "status": "unreviewed"},
+            {"id": "last", "start": 21, "end": 60, "status": "unreviewed"}]
+        variants.append(document)
+        document = self.review_input()
+        document["review_log"] = [{"id": "log", "evidence": "timer", "reviewer_role": "analyst",
+                                   "active_seconds": 1, "reviewed_events": 0, "corrections": 0}]
+        variants.append(document)
+        for status in ("reviewed_complete", "partially_reviewed", "unobservable"):
+            document = self.review_input()
+            document["intervals"][0]["status"] = status
+            variants.append(document)
+        with tempfile.TemporaryDirectory() as directory:
+            source, output = Path(directory) / "input.json", Path(directory) / "review.json"
+            for document in variants:
+                with self.subTest(document=document):
+                    source.write_text(json.dumps(document))
+                    with self.assertRaises(ValueError):
+                        evaluation.prepare_review(source, output)
+                    self.assertFalse(output.exists())
+
     def test_deterministic_export_hashes_no_truth_and_no_overwrite(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

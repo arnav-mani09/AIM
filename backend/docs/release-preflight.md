@@ -21,6 +21,40 @@ complete schema/index/permission compatibility, R2 access, worker deployment,
 link-import readiness or statistical accuracy. Keep the broader preflight and
 operator checks below.
 
+## Standalone deployed release probe (explicit network opt-in)
+
+From the repository root, with an operator-selected HTTPS origin and expected Git SHA:
+
+```bash
+python3 backend/tools/release_probe.py --base-url https://your-service.example --expected-commit abcdef0 --json
+```
+
+This complements, rather than replaces or re-runs, the existing deployment
+workflow gate and offline `film_import_preflight.py`. It sends exactly one
+unauthenticated GET each to `/health` and `/ready`, with no retries, proxy use,
+redirect following, credentials, application imports or configuration loading.
+It accepts only an HTTPS origin without userinfo, path, query or fragment.
+TLS certificate verification uses Python's standard defaults.
+Each request has a five-second socket timeout, a 16 KiB response cap and an
+isolated worker terminated after a ten-second wait (including DNS and slow
+responses); process startup/cleanup adds small overhead. No mutations, migrations,
+film downloads, worker invocations or database connections are performed by the tool.
+
+`/health` must return HTTP 200, `status=ok`, and the expected seven-character
+commit. Supply either seven lowercase hex characters or the full 40-character
+SHA; only its first seven characters can be checked against the server contract.
+`/ready` must return HTTP 200 and exactly
+`{"status":"ready","scope":"film_database","checks":{"film_database":"compatible"}}`.
+Output contains only fixed check names/statuses, never URLs, bodies or exception
+details. Exit codes: 0 both checks verified, 1 failed/unavailable, 2 invalid input.
+A passing probe is not release certification or proof of worker/storage/import
+access, statistical accuracy or a live end-to-end film flow. The two requests are
+not an atomic deployment snapshot. No live service is contacted by its offline tests:
+
+```bash
+cd backend && .venv/bin/python -m unittest tests.test_release_probe
+```
+
 ## Offline prerequisites
 
 The backend deployment workflow also checks the expected `/health` commit and

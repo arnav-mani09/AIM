@@ -44,6 +44,19 @@ sandbox-exec -p '(version 1) (allow default) (deny network*)' \
 
 ## Current live blocker
 
+The December 22 prototype work adds a safe read-only release probe; it does not
+supersede the dated observation below. Use
+`backend/tools/release_probe.py --base-url HTTPS_ORIGIN --expected-commit EXPECTED_SHA --json`
+with the intended deployed backend commit, not necessarily the local HEAD.
+The probe checks only liveness/commit and film-database readiness; a pass does
+not verify storage, worker access, full-game processing, or statistical accuracy.
+See `backend/docs/release-preflight.md` for invocation and limitations.
+
+For independent game validation, `ml/tools/full_game_eval.py prepare-review`
+can prepare an unreviewed prediction-withheld annotation packet. It supplies no
+human labels and establishes neither reviewer independence nor model accuracy.
+See `ml/docs/full_game_eval.md` before preparing or joining evaluation evidence.
+
 A single public read-only probe at approximately `2026-12-14T01:06Z`
 (December 13 in Los Angeles) observed `/health` HTTP 200, status `ok`, backend
 commit `098c484`; `/ready` returned HTTP 503, scope `film_database`, check

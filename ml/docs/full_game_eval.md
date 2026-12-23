@@ -39,6 +39,40 @@ private/local; nothing is uploaded.
 
 ## Input contract (schema version 1)
 
+### Prediction-blind annotation handoff
+
+When a schema-v1 evaluation input already contains predictions, prepare a separate
+reviewer copy before source annotation:
+
+```sh
+python3 ml/tools/full_game_eval.py prepare-review INPUT.json NEW_REVIEW.json
+```
+
+This validates the input and requires exhaustive contiguous unreviewed intervals,
+no truth labels, and no review logs. It refuses reviewed or unobservable intervals
+rather than erasing existing evidence or hiding coverage gaps. It writes exclusively
+to a new file, preserves the game, teams, timeline, source metadata hash and split,
+and interval IDs/boundaries, but strips predictions and non-contract metadata
+(including interval notes that might expose predictions). Boundary confirmation
+is reset: the reviewer must independently establish it. The packet records hashes
+of the exact preparation input and implementation, not the footage. Keep the
+original input private from the reviewer and frozen for later prediction joining.
+No film is opened and no event labels or review timings are generated.
+
+The packet is still a normal evaluation input: annotate its intervals and truth
+using the contract below, then freeze/hash that annotated copy before inserting
+the original prediction list into a separately named evaluation copy. Verify the
+preparation input hash and unchanged game/source/teams/timeline/interval boundaries
+before that manual join; this command does not automate or certify the join.
+Prediction removal cannot undo prior exposure, and free-text identity/source
+fields can themselves reveal information: arrange an actually independent reviewer
+and inspect those required fields before handoff. `predictions_withheld` describes
+the packet, not proof of blindness or human review. Real source boundary review,
+immutable footage/version evidence, exhaustive full-motion event review (including
+negative time), named human adjudication, and consistent statistical conventions
+remain necessary. Sampled contact sheets or targeted shot reviews do not establish
+complete full-game coverage. No accuracy claim follows from preparation.
+
 An exported document contains the game identifier, two team names, `source` with
 `path`, lowercase SHA-256 and `split_role` (`development` or `held_out`),
 `timeline`, `timeline_independently_confirmed`, `intervals`, `truth_events`,

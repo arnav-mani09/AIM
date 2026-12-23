@@ -42,6 +42,8 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
   const [clips, setClips] = useState<ClipRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [statusLoading, setStatusLoading] = useState(false);
+  const [statusRevision, setStatusRevision] = useState(0);
   const [duration, setDuration] = useState<number>(0);
   const [startValue, setStartValue] = useState<number>(0);
   const [endValue, setEndValue] = useState<number>(0);
@@ -99,6 +101,7 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
     const load = async (initial: boolean) => {
       if (cancelled || inFlight) return;
       inFlight = true;
+      setStatusLoading(true);
       try {
         const uploadData = await fetchGameUpload(token, Number(teamId), uploadId);
         if (cancelled) return;
@@ -111,21 +114,21 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
           interval = setInterval(() => void load(false), 5000);
         }
       } catch (err) {
-        if (!cancelled && initial) {
+        if (!cancelled) {
           setError(err instanceof Error ? err.message : "Failed to load film");
         }
       } finally {
         inFlight = false;
+        if (!cancelled) setStatusLoading(false);
         if (!cancelled && initial) setLoading(false);
       }
     };
-    setLoading(true);
     void load(true);
     return () => {
       cancelled = true;
       clearInterval(interval);
     };
-  }, [token, teamId, uploadId]);
+  }, [token, teamId, uploadId, statusRevision]);
 
   useEffect(() => {
     if (!token || !teamId || !isReady) return;
@@ -327,10 +330,19 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
       <Link href={`/dashboard?tab=film&team=${teamId}`} className="w-fit text-sm font-medium text-subtext hover:text-ink">
         ← Film library
       </Link>
+      {error && (
+        <div role="alert" className="dashboard-empty space-y-3 text-red-700">
+          <p>{error}{upload ? " Showing the last loaded film status." : ""}</p>
+          <button type="button" className="btn-secondary" disabled={statusLoading} onClick={() => {
+            setStatusLoading(true);
+            setStatusRevision((revision) => revision + 1);
+          }}>
+            {statusLoading ? "Checking film status…" : "Retry film status"}
+          </button>
+        </div>
+      )}
       {loading ? (
         <p role="status" className="dashboard-empty text-subtext">Loading film…</p>
-      ) : error ? (
-        <p role="alert" className="dashboard-empty text-red-700">{error}</p>
       ) : upload ? (
         <>
           <section className="section-card">

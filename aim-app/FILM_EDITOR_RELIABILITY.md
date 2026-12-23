@@ -1,5 +1,21 @@
 # Film editor reliability
 
+## Film status recovery
+
+An initial metadata request failure previously left the film route in a permanent
+error state: no polling was started and no retry control existed. Later polling
+failures were silently ignored. The route now offers an authenticated, team-scoped
+status retry, reports polling failures while retaining the last loaded workspace
+and player, and clears the warning after recovery. Retry cleans up the old poller;
+processing resumes polling and terminal ready/error responses stop it as before.
+Initial failures do not automatically retry permission errors. No upload is
+restarted and optional review, segment drafts, and unknown stats are unchanged.
+
+`node scripts/check-film-workspace.cjs` exercises initial failure/retry, scoped
+request arguments, processing recovery, failed polling with retained playback,
+poller cleanup, and transition to ready with optional review available. These are
+offline actual-source mocked-hook checks, not browser or live processing evidence.
+
 ## Playback failure isolation follow-up
 
 The current route separates upload metadata/polling from segment loading. Ready

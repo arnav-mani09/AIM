@@ -250,6 +250,34 @@ def export_template(window_path, game, output, width=120):
     return template
 
 
+def prepare_review(input_path, output):
+    document = load(input_path)
+    validate(document)
+    require(not document["truth_events"] and not document["review_log"],
+            "review preparation requires no existing truth or review logs")
+    require(all(interval["status"] == "unreviewed" for interval in document["intervals"]),
+            "review preparation requires exclusively unreviewed intervals")
+    start, end = document["timeline"]
+    intervals = document["intervals"]
+    require(bool(intervals) and intervals[0]["start"] == start and intervals[-1]["end"] == end
+            and all(left["end"] == right["start"] for left, right in zip(intervals, intervals[1:])),
+            "review preparation requires exhaustive timeline coverage")
+    packet = {key: document[key] for key in ("schema_version", "game", "teams", "timeline")}
+    packet.update(
+        source={key: document["source"][key] for key in ("path", "sha256", "split_role")},
+        timeline_independently_confirmed=False, timeline_evidence=None,
+        intervals=[{key: interval[key] for key in ("id", "start", "end", "status")}
+                   for interval in intervals],
+        truth_events=[], predicted_events=[], review_log=[],
+        review_preparation={"input_sha256": digest(input_path),
+                            "implementation_sha256": digest(__file__),
+                            "predictions_withheld": True,
+                            "independent_review_established": False})
+    validate(packet)
+    write_new(output, packet)
+    return packet
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -258,6 +286,9 @@ def main():
     export.add_argument("game")
     export.add_argument("output", type=Path)
     export.add_argument("--width", type=float, default=120)
+    review = commands.add_parser("prepare-review", help="Create a prediction-blind unreviewed packet")
+    review.add_argument("input", type=Path)
+    review.add_argument("output", type=Path)
     score = commands.add_parser("evaluate")
     score.add_argument("input", type=Path)
     score.add_argument("output", type=Path)
@@ -266,6 +297,8 @@ def main():
     try:
         if args.command == "export":
             export_template(args.window, args.game, args.output, args.width)
+        elif args.command == "prepare-review":
+            prepare_review(args.input, args.output)
         else:
             result = evaluate(load(args.input), args.tolerance)
             result.update(input_sha256=digest(args.input), implementation_sha256=digest(__file__))
