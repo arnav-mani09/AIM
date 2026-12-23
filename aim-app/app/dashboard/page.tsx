@@ -253,7 +253,10 @@ function Dashboard() {
     fetchGames(authToken, filmTeamId)
       .then((data) => {
         if (!active) return;
-        setGamesList(data);
+        setGamesList((current) => {
+          const savedIds = new Set(current.map((game) => game.id));
+          return [...current, ...data.filter((game) => !savedIds.has(game.id))];
+        });
         setGamesError(null);
       })
       .catch((error) => {
