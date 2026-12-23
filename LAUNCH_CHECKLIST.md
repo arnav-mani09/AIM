@@ -6,7 +6,8 @@ or accurate basketball statistics. Review remains optional for coaches.
 
 ## Latest local verification
 
-- Backend discovery: 537 tests passed with network access denied, including nine
+- Backend discovery: 551 tests passed with network access denied and dotenv
+  loading disabled, including six processing-retry methods and nine
   deployment-workflow checks using fake HTTP commands.
 - The combined ML/worker regression suite passes 852 tests with network access
   denied. This does not measure basketball accuracy on additional games.
@@ -15,8 +16,13 @@ or accurate basketball statistics. Review remains optional for coaches.
   verification 12, auth submission 17, film workspace failure isolation 71,
   team actions 16, team loading 6 checks passed.
 - The actual multipart transport module passes 22 synthetic recovery tests.
-  `cd aim-app && npm run test:reliability` runs these and all 261 checks above
-  without real API calls or file transfers.
+  `cd aim-app && npm run test:reliability` runs these and the other frontend
+  harnesses without real API calls or file transfers. The December 22 follow-up
+  adds processing retry/reconciliation checks and 16 game-list/create regression
+  groups, including list retries, independent errors, newer drafts and ID upserts.
+- Full-game evaluation passes 25 focused tests, including prediction-withheld
+  preparation and a frozen-hash-checked prediction join. These are synthetic
+  correctness tests, not independent basketball labels or accuracy measurements.
 - Application TypeScript and targeted dashboard/API lint passed.
 - Offline preflight verified the local migration graph through `0018` and the
   worker entrypoint structure for the selected direct-upload-only configuration.
@@ -53,9 +59,17 @@ not verify storage, worker access, full-game processing, or statistical accuracy
 See `backend/docs/release-preflight.md` for invocation and limitations.
 
 For independent game validation, `ml/tools/full_game_eval.py prepare-review`
-can prepare an unreviewed prediction-withheld annotation packet. It supplies no
-human labels and establishes neither reviewer independence nor model accuracy.
-See `ml/docs/full_game_eval.md` before preparing or joining evaluation evidence.
+can prepare an unreviewed prediction-withheld annotation packet. `join-review`
+checks the frozen reviewed hash and original prediction-input provenance before
+joining predictions. Neither supplies human labels nor establishes reviewer
+independence or model accuracy. See `ml/docs/full_game_eval.md` before preparing
+or joining evaluation evidence.
+
+A December 22 follow-up using bounded unauthenticated requests received no HTTP
+response from either public endpoint before timeout. The new release probe did
+not pass. This does not establish the deployed commit or current database state,
+and does not distinguish a deployment delay, service outage or network-path issue.
+The dated HTTP 503 evidence below must not be treated as a new diagnosis.
 
 A single public read-only probe at approximately `2026-12-14T01:06Z`
 (December 13 in Los Angeles) observed `/health` HTTP 200, status `ok`, backend

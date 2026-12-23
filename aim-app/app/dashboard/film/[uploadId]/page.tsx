@@ -13,6 +13,7 @@ import {
   GameUploadRecord,
   publishFilmSegment,
   fetchFilmPlaybackUrl,
+  retryFilmProcessing,
 } from "@/lib/teamApi";
 import { formatLocalDateTime } from "@/lib/dateTime";
 import { filmStatusLabel } from "@/lib/filmIntake";
@@ -44,6 +45,8 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
   const [error, setError] = useState<string | null>(null);
   const [statusLoading, setStatusLoading] = useState(false);
   const [statusRevision, setStatusRevision] = useState(0);
+  const [retryingProcessing, setRetryingProcessing] = useState(false);
+  const [processingRetryError, setProcessingRetryError] = useState<string | null>(null);
   const [duration, setDuration] = useState<number>(0);
   const [startValue, setStartValue] = useState<number>(0);
   const [endValue, setEndValue] = useState<number>(0);
@@ -63,6 +66,7 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
   const rangeInitializedRef = useRef(false);
   const segmentDraftRevisionRef = useRef(0);
   const publishPendingRef = useRef(new Set<number>());
+  const processingRetryPendingRef = useRef(false);
   const statusLabel = upload?.status ?? "processing";
   const isReady = statusLabel === "ready";
   const rangeIsValid = Number.isSafeInteger(startValue) && Number.isSafeInteger(endValue)
@@ -107,6 +111,7 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
         if (cancelled) return;
         setUpload(uploadData);
         setError(null);
+        if (uploadData.status !== "error") setProcessingRetryError(null);
         if (uploadData.status === "error" || uploadData.status === "ready") {
           clearInterval(interval);
           interval = undefined;
@@ -181,6 +186,29 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
     if (!upload?.duration_seconds) return null;
     return (upload.duration_seconds / 60).toFixed(1);
   }, [upload]);
+
+  const handleRetryProcessing = async () => {
+    if (!token || !teamId || !isError || processingRetryPendingRef.current) return;
+    processingRetryPendingRef.current = true;
+    setRetryingProcessing(true);
+    setProcessingRetryError(null);
+    try {
+      const updated = await retryFilmProcessing(token, Number(teamId), uploadId);
+      if (!activeRef.current) return;
+      setUpload(updated);
+      setError(null);
+    } catch (err) {
+      if (activeRef.current) {
+        setProcessingRetryError(err instanceof Error ? err.message : "Could not confirm processing retry");
+      }
+    } finally {
+      processingRetryPendingRef.current = false;
+      if (activeRef.current) {
+        setRetryingProcessing(false);
+        setStatusRevision((revision) => revision + 1);
+      }
+    }
+  };
 
   const handleMetadataLoaded = () => {
     const video = videoRef.current;
@@ -362,6 +390,17 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
             </span>
             {isError && upload?.processing_error && (
               <p className="mt-2 text-xs text-red-600">{upload.processing_error}</p>
+            )}
+            {isError && (
+              <div className="mt-4 space-y-2">
+                <button type="button" className="btn-secondary" disabled={retryingProcessing || statusLoading} onClick={handleRetryProcessing}>
+                  {retryingProcessing ? "Requesting processing…" : "Retry processing"}
+                </button>
+                <p className="text-sm text-subtext">When recovery is available, retry uses the stored film and keeps existing clips and stats without another upload.</p>
+              </div>
+            )}
+            {processingRetryError && (
+              <p role="alert" className="mt-2 text-sm text-red-700">{processingRetryError} Confirm the latest film status before trying again.</p>
             )}
             {isReady && (
               <Link

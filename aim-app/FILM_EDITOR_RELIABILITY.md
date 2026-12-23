@@ -1,5 +1,25 @@
 # Film editor reliability
 
+## Failed processing recovery
+
+Failed film processing now has a team-scoped retry action backed by
+`POST /film/{uploadId}/processing/retry`. A synchronous pending ref prevents
+same-turn duplicate requests. The response updates only film metadata, and the
+normal status reader reconciles both success and ambiguous failure; the POST is
+never automatically repeated. Processing responses resume polling, ready
+responses expose optional shot review, and late responses after navigation are
+ignored. Existing segment drafts, clips and statistics are not rewritten.
+
+Unavailable or unsafe recovery remains a visible server error, including
+unidentified workers that require support. The retry action is not a guarantee
+that storage, workers, or statistical analysis are available. See
+`backend/docs/processing-recovery.md` for admission and orphan-worker behavior.
+
+The actual-source harness verifies the authenticated no-body transport, duplicate
+click suppression, persisted-status reconciliation after success/lost response,
+poll restart/termination, and ignored success/failure after unmount. These are
+offline checks, not a live upload or worker run.
+
 ## Film status recovery
 
 An initial metadata request failure previously left the film route in a permanent

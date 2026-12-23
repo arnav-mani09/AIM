@@ -12,11 +12,13 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from botocore.exceptions import ClientError, NoCredentialsError
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 from app.db.base_class import Base
-from app.models import GameUpload, ShotEvent, Team
+from app.models import FilmSegment, GameUpload, ShotEvent, Team
+from app.services import storage
 from app.services.film_processing import FilmProcessingService
 
 
@@ -242,6 +244,41 @@ class ProxyLaunchTest(ProcessingFixture):
             service.start(self.upload_id)
             self.assertEqual(fallback.call_count, 1)
         self.function.spawn.assert_called_once()
+
+    def test_fallback_signing_failure_keeps_completed_film_usable(self):
+        failures = (
+            storage.StorageNotConfigured("storage unavailable"),
+            NoCredentialsError(),
+            ClientError({"Error": {"Code": "ServiceUnavailable"}}, "GetObject"),
+        )
+        for failure in failures:
+            with self.subTest(failure=type(failure).__name__):
+                upload = self.db.get(GameUpload, self.upload_id)
+                upload.status = "processing"
+                upload.processing_started_at = None
+                upload.processing_attempts = 0
+                upload.detection_status = None
+                upload.events_status = None
+                self.db.commit()
+                self.function.spawn.side_effect = RuntimeError("worker unavailable")
+                service = self.service()
+                with patch.object(storage, "presign_download", side_effect=failure), \
+                        patch("app.services.film_processing.subprocess.run") as probe, \
+                        patch.object(service, "_fetch_model_segments") as gateway, \
+                        patch("app.services.film_import.refresh_pending_imports"):
+                    service.refresh_pending()
+                    self.db.expire_all()
+                    upload = self.db.get(GameUpload, self.upload_id)
+                    self.assertEqual(upload.status, "ready")
+                    self.assertIsNone(upload.duration_seconds)
+                    self.assertIsNone(upload.processing_job_id)
+                    self.assertIsNone(upload.processing_error)
+                    self.assertIsNone(upload.detection_status)
+                    self.assertIsNone(upload.events_status)
+                    self.assertEqual(upload.storage_url, "r2://aim-film/game.mp4")
+                    self.assertEqual(self.db.query(FilmSegment).count(), 0)
+                    probe.assert_not_called()
+                    gateway.assert_not_called()
 
     def test_stale_session_cannot_overwrite_dispatched_proxy(self):
         stale = self.Session()

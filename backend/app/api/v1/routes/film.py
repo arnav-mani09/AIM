@@ -46,7 +46,7 @@ from app.services import shot_events
 from app.schemas.clip import ClipRead
 from app.services import storage
 from app.services import film_upload_requests
-from app.services.film_processing import FilmProcessingService
+from app.services.film_processing import FilmProcessingService, ORPHANED_PROCESSING_ERROR
 from app.services.clip_stats import link_clip_to_possessions, hydrate_clip_stats
 from app.services.game_matching import find_game_for_upload
 from app.services.film_import import check_import_available, launch_import, refresh_import
@@ -136,9 +136,42 @@ def _refresh_processing(db: Session, uploads: list[GameUpload]) -> None:
         if upload.status == "importing":
             refresh_import(db, upload.id)
             db.refresh(upload)
-        if upload.status == "processing" and upload.processing_job_id:
+        if upload.status == "processing":
             service.refresh(upload.id)
             db.refresh(upload)
+
+
+@router.post("/{upload_id}/processing/retry", response_model=GameUploadRead)
+def retry_film_processing(
+    team_id: int,
+    upload_id: int,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(deps.get_db_session),
+    _membership=Depends(deps.require_team_membership),
+):
+    upload = _get_upload(db, team_id, upload_id, for_update=True)
+    if (upload.storage_upload_id or upload.import_job_id
+            or (upload.import_started_at is not None and not upload.size_bytes)
+            or upload.status not in {"error", "processing", "ready"}):
+        raise HTTPException(409, "Film intake is not complete; processing cannot be retried.")
+    if (not storage.key_from_storage_url(upload.storage_url)
+            or not upload.storage_url.startswith(f"r2://{get_settings().r2_bucket}/")):
+        raise HTTPException(409, "Film has no valid stored source for processing.")
+    if upload.processing_error == ORPHANED_PROCESSING_ERROR:
+        raise HTTPException(409, ORPHANED_PROCESSING_ERROR)
+    if upload.status in {"processing", "ready"}:
+        db.commit()
+        return upload
+    if upload.processing_job_id:
+        raise HTTPException(409, "Film still has an active processing worker.")
+    upload.status = "processing"
+    upload.processing_error = None
+    upload.processing_started_at = None
+    upload.processing_attempts = 0
+    db.commit()
+    db.refresh(upload)
+    background_tasks.add_task(_process_upload_async, upload.id)
+    return upload
 
 
 @router.get("/capabilities", response_model=FilmIntakeCapabilities)

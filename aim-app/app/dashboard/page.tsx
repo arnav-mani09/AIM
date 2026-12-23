@@ -129,7 +129,10 @@ function Dashboard() {
   const [gamesList, setGamesList] = useState<GameRecord[]>([]);
   const [gamesLoading, setGamesLoading] = useState(false);
   const [gamesError, setGamesError] = useState<string | null>(null);
+  const [gamesRefreshTick, setGamesRefreshTick] = useState(0);
+  const gamesReadScope = useRef<typeof dataScope | null>(null);
   const [newGameForm, setNewGameForm] = useState({ matchup: "", scheduledAt: "", location: "" });
+  const [newGameError, setNewGameError] = useState<string | null>(null);
   const [newGameStatus, setNewGameStatus] = useState<"idle" | "loading">("idle");
   const gameSubmitOwner = useRef<typeof dataScope | null>(null);
   const teamActionsActive = useRef(false);
@@ -242,9 +245,13 @@ function Dashboard() {
   useEffect(() => {
     let active = true;
     setGamesScope(dataScope);
-    setGamesList([]);
+    if (gamesReadScope.current !== dataScope) {
+      gamesReadScope.current = dataScope;
+      setGamesList([]);
+      setNewGameError(null);
+      setNewGameStatus("idle");
+    }
     setGamesError(null);
-    setNewGameStatus("idle");
     if (!authToken || filmTeamId === "") {
       setGamesLoading(false);
       return;
@@ -267,15 +274,16 @@ function Dashboard() {
         if (active) setGamesLoading(false);
       });
     return () => { active = false; };
-  }, [authToken, filmTeamId, dataScope]);
+  }, [authToken, filmTeamId, dataScope, gamesRefreshTick]);
 
   const handleCreateGame = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!authToken || filmTeamId === "" || !newGameForm.matchup || !newGameForm.scheduledAt
         || activeDataScope.current !== dataScope || gameSubmitOwner.current === dataScope) return;
     gameSubmitOwner.current = dataScope;
+    const submittedForm = newGameForm;
     setNewGameStatus("loading");
-    setGamesError(null);
+    setNewGameError(null);
     try {
       const game = await createGame(authToken, filmTeamId, {
         matchup: newGameForm.matchup,
@@ -283,11 +291,13 @@ function Dashboard() {
         location: newGameForm.location || undefined,
       });
       if (activeDataScope.current !== dataScope) return;
-      setGamesList((prev) => [game, ...prev]);
-      setNewGameForm({ matchup: "", scheduledAt: "", location: "" });
+      setGamesList((prev) => [game, ...prev.filter((existing) => existing.id !== game.id)]);
+      setNewGameForm((current) => current === submittedForm
+        ? { matchup: "", scheduledAt: "", location: "" }
+        : current);
     } catch (error) {
       if (activeDataScope.current !== dataScope) return;
-      setGamesError(error instanceof Error ? error.message : "Failed to create game");
+      setNewGameError(error instanceof Error ? error.message : "Failed to create game");
     } finally {
       if (gameSubmitOwner.current === dataScope) gameSubmitOwner.current = null;
       if (activeDataScope.current === dataScope) setNewGameStatus("idle");
@@ -989,19 +999,36 @@ function Dashboard() {
               >
                 {newGameStatus === "loading" ? "Creating…" : "Create game"}
               </button>
+              {gamesScope === dataScope && newGameError && (
+                <p role="alert" className="mt-2 text-sm text-red-500">{newGameError}</p>
+              )}
             </div>
           </form>
 
           <div className="mt-6 rounded-2xl border border-stroke p-4">
             <p className="text-sm font-semibold text-ink">Team games</p>
+            {gamesScope === dataScope && gamesLoading && (
+              <p role="status" className="mt-2 text-sm text-subtext">Loading games…</p>
+            )}
+            {gamesScope === dataScope && gamesError && (
+              <div className="mt-2">
+                <p role="alert" className="text-sm text-red-500">{gamesError}</p>
+                <button
+                  type="button"
+                  onClick={() => setGamesRefreshTick((value) => value + 1)}
+                  disabled={gamesLoading}
+                  className="mt-2 rounded-full border border-stroke px-4 py-2 text-sm font-semibold text-ink disabled:opacity-60"
+                >
+                  Retry games
+                </button>
+              </div>
+            )}
             {filmTeamId === "" ? (
               <p className="mt-2 text-sm text-subtext">Select a team to view games.</p>
-            ) : gamesScope !== dataScope || gamesLoading ? (
+            ) : gamesScope !== dataScope ? (
               <p className="mt-2 text-sm text-subtext">Loading games…</p>
-            ) : gamesError ? (
-              <p className="mt-2 text-sm text-red-500">{gamesError}</p>
             ) : gamesList.length === 0 ? (
-              <p className="mt-2 text-sm text-subtext">No games yet. Create one above.</p>
+              !gamesLoading && !gamesError && <p className="mt-2 text-sm text-subtext">No games yet. Create one above.</p>
             ) : (
               <ul className="mt-4 space-y-3 text-sm">
                 {gamesList.map((game) => (

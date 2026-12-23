@@ -6,6 +6,7 @@ from typing import Callable, Iterable, List
 import httpx
 import modal
 import sentry_sdk
+from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
@@ -23,6 +24,10 @@ from app.services.shot_events import load_events, validate_event_time
 # that is stuck (Modal once left a job pending with no container running it);
 # cancel it and retry, then give up with a clear error.
 STUCK_AFTER = timedelta(minutes=45)
+ORPHANED_PROCESSING_ERROR = (
+    "Film processing stopped reporting progress and its worker cannot be identified. "
+    "Contact support to confirm the worker has stopped before retrying. Your film and results are retained."
+)
 MAX_ATTEMPTS = 2
 # Detection on a 60-minute game should take well under 30 min; the worker's own limit is 90.
 DETECTION_STUCK_AFTER = timedelta(minutes=100)
@@ -102,12 +107,21 @@ class FilmProcessingService:
         upload = (
             self.db.query(GameUpload)
             .populate_existing()
-            .filter(GameUpload.id == upload_id, GameUpload.status == "processing", GameUpload.processing_job_id.isnot(None))
+            .filter(GameUpload.id == upload_id, GameUpload.status == "processing")
             .with_for_update(skip_locked=True)
             .first()
         )
         if not upload:
             self.db.rollback()
+            return
+        if not upload.processing_job_id:
+            if (upload.processing_started_at is not None
+                    and datetime.utcnow() - upload.processing_started_at > STUCK_AFTER):
+                upload.status = "error"
+                upload.processing_error = ORPHANED_PROCESSING_ERROR
+                self.db.commit()
+            else:
+                self.db.rollback()
             return
         try:
             result = modal.FunctionCall.from_id(upload.processing_job_id).get(timeout=0)
@@ -377,7 +391,7 @@ class FilmProcessingService:
         refresh_pending_imports(self.db)
         pending = (
             self.db.query(GameUpload.id)
-            .filter(GameUpload.status == "processing", GameUpload.processing_job_id.isnot(None))
+            .filter(GameUpload.status == "processing")
             .all()
         )
         _run_pending_jobs(self.db, pending, self.refresh, "Proxy collection poll")
@@ -527,7 +541,7 @@ class FilmProcessingService:
         except FileNotFoundError:
             print("[FILM] ffprobe is not installed; duration unknown")
             return None
-        except (subprocess.SubprocessError, ValueError) as exc:
+        except (subprocess.SubprocessError, ValueError, BotoCoreError, ClientError, storage.StorageNotConfigured) as exc:
             _report_failure("Duration probe", exc)
             return None
 

@@ -25,7 +25,7 @@ function deferred() {
 async function mount() {
   const slots = [], effects = [], intervals = new Map();
   let cursor = 0, intervalId = 0;
-  const reads = { upload: [], segments: [], playback: [], publish: [], create: [] };
+  const reads = { upload: [], segments: [], playback: [], publish: [], create: [], retry: [] };
   const request = (kind) => (...args) => {
     const pending = { ...deferred(), args };
     reads[kind].push(pending);
@@ -63,6 +63,7 @@ async function mount() {
         fetchGameUpload: request("upload"), fetchFilmSegments: request("segments"),
         fetchFilmPlaybackUrl: request("playback"), publishFilmSegment: request("publish"),
         createFilmSegment: request("create"),
+        retryFilmProcessing: request("retry"),
       };
       if (specifier === "@/lib/dateTime") return { formatLocalDateTime: () => "Synthetic date" };
       if (specifier === "@/lib/filmIntake") return { filmStatusLabel: (status) => status };
@@ -106,6 +107,84 @@ async function mount() {
 }
 
 (async () => {
+  const transport = { exports: {} }, requests = [];
+  const apiSource = fs.readFileSync(path.resolve(__dirname, "../lib/teamApi.ts"), "utf8");
+  vm.runInNewContext(ts.transpileModule(apiSource, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText, {
+    module: transport, exports: transport.exports, Error,
+    process: { env: { NEXT_PUBLIC_BASE_URL: "https://synthetic.invalid" } },
+    fetch: async (url, init) => {
+      requests.push({ url, init });
+      return { ok: true, json: async () => ({ id: 11, status: "processing" }) };
+    },
+  });
+  await transport.exports.retryFilmProcessing("synthetic-token", 1, 11);
+  assert.equal(requests[0].url, "https://synthetic.invalid/api/v1/teams/1/film/11/processing/retry");
+  assert.equal(requests[0].init.method, "POST");
+  assert.equal(requests[0].init.headers.Authorization, "Bearer synthetic-token");
+  assert.equal(requests[0].init.body, undefined, "Processing retry must not replace source or event data");
+
+  const failedFilm = { id: 11, title: "Saved source", status: "error", processing_error: "Worker failed" };
+  const processingRetry = await mount();
+  processingRetry.reads.upload[0].resolve(failedFilm);
+  await processingRetry.flush();
+  const retryButton = nodes(processingRetry.render(), (node) => node.type === "button" && text(node) === "Retry processing")[0];
+  assert.ok(retryButton, "A failed stored film must offer processing recovery without re-upload");
+  const restarting = retryButton.props.onClick();
+  await retryButton.props.onClick();
+  assert.equal(processingRetry.reads.retry.length, 1, "Same-turn retry clicks must send only one POST");
+  assert.deepEqual(Array.from(processingRetry.reads.retry[0].args), ["synthetic-token", 1, 11]);
+  await processingRetry.flush();
+  assert.ok(text(processingRetry.render()).includes("Requesting processing…"));
+  processingRetry.reads.retry[0].resolve({ ...failedFilm, status: "processing", processing_error: null });
+  await restarting;
+  await processingRetry.flush();
+  assert.equal(processingRetry.reads.upload.length, 2, "Retry must reconcile with persisted status");
+  assert.ok(!text(processingRetry.render()).includes("Worker failed"));
+  processingRetry.reads.upload[1].resolve({ ...failedFilm, status: "processing", processing_error: null });
+  await processingRetry.flush();
+  assert.equal(processingRetry.intervals.size, 1, "Recovered processing must resume polling");
+  [...processingRetry.intervals.values()][0]();
+  await processingRetry.flush();
+  processingRetry.reads.upload[2].resolve({ ...failedFilm, status: "ready", processing_error: null });
+  await processingRetry.flush();
+  assert.ok(text(processingRetry.render()).includes("Review shots"));
+  assert.equal(processingRetry.intervals.size, 0);
+  assert.equal(processingRetry.reads.create.length, 0);
+  assert.equal(processingRetry.reads.publish.length, 0);
+  processingRetry.close();
+
+  const ambiguousRetry = await mount();
+  ambiguousRetry.reads.upload[0].resolve(failedFilm);
+  await ambiguousRetry.flush();
+  const uncertain = ambiguousRetry.click("Retry processing");
+  ambiguousRetry.reads.retry[0].reject(new Error("Response lost"));
+  await uncertain;
+  await ambiguousRetry.flush();
+  assert.equal(ambiguousRetry.reads.retry.length, 1, "Ambiguous response must not auto-repeat the POST");
+  assert.ok(text(ambiguousRetry.render()).includes("Response lost"));
+  ambiguousRetry.reads.upload[1].resolve({ ...failedFilm, status: "ready", processing_error: null });
+  await ambiguousRetry.flush();
+  assert.ok(!text(ambiguousRetry.render()).includes("Response lost"));
+  assert.ok(text(ambiguousRetry.render()).includes("Review shots"));
+  ambiguousRetry.close();
+
+  for (const outcome of ["resolve", "reject"]) {
+    const departedRetry = await mount();
+    departedRetry.reads.upload[0].resolve(failedFilm);
+    await departedRetry.flush();
+    const pending = departedRetry.click("Retry processing");
+    await departedRetry.flush();
+    const before = text(departedRetry.render());
+    departedRetry.close();
+    departedRetry.reads.retry[0][outcome](outcome === "resolve"
+      ? { ...failedFilm, status: "processing" } : new Error("Abandoned retry"));
+    await pending;
+    assert.equal(text(departedRetry.render()), before, "Abandoned retry must not change the old workspace");
+    assert.equal(departedRetry.reads.upload.length, 1);
+  }
+
   const workspace = await mount();
   await workspace.ready();
   assert.equal(nodes(workspace.render(), (node) => node.type === "video").length, 1,

@@ -329,6 +329,12 @@ export async function fetchGameUpload(token: string, teamId: number, uploadId: n
   return request<GameUploadRecord>(`/api/v1/teams/${teamId}/film/${uploadId}`, token, { cache: "no-store" });
 }
 
+export function retryFilmProcessing(token: string, teamId: number, uploadId: number): Promise<GameUploadRecord> {
+  return request<GameUploadRecord>(`/api/v1/teams/${teamId}/film/${uploadId}/processing/retry`, token, {
+    method: "POST",
+  });
+}
+
 export async function deleteGameFilm(token: string, teamId: number, uploadId: number): Promise<void> {
   const response = await fetch(`${baseUrl}/api/v1/teams/${teamId}/film/${uploadId}`, {
     method: "DELETE",
