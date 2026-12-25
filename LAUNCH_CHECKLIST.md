@@ -6,6 +6,12 @@ or accurate basketball statistics. Review remains optional for coaches.
 
 ## Latest local verification
 
+- December 24 email-log follow-up: application-written email stdout no longer
+  includes recipients, message bodies, account-action links or raw provider error
+  details. Unconfigured delivery explicitly reports that no message was sent.
+  All 14 focused email/session/composed-workflow tests pass. Exceptions still
+  propagate; this is not a complete logging audit or proof of delivered email.
+  See `backend/docs/email-log-privacy.md`.
 - December 24 clip-recovery follow-up: metadata reads have bounded response
   headers/bodies and explicit Retry clip recovery. Retry video preserves local
   playback position within clip bounds/replacement duration, and unseekable or

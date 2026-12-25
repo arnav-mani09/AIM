@@ -32,10 +32,7 @@ class EmailService:
     def _send(self, to_email: str, subject: str, html_body: str) -> None:
         from_address = self.settings.email_from_address or "no-reply@aim-platform.test"
         if not self.ses:
-            print(
-                f"[EMAIL MOCK] {subject} -> {to_email}\n"
-                f"Body: {html_body}\n"
-            )
+            print("[EMAIL] Delivery not configured; message not sent.")
             return
         try:
             self.ses.send_email(
@@ -47,7 +44,7 @@ class EmailService:
                 },
             )
         except (BotoCoreError, ClientError) as exc:
-            print(f"[EMAIL] Failed to send email to {to_email}: {exc}")
+            print(f"[EMAIL] Delivery failed ({type(exc).__name__}).")
             raise
 
     def send_verification_email(self, email: str, token: str) -> None:

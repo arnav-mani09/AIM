@@ -20,6 +20,8 @@ Authorized direct-download film import is disabled by default. See
 Session validation honors inactive accounts and validates expiration and user
 IDs before resolving protected requests. See
 [session boundaries and offline coverage](docs/auth-session-boundaries.md).
+Email application logs omit recipients and account-action links, including
+unconfigured delivery; see [email-log privacy](docs/email-log-privacy.md).
 
 ## Deploying
 
