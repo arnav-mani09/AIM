@@ -35,13 +35,14 @@ const record = (id, title, overrides = {}) => ({
   source_start_second: 10, source_end_second: 20, possession_context: [], ...overrides,
 });
 
-async function mount() {
+async function mount({ deferFrames = false } = {}) {
   const root = instance();
   let child;
   let childKey;
   let owner;
   let route = { team: "1", clip: 11 };
   const reads = { metadata: [], playback: [] };
+  const frames = [];
   const react = {
     useState(initial) {
       const current = owner;
@@ -74,7 +75,7 @@ async function mount() {
   vm.runInNewContext(output, {
     module: subject, exports: subject.exports, Error,
     window: { localStorage: { getItem: () => "synthetic-token" } },
-    requestAnimationFrame: (callback) => callback(),
+    requestAnimationFrame: (callback) => { if (deferFrames) frames.push(callback); else callback(); },
     fetch() { throw new Error("Network forbidden"); },
     require(specifier) {
       if (specifier === "react") return react;
@@ -113,6 +114,7 @@ async function mount() {
   await flush();
   return {
     reads, render, flush,
+    flushFrames() { for (const callback of frames.splice(0)) callback(); },
     async navigate(team, clip) { route = { team, clip }; await flush(); },
     async ready(clip = record(11, "First clip"), url = "synthetic-first-video") {
       reads.metadata.at(-1).resolve(clip);
@@ -132,8 +134,8 @@ async function mount() {
 async function main() {
   let passed = 0;
   let failed = 0;
-  async function check(name, run) {
-    const harness = await mount();
+  async function check(name, run, options) {
+    const harness = await mount(options);
     try { await run(harness); passed += 1; console.log(`PASS ${name}`); }
     catch (error) { failed += 1; console.error(`FAIL ${name}: ${error.message}`); }
     finally { harness.close(); }
@@ -206,6 +208,120 @@ async function main() {
     await harness.flush();
     assert.equal(harness.reads.playback.length, 2);
   });
+  await check("retry restores the position inside a source clip", async (harness) => {
+    await harness.ready();
+    const old = harness.video();
+    old.props.ref.current = { currentTime: 16, duration: 100 };
+    old.props.onError();
+    await harness.flush();
+    harness.click("Retry video");
+    await harness.flush();
+    harness.reads.playback.at(-1).resolve({ url: "synthetic-replacement" });
+    await harness.flush();
+    const replacement = { currentTime: 0, duration: 100 };
+    const video = harness.video();
+    video.props.ref.current = replacement;
+    video.props.onLoadedMetadata();
+    assert.equal(replacement.currentTime, 16);
+    replacement.currentTime = 18;
+    video.props.onTimeUpdate();
+    video.props.onLoadedData();
+    assert.equal(replacement.currentTime, 18);
+    assert.equal(harness.reads.metadata.length, 1);
+  });
+  await check("retry clamps the saved position to shorter replacement media", async (harness) => {
+    await harness.ready();
+    const old = harness.video();
+    old.props.ref.current = { currentTime: 18, duration: 100 };
+    old.props.onError();
+    await harness.flush();
+    harness.click("Retry video");
+    await harness.flush();
+    harness.reads.playback.at(-1).resolve({ url: "synthetic-shorter-media" });
+    await harness.flush();
+    const replacement = { currentTime: 0, duration: 14 };
+    const video = harness.video();
+    video.props.ref.current = replacement;
+    video.props.onLoadedMetadata();
+    assert.equal(replacement.currentTime, 14);
+  });
+  await check("invalid error-time position preserves the last known position", async (harness) => {
+    await harness.ready();
+    const old = harness.video();
+    const media = { currentTime: 16, duration: 100 };
+    old.props.ref.current = media;
+    old.props.onTimeUpdate();
+    media.currentTime = Number.NaN;
+    old.props.onError();
+    await harness.flush();
+    harness.click("Retry video");
+    await harness.flush();
+    harness.reads.playback.at(-1).resolve({ url: "synthetic-recovered-media" });
+    await harness.flush();
+    const video = harness.video();
+    const replacement = { currentTime: 0, duration: 100 };
+    video.props.ref.current = replacement;
+    video.props.onLoadedMetadata();
+    assert.equal(replacement.currentTime, 16);
+  });
+  await check("media ending before the clip starts exposes recovery", async (harness) => {
+    await harness.ready();
+    const video = harness.video();
+    video.props.ref.current = { currentTime: 0, duration: 5 };
+    video.props.onLoadedMetadata();
+    await harness.flush();
+    assert.equal(harness.video(), undefined);
+    assert.match(text(harness.render()), /preview failed/);
+  });
+  await check("media ending exactly at clip start has no playable range", async (harness) => {
+    await harness.ready();
+    const video = harness.video();
+    video.props.ref.current = { currentTime: 0, duration: 10 };
+    video.props.onLoadedMetadata();
+    await harness.flush();
+    assert.equal(harness.video(), undefined);
+    assert.match(text(harness.render()), /preview failed/);
+  });
+  await check("unseekable media exposes recovery instead of throwing", async (harness) => {
+    await harness.ready();
+    const video = harness.video();
+    video.props.ref.current = {
+      duration: 100, readyState: 1,
+      set currentTime(value) { throw new Error(`Synthetic seek rejected at ${value}`); },
+    };
+    video.props.onLoadedMetadata();
+    await harness.flush();
+    assert.equal(harness.video(), undefined);
+    assert.match(text(harness.render()), /preview failed/);
+  });
+  await check("deferred seek cannot mutate the removed player", async (harness) => {
+    await harness.ready();
+    const video = harness.video();
+    let oldWrites = 0;
+    const old = {
+      duration: 100, readyState: 1,
+      get currentTime() { return 16; },
+      set currentTime(value) {
+        oldWrites += 1;
+        if (oldWrites === 1) throw new Error(`Synthetic metadata delay at ${value}`);
+      },
+    };
+    video.props.ref.current = old;
+    video.props.onLoadedMetadata();
+    video.props.onError();
+    await harness.flush();
+    harness.click("Retry video");
+    await harness.flush();
+    harness.reads.playback.at(-1).resolve({ url: "synthetic-new-player" });
+    await harness.flush();
+    const replacement = { currentTime: 0, duration: 100 };
+    harness.video().props.ref.current = replacement;
+    harness.flushFrames();
+    assert.equal(oldWrites, 1);
+    assert.equal(replacement.currentTime, 0);
+    harness.video().props.onLoadedMetadata();
+    assert.equal(replacement.currentTime, 16);
+  }, { deferFrames: true });
   await check("clip boundary stops playback", async (harness) => {
     await harness.ready();
     const video = { currentTime: 25, pauseCalls: 0, pause() { this.pauseCalls += 1; } };

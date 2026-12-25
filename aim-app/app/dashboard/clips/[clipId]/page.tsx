@@ -25,6 +25,7 @@ function ClipDetailContent({ teamId, clipId }: { teamId: string | null; clipId: 
   const [playbackAttempt, setPlaybackAttempt] = useState(0);
   const [videoLoading, setVideoLoading] = useState(true);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const playbackPosition = useRef<number | null>(null);
 
   useEffect(() => {
     if (!teamId) {
@@ -87,15 +88,36 @@ function ClipDetailContent({ teamId, clipId }: { teamId: string | null; clipId: 
     return `${minutes.toString().padStart(2, "0")}:${seconds.toString().padStart(2, "0")}`;
   };
 
+  const rememberPlaybackPosition = () => {
+    const position = videoRef.current?.currentTime;
+    if (typeof position === "number" && Number.isFinite(position) && position >= 0) {
+      playbackPosition.current = position;
+    }
+  };
+
   const handleLoaded = () => {
     const video = videoRef.current;
     if (!video) return;
+    const duration = Number.isFinite(video.duration) && video.duration >= 0 ? video.duration : Infinity;
+    const maximum = Math.min(clipEnd ?? Infinity, duration);
+    if (maximum <= clipStart) {
+      setVideoUrl(null);
+      setVideoLoading(false);
+      return;
+    }
+    const position = Math.max(clipStart, Math.min(playbackPosition.current ?? clipStart, maximum));
+    playbackPosition.current = position;
     try {
-      video.currentTime = clipStart;
+      video.currentTime = position;
     } catch {
       requestAnimationFrame(() => {
-        if (video.readyState >= 1) {
-          video.currentTime = clipStart;
+        if (videoRef.current === video && video.readyState >= 1) {
+          try {
+            video.currentTime = position;
+          } catch {
+            setVideoUrl(null);
+            setVideoLoading(false);
+          }
         }
       });
     }
@@ -103,23 +125,26 @@ function ClipDetailContent({ teamId, clipId }: { teamId: string | null; clipId: 
 
   const handleTimeUpdate = () => {
     const video = videoRef.current;
-    if (!video) return;
+    if (!video || !Number.isFinite(video.currentTime)) return;
     if (clipEnd != null && video.currentTime >= clipEnd) {
       video.pause();
       video.currentTime = clipEnd;
     } else if (video.currentTime < clipStart) {
       video.currentTime = clipStart;
     }
+    rememberPlaybackPosition();
   };
 
   const handlePlay = () => {
     const video = videoRef.current;
-    if (video && (video.currentTime < clipStart || (clipEnd != null && video.currentTime >= clipEnd))) {
+    if (video && (!Number.isFinite(video.currentTime) || video.currentTime < clipStart || (clipEnd != null && video.currentTime >= clipEnd))) {
       video.currentTime = clipStart;
     }
+    rememberPlaybackPosition();
   };
 
   const retryPlayback = () => {
+    rememberPlaybackPosition();
     setVideoUrl(null);
     setVideoLoading(true);
     setPlaybackAttempt((attempt) => attempt + 1);
@@ -162,6 +187,7 @@ function ClipDetailContent({ teamId, clipId }: { teamId: string | null; clipId: 
               onTimeUpdate={handleTimeUpdate}
               onPlay={handlePlay}
               onError={() => {
+                rememberPlaybackPosition();
                 setVideoUrl(null);
                 setVideoLoading(false);
               }}

@@ -6,6 +6,14 @@ or accurate basketball statistics. Review remains optional for coaches.
 
 ## Latest local verification
 
+- December 24 clip-recovery follow-up: metadata reads have bounded response
+  headers/bodies and explicit Retry clip recovery. Retry video preserves local
+  playback position within clip bounds/replacement duration, and unseekable or
+  too-short media exposes recovery. Seven transport and 23 actual-source page
+  checks pass, as do the full frontend reliability/TypeScript checks and a
+  network-denied production webpack build. Targeted lint has no errors and one
+  existing state-in-effect warning. Browser decoding and real playback remain unverified;
+  see `aim-app/CLIP_PLAYBACK_RECOVERY.md`.
 - December 24 session follow-up: malformed/out-of-range user subjects return
   controlled authentication errors before database queries. Sessions require
   expiration; inactive accounts cannot log in or reuse old sessions. All 31

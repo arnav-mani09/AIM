@@ -243,14 +243,8 @@ export async function deleteClip(token: string, teamId: number, clipId: number):
 }
 
 export async function fetchClip(token: string, teamId: number, clipId: number): Promise<ClipRecord> {
-  const response = await fetch(`${baseUrl}/api/v1/teams/${teamId}/clips/${clipId}`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!response.ok) {
-    const detail = await response.json().catch(() => ({}));
-    throw new Error(detail.detail ?? "Failed to load clip");
-  }
-  return response.json();
+  return boundedTeamRequest<ClipRecord>(`/api/v1/teams/${teamId}/clips/${clipId}`, token, { cache: "no-store" },
+    "Loading the clip took too long. Retry clip when you're ready.");
 }
 
 async function boundedControl<T>(
