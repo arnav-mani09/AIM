@@ -38,24 +38,18 @@ def create_player(
     _membership=Depends(require_roster_manager),
 ):
     lock_team(db, team_id)
-    existing = (
+    candidates = (
         db.query(Player)
         .filter(
             Player.team_id == team_id,
-            Player.name == payload.name,
             Player.jersey_number == payload.jersey_number,
         )
         .populate_existing()
-        .first()
+        .all()
     )
-    if existing:
-        return existing
-    conflict = (
-        db.query(Player)
-        .filter(Player.team_id == team_id, Player.jersey_number == payload.jersey_number)
-        .first()
-    )
-    if conflict:
+    if len(candidates) == 1 and candidates[0].name == payload.name:
+        return candidates[0]
+    if candidates:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Jersey number already in use")
     player = Player(name=payload.name, jersey_number=payload.jersey_number, team_id=team_id)
     db.add(player)

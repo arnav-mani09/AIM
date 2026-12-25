@@ -13,6 +13,7 @@ from app.models.possession import Possession
 from app.models.team import Team
 from app.schemas.player import PlayerCreate
 from app.services.game_matching import link_uploads_to_game
+from app.services.team_locks import lock_team
 
 MAX_CSV_ROWS = 10_000
 CSV_FIELDS = {"player", "jersey", "team", "label", "outcome", "start_second", "end_second"}
@@ -30,6 +31,7 @@ class StatsIngestionService:
             raise HTTPException(status_code=404, detail="Team not found")
         rows = self._read_rows(text, team.name)
         try:
+            lock_team(self.db, team_id)
             game = Game(matchup=matchup, scheduled_at=scheduled_at, home_team_id=team_id)
             self.db.add(game)
             self.db.flush()
@@ -49,7 +51,9 @@ class StatsIngestionService:
             raise
 
     def _get_or_create_player(self, name: str, jersey: str, team_id: int) -> Player:
-        players = self.db.query(Player).filter(Player.team_id == team_id, Player.jersey_number == jersey).all()
+        players = self.db.query(Player).filter(
+            Player.team_id == team_id, Player.jersey_number == jersey,
+        ).populate_existing().all()
         if any(player.name != name for player in players) or len(players) > 1:
             raise HTTPException(status_code=409, detail="CSV jersey conflicts with the team roster")
         if players:

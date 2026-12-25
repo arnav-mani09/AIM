@@ -6,6 +6,13 @@ or accurate basketball statistics. Review remains optional for coaches.
 
 ## Latest local verification
 
+- December 24 roster-import follow-up: optional CSV intake now takes the shared
+  team-row roster lock and reloads player fields before reusing a jersey. Exact
+  roster POST retries reject ambiguous legacy duplicate jerseys rather than
+  selecting an arbitrary player. All 43 focused ingestion/roster tests pass,
+  including deterministic two-session import/create/edit races and cached-name
+  regressions. No migration or historical-data rewrite is introduced; direct SQL
+  bypassing this lock and live PostgreSQL concurrency remain outside the evidence.
 - December 24 combined offline baseline: `python3 tools/check_coach_demo.py`
   passed all four checks: 666 backend tests, frontend reliability, TypeScript,
   and 862 ML/worker tests. These synthetic checks do not certify deployment,

@@ -180,6 +180,27 @@ class PlayersTest(unittest.TestCase):
             self.assertEqual(db.get(Player, self.first_id).name, "Zoe")
             self.assertEqual(db.get(Player, self.first_id).jersey_number, "07")
 
+    def test_exact_create_does_not_choose_among_legacy_duplicate_jerseys(self):
+        for duplicate_name in ("Zoe", "Another player"):
+            with self.subTest(name=duplicate_name):
+                with self.Session() as db:
+                    duplicate = Player(team_id=self.team_id, name=duplicate_name, jersey_number="07")
+                    db.add(duplicate)
+                    db.commit()
+                    duplicate_id = duplicate.id
+                try:
+                    response = self.client.post(
+                        self.url, json={"name": "Zoe", "jersey_number": "07"}, headers=self.headers(),
+                    )
+                    self.assertEqual(response.status_code, 409, response.text)
+                    with self.Session() as db:
+                        self.assertEqual(db.query(Player).count(), 5)
+                        self.assertEqual(db.get(Player, self.first_id).name, "Zoe")
+                finally:
+                    with self.Session() as db:
+                        db.delete(db.get(Player, duplicate_id))
+                        db.commit()
+
     def test_jersey_on_other_team_is_allowed(self):
         response = self.client.post(
             self.url, json={"name": "Foreign", "jersey_number": "23"}, headers=self.headers(),

@@ -44,9 +44,12 @@ The game belongs to the requested team. Players are reused only within that
 team by exact trimmed name and jersey; identical players on other teams are
 never reused. A different player already using a jersey, or an ambiguous legacy
 duplicate jersey, returns `409`. Roster conflicts and invalid rows leave no
-partially created game, players, or possessions. The existing roster table has
-no database uniqueness constraint, so concurrent roster writes are not fully
-serialized by these checks.
+partially created game, players, or possessions. After validating rows, imports
+take the same team-row transaction lock as roster create/edit operations, then
+reload current player fields before checking jerseys. Cooperating imports and
+roster writes therefore serialize within the team. There is no database
+uniqueness constraint: direct SQL and writers that bypass this lock remain
+outside that guarantee. Live PostgreSQL concurrency remains unverified.
 
 Each imported row is a confirmed `csv` possession with the importing user ID.
 Labels/outcomes remain descriptive: this does not interpret arbitrary CSV
@@ -59,11 +62,14 @@ This does not repair historical imports or deduplicate repeated submissions.
 
 ```sh
 cd backend
-.venv/bin/python -m unittest tests.test_ingestion -q
+.venv/bin/python -m unittest tests.test_ingestion tests.test_roster_concurrency tests.test_players -q
 ```
 
 Tests use real JWT authentication, in-memory SQLite with `autoflush=False`,
 and blocked network connections. They cover authorization, filename safety,
 team/player ownership, successful linking, roster conflicts, all-or-nothing
-validation, malformed input, timestamps, and byte/row limits. No live migration,
+validation, malformed input, timestamps, and byte/row limits. Deterministic
+two-session SQLite tests cover import/create/edit races, matching import reuse,
+conflicting import rollback, and cached player names after a roster rename.
+No live migration,
 storage operation or recognition-accuracy claim is part of this change.
