@@ -4,8 +4,11 @@
 
 `GET /health` remains a database-independent liveness and deployed-commit check.
 `GET /ready` separately verifies that the configured database can resolve every
-mapped `game_upload`, `film_upload_request` and `shot_event` column using one zero-row SELECT
-with explicit outer joins. This includes the revision `0018` point-value provenance column. Missing columns, missing
+mapped `game_upload`, `film_upload_request`, `shot_event`, `team_creation_request`,
+`game_creation_request`, `film_segment_request` and `manual_event_request` column
+using one zero-row SELECT with explicit outer joins. This includes the revision
+`0018` point-value provenance column and recovery tables through revision `0022`.
+Missing columns, missing
 tables, connectivity failures and transaction-cleanup failures produce a safe,
 uncached HTTP 503 without exposing SQL, endpoints, source links or credentials.
 The check rolls back and does not read film rows, run migrations or invoke workers.

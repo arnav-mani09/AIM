@@ -6,6 +6,18 @@ or accurate basketball statistics. Review remains optional for coaches.
 
 ## Latest local verification
 
+- December 24 combined offline baseline: `python3 tools/check_coach_demo.py`
+  passed all four checks: 666 backend tests, frontend reliability, TypeScript,
+  and 862 ML/worker tests. These synthetic checks do not certify deployment,
+  live playback, independently labeled accuracy or a real coach session.
+- December 24 release-gate follow-up: `/ready` now resolves every mapped column
+  in the four recovery tables introduced by revisions `0019`–`0022`, alongside
+  the existing film/upload/shot tables. Missing recovery tables or columns now
+  fail with the same sanitized, uncached HTTP 503. The check still uses one
+  zero-row SELECT and rolls back; it reads no application rows and applies no
+  migrations. All 30 focused readiness, release-probe and deploy-workflow tests
+  pass locally. Live PostgreSQL schema, constraints, permissions, storage and
+  worker operation remain separate gates.
 - The ongoing December 22 coach-demo pass adds `COACH_DEMO_RUNBOOK.md` and
   `python3 tools/check_coach_demo.py`. At its latest completed integration
   checkpoint, all four local checks passed: backend, frontend reliability,

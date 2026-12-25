@@ -47,7 +47,39 @@ class ReadinessTest(unittest.TestCase):
         self.assertIn("LIMIT", self.statements[0])
         self.assertIn("film_upload_request", self.statements[0])
         self.assertIn("shot_event.point_value_source", self.statements[0])
+        for table_name in ("team_creation_request", "game_creation_request", "film_segment_request", "manual_event_request"):
+            for column in Base.metadata.tables[table_name].columns:
+                self.assertIn(f"{table_name}.{column.name}", self.statements[0])
         self.assertFalse(self.db.in_transaction())
+
+    def test_missing_recovery_tables_are_not_ready(self):
+        for table_name in ("team_creation_request", "game_creation_request", "film_segment_request", "manual_event_request"):
+            with self.subTest(table=table_name):
+                table = Base.metadata.tables[table_name]
+                table.drop(self.engine)
+                try:
+                    response = self.client.get("/ready")
+                    self.assertEqual(response.status_code, 503)
+                    self.assertEqual(response.headers["cache-control"], "no-store")
+                    self.assertNotIn(table_name, response.text)
+                    self.assertFalse(self.db.in_transaction())
+                finally:
+                    table.create(self.engine)
+
+    def test_missing_recovery_columns_are_not_ready(self):
+        for table_name in ("team_creation_request", "game_creation_request", "film_segment_request", "manual_event_request"):
+            with self.subTest(table=table_name):
+                with self.engine.begin() as connection:
+                    connection.execute(text(f"ALTER TABLE {table_name} DROP COLUMN fingerprint"))
+                try:
+                    response = self.client.get("/ready")
+                    self.assertEqual(response.status_code, 503)
+                    self.assertNotIn("fingerprint", response.text)
+                    self.assertFalse(self.db.in_transaction())
+                finally:
+                    table = Base.metadata.tables[table_name]
+                    table.drop(self.engine)
+                    table.create(self.engine)
 
     def test_missing_replay_table_is_not_ready(self):
         with self.engine.begin() as connection:
