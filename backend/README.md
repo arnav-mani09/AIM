@@ -17,6 +17,10 @@ The API expects a PostgreSQL database reachable with the DSN stored in `DATABASE
 Authorized direct-download film import is disabled by default. See
 [configuration, API contract and security limits](docs/film-import.md).
 
+Session validation honors inactive accounts and validates expiration and user
+IDs before resolving protected requests. See
+[session boundaries and offline coverage](docs/auth-session-boundaries.md).
+
 ## Deploying
 
 Render deploys this folder (Root Directory `backend`) when a push to `main`

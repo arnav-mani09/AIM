@@ -1,4 +1,5 @@
 from typing import Generator
+import re
 
 import sentry_sdk
 from fastapi import Depends, HTTPException, status
@@ -24,15 +25,20 @@ def get_current_user(
     db: Session = Depends(get_db_session), token: str = Depends(oauth2_scheme)
 ) -> User:
     try:
-        payload = jwt.decode(token, settings.secret_key, algorithms=[settings.jwt_algorithm])
+        payload = jwt.decode(token, settings.secret_key, algorithms=[settings.jwt_algorithm], options={"require_exp": True})
         token_data = TokenPayload(**payload)
-    except JWTError as exc:
+    except (JWTError, ValueError, TypeError, OverflowError) as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Could not validate credentials") from exc
-    if token_data.sub is None:
+    if token_data.sub is None or re.fullmatch(r"[1-9][0-9]{0,9}", token_data.sub) is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token payload")
-    user = db.query(User).filter(User.id == int(token_data.sub)).first()
+    user_id = int(token_data.sub)
+    if user_id > 2_147_483_647:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token payload")
+    user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if not user.is_active:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Inactive account")
     sentry_sdk.set_user({"id": str(user.id)})
     return user
 

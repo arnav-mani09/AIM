@@ -6,6 +6,14 @@ or accurate basketball statistics. Review remains optional for coaches.
 
 ## Latest local verification
 
+- December 24 session follow-up: malformed/out-of-range user subjects return
+  controlled authentication errors before database queries. Sessions require
+  expiration; inactive accounts cannot log in or reuse old sessions. All 31
+  focused session/composed-workflow/roster/review tests pass. Normal login and
+  the existing email-verification policy are unchanged; no live accounts were
+  modified. The stable, network-denied backend integration run passes all 691
+  tests, including the roster, timing and readiness follow-ups above.
+  See `backend/docs/auth-session-boundaries.md`.
 - December 24 manual-timing follow-up: manual possession additions/edits reject
   invalid timestamp types, negative values, integer overflow and reversed/equal
   ranges. Edits validate against retained endpoints before changing any fields.

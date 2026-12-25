@@ -38,7 +38,7 @@ import_suite = tests.test_film_import_game_selection.load_tests(None, None, None
 connected_suite = tests.test_connected_game_coach_workflow.load_tests(None, None, None)
 segment_suite = tests.test_film_segment_requests.load_tests(None, None, None)
 manual_suite = tests.test_manual_event_requests.load_tests(None, None, None)
-assert manual_suite.countTestCases() == 10, 'Manual event request cases were lost during isolation'
+assert manual_suite.countTestCases() == 11, 'Manual event request cases were lost during isolation'
 review_suite = tests.test_manual_event_review.load_tests(None, None, None)
 assert review_suite.countTestCases() == 6, 'Manual event review cases were lost during isolation'
 assert chat_suite.countTestCases() == 14, 'Chat cases were lost during isolation'
