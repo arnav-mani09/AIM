@@ -3,11 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "pretest:reliability": "npm run test:review-mutations",
+    "test:review-mutations": "node scripts/check-review-mutations.cjs && node scripts/check-correction-intents.cjs",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "test:reliability": "node --test scripts/check-film-upload.cjs && node scripts/check-library-loading.cjs && node scripts/check-link-import-retries.cjs && node scripts/check-clip-playback.cjs && node scripts/check-unknown-points.cjs && node scripts/check-possession-values.cjs && node scripts/check-email-verification.cjs && node scripts/check-auth-submissions.cjs && node scripts/check-film-workspace.cjs && node scripts/check-team-actions.cjs && node scripts/check-team-loading.cjs && node scripts/check-game-list-races.cjs && node scripts/check-review-recovery.cjs"
+    "test:film-deletion": "node scripts/check-film-deletion-recovery.cjs",
+    "test:reliability": "node --test scripts/check-film-upload.cjs && node scripts/check-library-loading.cjs && node scripts/check-link-import-retries.cjs && node scripts/check-clip-playback.cjs && node scripts/check-unknown-points.cjs && node scripts/check-possession-values.cjs && node scripts/check-email-verification.cjs && node scripts/check-auth-submissions.cjs && node scripts/check-film-workspace.cjs && node scripts/check-segment-intents.cjs && node scripts/check-coach-mutation-waits.cjs && node scripts/check-clip-deletion-recovery.cjs && npm run test:film-deletion && node scripts/check-roster-recovery.cjs && node scripts/check-team-actions.cjs && node scripts/check-team-request-waits.cjs && node scripts/check-team-loading.cjs && node scripts/check-game-list-races.cjs && node scripts/check-game-selection.cjs && node scripts/check-game-request-waits.cjs && node scripts/check-review-recovery.cjs && node scripts/check-coach-requests.cjs && node scripts/check-demo-entry.cjs && node scripts/check-game-film-stats.cjs"
   },
   "dependencies": {
     "@sentry/nextjs": "11.4.0",

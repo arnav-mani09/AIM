@@ -39,19 +39,21 @@ async function mount() {
     },
     useRef(initial) { return react.useState(() => ({ current: initial }))[0]; },
     useMemo(factory) { cursor++; return factory(); },
+    useCallback(callback) { cursor++; return callback; },
     useEffect(effect, deps) {
       const index = cursor++, previous = slots[index];
-      if (!previous || deps.some((value, offset) => !Object.is(value, previous.deps[offset]))) {
+      if (!previous || !deps || deps.some((value, offset) => !Object.is(value, previous.deps[offset]))) {
         previous?.cleanup?.();
         slots[index] = { deps };
         effects.push(() => { slots[index].cleanup = effect(); });
       }
     },
+    useLayoutEffect(effect, deps) { react.useEffect(effect, deps); },
   };
   const subject = { exports: {} };
   vm.runInNewContext(output, {
     module: subject, exports: subject.exports, Error,
-    window: { localStorage: { getItem: () => "synthetic-token" } },
+    window: { crypto: require("node:crypto"), localStorage: { getItem: () => "synthetic-token" }, addEventListener() {}, removeEventListener() {} },
     setInterval(callback) { intervals.set(++intervalId, callback); return intervalId; },
     clearInterval(id) { intervals.delete(id); },
     require(specifier) {
@@ -85,9 +87,9 @@ async function mount() {
   return {
     reads, render, flush, intervals,
     async ready({ metadata = true } = {}) {
-      reads.upload[0].resolve({ id: 11, title: "Authorized game", status: "ready", uploaded_at: "2026-12-15" });
+      reads.upload.at(-1).resolve({ id: 11, title: "Authorized game", status: "ready", uploaded_at: "2026-12-15" });
       await flush();
-      reads.playback[0].resolve({ url: "synthetic-film" });
+      reads.playback.at(-1).resolve({ url: "synthetic-film" });
       await flush();
       if (metadata) {
         const video = nodes(render(), (node) => node.type === "video")[0];
@@ -112,7 +114,8 @@ async function mount() {
   vm.runInNewContext(ts.transpileModule(apiSource, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText, {
-    module: transport, exports: transport.exports, Error,
+    module: transport, exports: transport.exports, Error, AbortController, DOMException,
+    setTimeout, clearTimeout,
     process: { env: { NEXT_PUBLIC_BASE_URL: "https://synthetic.invalid" } },
     fetch: async (url, init) => {
       requests.push({ url, init });
@@ -416,6 +419,62 @@ async function mount() {
   await playback.flush();
   assert.equal(nodes(playback.render(), (node) => node.type === "video")[0].props.src, "synthetic-third-film");
   playback.close();
+
+  for (const [failedPosition, replacementDuration, expectedPosition] of [
+    [2700, 3600, 2700], [2700, 1800, 1800], [NaN, 3600, 1234],
+    [Infinity, 3600, 1234], [-1, 3600, 1234],
+  ]) {
+    const resumed = await mount();
+    await resumed.ready();
+    const player = () => nodes(resumed.render(), (node) => node.type === "video")[0];
+    player().props.ref.current.currentTime = 1234;
+    player().props.onTimeUpdate();
+    player().props.ref.current.currentTime = failedPosition;
+    player().props.onError();
+    await resumed.flush();
+    resumed.click("Retry video");
+    await resumed.flush();
+    resumed.reads.playback[1].resolve({ url: "synthetic-position-recovery" });
+    await resumed.flush();
+    const replacement = { duration: replacementDuration, currentTime: 0 };
+    player().props.ref.current = replacement;
+    player().props.onLoadedMetadata();
+    await resumed.flush();
+    assert.equal(replacement.currentTime, expectedPosition,
+      "Retry restores finite playback position, clamped to the replacement duration");
+    assert.equal(resumed.reads.upload.length, 1);
+    assert.equal(resumed.reads.create.length, 0);
+    resumed.close();
+  }
+
+  const previewRecovery = await mount();
+  await previewRecovery.ready();
+  previewRecovery.reads.segments[0].resolve([{ id: 9, start_second: 30, end_second: 40 }]);
+  await previewRecovery.flush();
+  const previewPlayer = () => nodes(previewRecovery.render(), (node) => node.type === "video")[0];
+  previewPlayer().props.ref.current.play = async () => {};
+  previewRecovery.click("Preview");
+  await previewRecovery.flush();
+  previewPlayer().props.ref.current.currentTime = 35;
+  previewPlayer().props.onError();
+  await previewRecovery.flush();
+  previewRecovery.click("Retry video");
+  await previewRecovery.flush();
+  previewRecovery.reads.playback[1].resolve({ url: "synthetic-preview-recovery" });
+  await previewRecovery.flush();
+  let pauses = 0;
+  const previewReplacement = { duration: 3600, currentTime: 0, pause: () => { pauses += 1; } };
+  previewPlayer().props.ref.current = previewReplacement;
+  previewPlayer().props.onLoadedMetadata();
+  await previewRecovery.flush();
+  assert.equal(previewReplacement.currentTime, 35);
+  previewReplacement.currentTime = 40;
+  previewPlayer().props.onTimeUpdate();
+  await previewRecovery.flush();
+  assert.equal(pauses, 1, "The replacement player retains the preview stop boundary");
+  previewPlayer().props.onTimeUpdate();
+  assert.equal(pauses, 1, "A completed preview clears its boundary");
+  previewRecovery.close();
 
   const importing = await mount();
   importing.reads.upload[0].resolve({ id: 11, title: "Authorized game", status: "importing", uploaded_at: "2026-12-15" });

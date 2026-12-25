@@ -1,11 +1,15 @@
 from datetime import datetime, timedelta
+import hashlib
+import json
 import secrets
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api import deps
 from app.models.team import Team
+from app.models.team_creation_request import TeamCreationRequest
 from app.models.team_invite import TeamInvite
 from app.models.team_membership import TeamMembership
 from app.schemas.team import (
@@ -33,6 +37,32 @@ def create_team(
     db: Session = Depends(deps.get_db_session),
     current_user=Depends(deps.get_current_user),
 ):
+    record = None
+    if payload.client_request_id is not None:
+        request_id = str(payload.client_request_id)
+        fingerprint = hashlib.sha256(json.dumps(
+            payload.model_dump(exclude={"client_request_id"}),
+            sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+        ).encode("utf-8")).hexdigest()
+        record = TeamCreationRequest(
+            created_by_id=current_user.id, client_request_id=request_id, fingerprint=fingerprint,
+        )
+        db.add(record)
+        try:
+            db.flush()
+        except IntegrityError:
+            db.rollback()
+            existing = db.get(TeamCreationRequest, (current_user.id, request_id))
+            if existing is None:
+                raise
+            if existing.fingerprint != fingerprint:
+                raise HTTPException(409, "client_request_id was already used for a different team")
+            membership = db.query(TeamMembership).filter_by(
+                id=existing.membership_id, user_id=current_user.id,
+            ).first() if existing.membership_id is not None else None
+            if membership is None:
+                raise HTTPException(409, "This team creation request no longer has a membership. Use a new client_request_id.")
+            return membership
     team = Team(
         name=payload.name,
         level=payload.level,
@@ -42,7 +72,14 @@ def create_team(
     membership = TeamMembership(team=team, user_id=current_user.id, role="coach")
     db.add(team)
     db.add(membership)
-    db.commit()
+    try:
+        if record is not None:
+            db.flush()
+            record.membership_id = membership.id
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     db.refresh(membership)
     return membership
 
@@ -111,11 +148,6 @@ def join_team_by_code(
     )
     if not invite:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invite not found")
-    if invite.expires_at and invite.expires_at < datetime.utcnow():
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invite expired")
-    if invite.max_uses is not None and invite.uses >= invite.max_uses:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invite already used up")
-
     existing = (
         db.query(TeamMembership)
         .filter(TeamMembership.team_id == invite.team_id, TeamMembership.user_id == current_user.id)
@@ -123,6 +155,11 @@ def join_team_by_code(
     )
     if existing:
         return existing
+
+    if invite.expires_at and invite.expires_at < datetime.utcnow():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invite expired")
+    if invite.max_uses is not None and invite.uses >= invite.max_uses:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invite already used up")
 
     membership = TeamMembership(team_id=invite.team_id, user_id=current_user.id, role=invite.role)
     invite.uses += 1

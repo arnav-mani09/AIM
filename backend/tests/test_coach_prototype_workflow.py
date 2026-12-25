@@ -110,6 +110,21 @@ class CoachPrototypeWorkflowTest(unittest.TestCase):
         game = self.request("POST", f"{base}/games", headers=coach, expected=201, json={
             "matchup": "Smoke vs Visitors", "scheduled_at": "2026-01-01T12:00:00",
         })
+        game_path = f"{base}/games/{game['id']}"
+        shot = self.request("POST", f"{game_path}/possessions", headers=coach, expected=201, json={
+            "player_id": created["id"], "shot_made": True, "shot_zone": "paint", "shot_value": 2,
+        })
+        shot_path = f"{game_path}/possessions/{shot['id']}"
+        chart = self.request("GET", f"{game_path}/shot-chart", headers=member)
+        self.assertEqual((chart["total_attempts"], chart["total_makes"]), (1, 1))
+        for correction in ({"label": None}, {"shot_zone": None, "shot_made": False}):
+            self.request("PATCH", shot_path, headers=coach, expected=422, json=correction)
+            self.assertEqual(self.request("GET", f"{game_path}/shot-chart", headers=member), chart)
+        corrected = self.request("PATCH", shot_path, headers=coach,
+                                 json={"shot_made": False, "label": "Corrected miss"})
+        self.assertEqual(corrected["label"], "Corrected miss")
+        chart = self.request("GET", f"{game_path}/shot-chart", headers=member)
+        self.assertEqual((chart["total_attempts"], chart["total_makes"]), (1, 0))
         payload = {
             "title": "Unrelated title proves explicit association", "game_id": game["id"],
             "filename": "synthetic.mp4", "content_type": "video/mp4",

@@ -48,6 +48,9 @@ have their own environment and fixture assumptions.
   once, and log in through real password verification and JWT issuance.
 - Create a coach team, roster player, single-use member invite, and game;
   check unauthenticated, invalid-token, outsider, and member roster-write denial.
+- Log a made shot and read its chart as a member. Reject null-label and
+  zone-clearing corrections without changing the chart; correct the make to a
+  miss and verify the chart updates without dropping the attempt.
 - Explicitly associate a differently titled film with the game. Replay the
   client request ID without creating another multipart upload; reject conflicting
   replay. Sign two parts and reconcile their synthetic storage manifest.
@@ -65,5 +68,8 @@ This is not browser validation, a live worker/deployment check, video playback
 validation, model/segmentation accuracy evaluation, PostgreSQL concurrency
 coverage, or an exhaustive authorization suite. SQLite runs sequentially;
 dispatch-once assertions cover replay, not concurrent completion races.
+Possession corrections reject explicit null labels and changes that leave a
+shot without a zone. Unrelated edits retain legacy missing zones/unknown point
+values; removing a shot classification and its zone together remains supported.
 Verification is exercised, but the test does not claim unverified login is
 blocked (the current login router does not enforce that policy).

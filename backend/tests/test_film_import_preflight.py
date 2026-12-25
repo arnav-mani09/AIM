@@ -145,7 +145,7 @@ class PreflightTest(unittest.TestCase):
 
     def test_local_head_and_missing_import_migration(self):
         root = self.fixture_root()
-        self.assertEqual(preflight.migration_heads(root), ["0018"])
+        self.assertEqual(preflight.migration_heads(root), ["0022"])
         (root / "backend/alembic/versions/0016_film_import.py").unlink()
         report = self.report(root=root)
         self.assertEqual(self.check(report, "local_migrations")["status"], "invalid")
@@ -192,10 +192,70 @@ class PreflightTest(unittest.TestCase):
                     path.write_text(path.read_text().replace('"point_value_source"', '"wrong_column"'))
                 self.assertEqual(self.check(self.report(root=root), "local_migrations")["status"], "invalid")
 
+    def test_missing_or_incomplete_team_creation_migration_blocks_release(self):
+        for column in (None, "created_by_id", "client_request_id", "fingerprint", "membership_id"):
+            with self.subTest(column=column):
+                root = self.fixture_root()
+                path = root / "backend/alembic/versions/0019_team_creation_requests.py"
+                if column is None:
+                    path.unlink()
+                else:
+                    path.write_text(path.read_text().replace(f'"{column}"', '"missing_column"'))
+                with patch.object(preflight, "database_heads") as query:
+                    report = self.report(root=root, check_database=True)
+                self.assertEqual(self.check(report, "local_migrations")["status"], "invalid")
+                self.assertEqual(report["exit_code"], 1)
+                query.assert_not_called()
+
+    def test_missing_or_incomplete_game_creation_migration_blocks_release(self):
+        for column in (None, "created_by_id", "team_id", "client_request_id", "fingerprint", "game_id"):
+            with self.subTest(column=column):
+                root = self.fixture_root()
+                path = root / "backend/alembic/versions/0020_game_creation_requests.py"
+                if column is None:
+                    path.unlink()
+                else:
+                    path.write_text(path.read_text().replace(f'"{column}"', '"missing_column"'))
+                with patch.object(preflight, "database_heads") as query:
+                    report = self.report(root=root, check_database=True)
+                self.assertEqual(self.check(report, "local_migrations")["status"], "invalid")
+                self.assertEqual(report["exit_code"], 1)
+                query.assert_not_called()
+
+    def test_missing_or_incomplete_segment_request_migration_blocks_release(self):
+        for column in (None, "created_by_id", "team_id", "upload_id", "operation", "client_request_id", "fingerprint", "segment_id", "clip_id"):
+            with self.subTest(column=column):
+                root = self.fixture_root()
+                path = root / "backend/alembic/versions/0021_film_segment_requests.py"
+                if column is None:
+                    path.unlink()
+                else:
+                    path.write_text(path.read_text().replace(f'"{column}"', '"missing_column"'))
+                with patch.object(preflight, "database_heads") as query:
+                    report = self.report(root=root, check_database=True)
+                self.assertEqual(self.check(report, "local_migrations")["status"], "invalid")
+                self.assertEqual(report["exit_code"], 1)
+                query.assert_not_called()
+
     def test_missing_settings_cannot_silently_certify_defaults(self):
         root = self.fixture_root()
         (root / "backend/app/core/config.py").unlink()
         self.assertEqual(self.report(root=root)["exit_code"], 1)
+
+    def test_missing_or_incomplete_manual_event_request_migration_blocks_release(self):
+        for column in (None, "created_by_id", "team_id", "resource_id", "operation", "client_request_id", "fingerprint", "possession_id", "event_id"):
+            with self.subTest(column=column):
+                root = self.fixture_root()
+                path = root / "backend/alembic/versions/0022_manual_event_requests.py"
+                if column is None:
+                    path.unlink()
+                else:
+                    path.write_text(path.read_text().replace(f'"{column}"', '"missing_column"'))
+                with patch.object(preflight, "database_heads") as query:
+                    report = self.report(root=root, check_database=True)
+                self.assertEqual(self.check(report, "local_migrations")["status"], "invalid")
+                self.assertEqual(report["exit_code"], 1)
+                query.assert_not_called()
 
     def test_worker_functions_app_and_detection_contract(self):
         self.environment.update(FILM_IMPORT_ENABLED="true", FILM_IMPORT_ALLOWED_HOSTS="cdn.example.com", DETECTION_ENABLED="true")
@@ -215,7 +275,7 @@ class PreflightTest(unittest.TestCase):
         self.assertEqual(self.report(root=root)["exit_code"], 1)
 
     def test_explicit_database_flag_only_and_head_comparison(self):
-        for actual, expected in ((["0018"], 0), (["0017"], 1), (["0016"], 1), (["0015"], 1), ([], 1), (["0018", "extra"], 1)):
+        for actual, expected in ((["0022"], 0), (["0021"], 1), (["0020"], 1), (["0019"], 1), (["0018"], 1), (["0017"], 1), (["0016"], 1), (["0015"], 1), ([], 1), (["0022", "extra"], 1)):
             with self.subTest(actual=actual), patch.object(preflight, "database_heads", return_value=actual) as query:
                 report = self.report(check_database=True)
                 self.assertEqual(report["exit_code"], expected)

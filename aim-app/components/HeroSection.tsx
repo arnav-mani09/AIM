@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { HeroMetric, OverviewItem } from "@/lib/mockData";
 
 interface HeroSectionProps {
@@ -14,24 +15,24 @@ export function HeroSection({ metrics, overview }: HeroSectionProps) {
       />
       <div className="section-card relative overflow-hidden">
         <div className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full bg-tint" aria-hidden />
-        <p className="pill">General info</p>
+        <p className="pill">Coach pilot</p>
         <h1 className="relative mt-4 text-4xl font-semibold leading-[1.1] tracking-tight text-ink sm:text-5xl">
-          All of your high school basketball ops in a single{" "}
+          Your basketball film and coaching insights in one{" "}
           <span className="bg-gradient-to-r from-accent to-[#3f7cb8] bg-clip-text text-transparent">
             AIM workspace
           </span>
           .
         </h1>
         <p className="relative mt-4 max-w-lg text-lg text-subtext">
-          Keep film, stats, clips, and scouting notes in one secure view for the whole staff.
+          Organize authorized game film, explore draft shooting stats, and share clips with your team.
         </p>
         <div className="relative mt-7 flex flex-wrap gap-3">
-          <button className="rounded-2xl bg-accent px-5 py-3 font-semibold text-white shadow-soft transition-transform hover:-translate-y-0.5 hover:bg-accentDark">
+          <Link href="/dashboard?tab=film#add-game" className="rounded-2xl bg-accent px-5 py-3 font-semibold text-white shadow-soft transition-transform hover:-translate-y-0.5 hover:bg-accentDark">
             Upload your first game
-          </button>
-          <button className="rounded-2xl border border-stroke bg-white px-5 py-3 font-semibold text-ink transition-colors hover:bg-tint">
-            View product tour
-          </button>
+          </Link>
+          <a href="#example" className="rounded-2xl border border-stroke bg-white px-5 py-3 font-semibold text-ink transition-colors hover:bg-tint">
+            See an illustrative example
+          </a>
         </div>
         <div className="relative mt-8 grid gap-4 sm:grid-cols-3">
           {metrics.map((metric) => (
@@ -50,9 +51,8 @@ export function HeroSection({ metrics, overview }: HeroSectionProps) {
         <header className="flex items-center justify-between">
           <div>
             <p className="text-[0.7rem] uppercase tracking-[0.14em] text-white/60">General overview</p>
-            <p className="mt-1 text-sm text-white/80">Control panel snapshot</p>
+            <p className="mt-1 text-sm text-white/80">Your film workflow</p>
           </div>
-          <span className="flex h-2 w-2 rounded-full bg-emerald-400" aria-hidden />
         </header>
         <ul className="mt-6 flex flex-1 flex-col divide-y divide-white/10">
           {overview.map((item) => (

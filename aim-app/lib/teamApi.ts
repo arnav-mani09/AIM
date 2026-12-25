@@ -108,6 +108,20 @@ export class TeamApiError extends Error {
   }
 }
 
+function errorMessage(payload: unknown, fallback: string): string {
+  if (!payload || typeof payload !== "object") return fallback;
+  const detail = payload as { detail?: unknown; message?: unknown };
+  if (typeof detail.detail === "string" && detail.detail) return detail.detail;
+  if (Array.isArray(detail.detail) && detail.detail.length) {
+    return detail.detail.map((item: unknown) => {
+      if (!item || typeof item !== "object") return "Invalid value";
+      const message = (item as { msg?: unknown }).msg;
+      return typeof message === "string" && message ? message : "Invalid value";
+    }).join(". ");
+  }
+  return typeof detail.message === "string" && detail.message ? detail.message : fallback;
+}
+
 async function request<T>(path: string, token: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${baseUrl}${path}`, {
     ...init,
@@ -119,12 +133,7 @@ async function request<T>(path: string, token: string, init?: RequestInit): Prom
   });
   if (!response.ok) {
     const detail = await response.json().catch(() => ({}));
-    const message = typeof detail.detail === "string"
-      ? detail.detail
-      : Array.isArray(detail.detail)
-        ? detail.detail.map((item: { msg?: string }) => item.msg ?? "Invalid value").join(". ")
-        : detail.message;
-    throw new TeamApiError(message || "Request failed", response.status);
+    throw new TeamApiError(errorMessage(detail, "Request failed"), response.status);
   }
   return response.json() as Promise<T>;
 }
@@ -151,16 +160,18 @@ export function importGameFilm(
   payload: {
     title: string;
     source_url: string;
+    game_id?: number | null;
     client_request_id?: string | null;
     notes?: string | null;
     valley_jersey?: string | null;
     opponent_jersey?: string | null;
   },
 ): Promise<GameUploadRecord> {
-  return request<GameUploadRecord>(`/api/v1/teams/${teamId}/film/import`, token, {
+  return boundedControl(undefined, (signal) => request<GameUploadRecord>(`/api/v1/teams/${teamId}/film/import`, token, {
+    signal,
     method: "POST",
     body: JSON.stringify(payload),
-  });
+  }), "Film import took too long. It may have succeeded. Refresh the film library to check; if needed, retry without changing your entries.", "Film import request cancelled");
 }
 
 export function fetchTeams(token: string): Promise<TeamMembership[]> {
@@ -169,19 +180,19 @@ export function fetchTeams(token: string): Promise<TeamMembership[]> {
 
 export function createTeam(
   token: string,
-  payload: { name: string; level?: string; season_label?: string }
+  payload: { name: string; level?: string; season_label?: string; client_request_id?: string }
 ): Promise<TeamMembership> {
-  return request<TeamMembership>("/api/v1/teams", token, {
+  return teamActionRequest("/api/v1/teams", token, {
     method: "POST",
     body: JSON.stringify(payload),
-  });
+  }, "Team creation");
 }
 
 export function joinTeam(token: string, code: string): Promise<TeamMembership> {
-  return request<TeamMembership>("/api/v1/teams/join", token, {
+  return teamActionRequest("/api/v1/teams/join", token, {
     method: "POST",
     body: JSON.stringify({ code }),
-  });
+  }, "Joining the team");
 }
 
 export function createInvite(
@@ -189,10 +200,10 @@ export function createInvite(
   teamId: number,
   payload: { role?: string; expires_in_hours?: number; max_uses?: number }
 ): Promise<TeamInvite> {
-  return request<TeamInvite>(`/api/v1/teams/${teamId}/invites`, token, {
+  return boundedTeamRequest<TeamInvite>(`/api/v1/teams/${teamId}/invites`, token, {
     method: "POST",
     body: JSON.stringify(payload),
-  });
+  }, "Generating the invite took too long and may have succeeded. No invite code was confirmed. Refresh before deliberately generating another code; an unused code may already exist.");
 }
 
 export async function uploadTeamClip(
@@ -215,29 +226,20 @@ export async function uploadTeamClip(
 }
 
 export async function fetchTeamClips(token: string, teamId: number): Promise<ClipRecord[]> {
-  const response = await fetch(`${baseUrl}/api/v1/teams/${teamId}/clips`, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
-  });
-  if (!response.ok) {
-    const detail = await response.json().catch(() => ({}));
-    throw new Error(detail.detail ?? "Failed to load clips");
-  }
-  return response.json();
+  return boundedTeamRequest<ClipRecord[]>(`/api/v1/teams/${teamId}/clips`, token, {},
+    "Loading clips took too long. Refresh the library to try again.");
 }
 
 export async function deleteClip(token: string, teamId: number, clipId: number): Promise<void> {
-  const response = await fetch(`${baseUrl}/api/v1/teams/${teamId}/clips/${clipId}`, {
-    method: "DELETE",
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
-  });
-  if (!response.ok) {
-    const detail = await response.json().catch(() => ({}));
-    throw new Error(detail.detail ?? "Failed to delete clip");
-  }
+  return boundedControl(undefined, async (signal) => {
+    const response = await fetch(`${baseUrl}/api/v1/teams/${teamId}/clips/${clipId}`, {
+      method: "DELETE", headers: { Authorization: `Bearer ${token}` }, signal,
+    });
+    if (!response.ok) {
+      const detail = await response.json().catch(() => ({}));
+      throw new TeamApiError(errorMessage(detail, "Failed to delete clip"), response.status);
+    }
+  }, "Deleting the clip took too long. It may have succeeded. Refresh the library to check before retrying.", "Clip deletion cancelled");
 }
 
 export async function fetchClip(token: string, teamId: number, clipId: number): Promise<ClipRecord> {
@@ -249,6 +251,54 @@ export async function fetchClip(token: string, teamId: number, clipId: number): 
     throw new Error(detail.detail ?? "Failed to load clip");
   }
   return response.json();
+}
+
+async function boundedControl<T>(
+  signal: AbortSignal | undefined,
+  operation: (signal: AbortSignal) => Promise<T>,
+  timeoutMessage: string,
+  cancellationMessage: string,
+): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const onAbort = () => controller.abort();
+  const cancelled = new Promise<never>((_, reject) => {
+    controller.signal.addEventListener("abort", () => reject(new DOMException(cancellationMessage, "AbortError")), { once: true });
+  });
+  signal?.addEventListener("abort", onAbort, { once: true });
+  try {
+    if (signal?.aborted) controller.abort();
+    else timer = setTimeout(() => controller.abort(new Error(timeoutMessage)), 30_000);
+    const stopped = cancelled.catch((error) => { throw controller.signal.reason instanceof Error ? controller.signal.reason : error; });
+    return await Promise.race([stopped, controller.signal.aborted ? stopped : operation(controller.signal)]);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
+  }
+}
+
+function uploadControl<T>(signal: AbortSignal | undefined, operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  return boundedControl(signal, operation, "Upload control request took too long. Resume to reconcile its state.", "Upload request cancelled");
+}
+
+function teamActionRequest(path: string, token: string, init: RequestInit, action: string): Promise<TeamMembership> {
+  return boundedControl(undefined, (signal) => request<TeamMembership>(path, token, { ...init, signal }),
+    `${action} took too long. It may have succeeded. Refresh your teams to check; if needed, retry without changing your entries.`,
+    "Team request cancelled");
+}
+
+async function boundedTeamRequest<T>(path: string, token: string, init: RequestInit, timeoutMessage: string, ambiguityMessage?: string): Promise<T> {
+  try {
+    return await boundedControl(undefined, (signal) => request<T>(path, token, { ...init, signal }),
+      timeoutMessage, "Request cancelled");
+  } catch (error) {
+    if (!ambiguityMessage || error instanceof TeamApiError || (error instanceof Error && error.message === timeoutMessage)) throw error;
+    throw new Error(ambiguityMessage);
+  }
+}
+
+function uploadRequest<T>(path: string, token: string, init: RequestInit = {}): Promise<T> {
+  return uploadControl(init.signal ?? undefined, (signal) => request<T>(path, token, { ...init, signal }));
 }
 
 export function startFilmUpload(
@@ -264,9 +314,11 @@ export function startFilmUpload(
     client_request_id?: string | null;
     valley_jersey?: string | null;
     opponent_jersey?: string | null;
-  }
+  },
+  signal?: AbortSignal
 ): Promise<FilmUploadStarted> {
-  return request<FilmUploadStarted>(`/api/v1/teams/${teamId}/film/uploads`, token, {
+  return uploadRequest<FilmUploadStarted>(`/api/v1/teams/${teamId}/film/uploads`, token, {
+    signal,
     method: "POST",
     body: JSON.stringify(payload),
   });
@@ -276,34 +328,40 @@ export function signFilmUploadParts(
   token: string,
   teamId: number,
   uploadId: number,
-  partNumbers: number[]
+  partNumbers: number[],
+  signal?: AbortSignal
 ): Promise<SignedPart[]> {
-  return request<SignedPart[]>(`/api/v1/teams/${teamId}/film/${uploadId}/upload/sign`, token, {
+  return uploadRequest<SignedPart[]>(`/api/v1/teams/${teamId}/film/${uploadId}/upload/sign`, token, {
+    signal,
     method: "POST",
     body: JSON.stringify({ part_numbers: partNumbers }),
   });
 }
 
-export function listFilmUploadParts(token: string, teamId: number, uploadId: number): Promise<UploadedPart[]> {
-  return request<UploadedPart[]>(`/api/v1/teams/${teamId}/film/${uploadId}/upload/parts`, token);
+export function listFilmUploadParts(token: string, teamId: number, uploadId: number, signal?: AbortSignal): Promise<UploadedPart[]> {
+  return uploadRequest<UploadedPart[]>(`/api/v1/teams/${teamId}/film/${uploadId}/upload/parts`, token, { signal });
 }
 
-export function completeFilmUpload(token: string, teamId: number, uploadId: number): Promise<GameUploadRecord> {
-  return request<GameUploadRecord>(`/api/v1/teams/${teamId}/film/${uploadId}/upload/complete`, token, {
+export function completeFilmUpload(token: string, teamId: number, uploadId: number, signal?: AbortSignal): Promise<GameUploadRecord> {
+  return uploadRequest<GameUploadRecord>(`/api/v1/teams/${teamId}/film/${uploadId}/upload/complete`, token, {
+    signal,
     method: "POST",
   });
 }
 
-export async function abortFilmUpload(token: string, teamId: number, uploadId: number): Promise<void> {
-  const response = await fetch(`${baseUrl}/api/v1/teams/${teamId}/film/${uploadId}/upload`, {
-    method: "DELETE",
-    headers: { Authorization: `Bearer ${token}` },
+export async function abortFilmUpload(token: string, teamId: number, uploadId: number, signal?: AbortSignal): Promise<void> {
+  return uploadControl(signal, async (signal) => {
+    const response = await fetch(`${baseUrl}/api/v1/teams/${teamId}/film/${uploadId}/upload`, {
+      method: "DELETE",
+      signal,
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) {
+      const detail = await response.json().catch(() => ({}));
+      if (response.status === 404 && detail?.detail === "Upload not found") return;
+      throw new TeamApiError(errorMessage(detail, "Failed to cancel upload"), response.status);
+    }
   });
-  if (!response.ok) {
-    const detail = await response.json().catch(() => ({}));
-    if (response.status === 404 && detail.detail === "Upload not found") return;
-    throw new TeamApiError(typeof detail.detail === "string" ? detail.detail : "Failed to cancel upload", response.status);
-  }
 }
 
 export function fetchFilmPlaybackUrl(token: string, teamId: number, uploadId: number): Promise<PlaybackUrl> {
@@ -325,25 +383,28 @@ export async function fetchGameFilm(token: string, teamId: number): Promise<Game
   return response.json();
 }
 
-export async function fetchGameUpload(token: string, teamId: number, uploadId: number): Promise<GameUploadRecord> {
-  return request<GameUploadRecord>(`/api/v1/teams/${teamId}/film/${uploadId}`, token, { cache: "no-store" });
+export async function fetchGameUpload(token: string, teamId: number, uploadId: number, signal?: AbortSignal): Promise<GameUploadRecord> {
+  return uploadRequest<GameUploadRecord>(`/api/v1/teams/${teamId}/film/${uploadId}`, token, { cache: "no-store", signal });
 }
 
 export function retryFilmProcessing(token: string, teamId: number, uploadId: number): Promise<GameUploadRecord> {
-  return request<GameUploadRecord>(`/api/v1/teams/${teamId}/film/${uploadId}/processing/retry`, token, {
+  return boundedTeamRequest<GameUploadRecord>(`/api/v1/teams/${teamId}/film/${uploadId}/processing/retry`, token, {
     method: "POST",
-  });
+  }, "Retrying film processing took too long. It may have succeeded. Refresh the film status before deliberately retrying.");
 }
 
 export async function deleteGameFilm(token: string, teamId: number, uploadId: number): Promise<void> {
-  const response = await fetch(`${baseUrl}/api/v1/teams/${teamId}/film/${uploadId}`, {
-    method: "DELETE",
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!response.ok) {
-    const detail = await response.json().catch(() => ({}));
-    throw new Error(detail.detail ?? "Failed to delete film");
-  }
+  return boundedControl(undefined, async (signal) => {
+    const response = await fetch(`${baseUrl}/api/v1/teams/${teamId}/film/${uploadId}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${token}` },
+      signal,
+    });
+    if (!response.ok) {
+      const detail = await response.json().catch(() => ({}));
+      throw new TeamApiError(errorMessage(detail, "Failed to delete film"), response.status);
+    }
+  }, "Deleting the film took too long. It may have succeeded. Refresh the library to check before retrying.", "Film deletion cancelled");
 }
 
 export type FilmSegment = {
@@ -362,55 +423,34 @@ export async function fetchFilmSegments(
   teamId: number,
   uploadId: number
 ): Promise<FilmSegment[]> {
-  const response = await fetch(`${baseUrl}/api/v1/teams/${teamId}/film/${uploadId}/segments`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!response.ok) {
-    const detail = await response.json().catch(() => ({}));
-    throw new Error(detail.detail ?? "Failed to load segments");
-  }
-  return response.json();
+  return boundedTeamRequest<FilmSegment[]>(`/api/v1/teams/${teamId}/film/${uploadId}/segments`, token, {},
+    "Loading segments took too long. Refresh to try again.");
 }
 
 export async function createFilmSegment(
   token: string,
   teamId: number,
   uploadId: number,
-  payload: { start_second: number; end_second: number; label?: string; notes?: string }
+  payload: { start_second: number; end_second: number; label?: string; notes?: string; client_request_id?: string }
 ): Promise<FilmSegment> {
-  const response = await fetch(`${baseUrl}/api/v1/teams/${teamId}/film/${uploadId}/segments`, {
+  return boundedTeamRequest<FilmSegment>(`/api/v1/teams/${teamId}/film/${uploadId}/segments`, token, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-    },
     body: JSON.stringify(payload),
-  });
-  if (!response.ok) {
-    const detail = await response.json().catch(() => ({}));
-    throw new Error(detail.detail ?? "Failed to create segment");
-  }
-  return response.json();
+  }, "Saving the segment took too long. It may have succeeded. Retry the unchanged draft to reconcile it.");
 }
 
 export async function publishFilmSegment(
   token: string,
   teamId: number,
   uploadId: number,
-  segmentId: number
+  segmentId: number,
+  clientRequestId?: string,
 ): Promise<ClipRecord> {
-  const response = await fetch(
-    `${baseUrl}/api/v1/teams/${teamId}/film/${uploadId}/segments/${segmentId}/publish`,
-    {
+  return boundedTeamRequest<ClipRecord>(
+    `/api/v1/teams/${teamId}/film/${uploadId}/segments/${segmentId}/publish`, token, {
       method: "POST",
-      headers: { Authorization: `Bearer ${token}` },
-    }
-  );
-  if (!response.ok) {
-    const detail = await response.json().catch(() => ({}));
-    throw new Error(detail.detail ?? "Failed to publish clip");
-  }
-  return response.json();
+      ...(clientRequestId ? { body: JSON.stringify({ client_request_id: clientRequestId }) } : {}),
+    }, "Publishing the clip took too long. It may have succeeded. Retry this publish action to reconcile it.");
 }
 
 export type PlayerRecord = {
@@ -483,7 +523,8 @@ export type ShotChartRecord = {
 };
 
 export function fetchPlayers(token: string, teamId: number): Promise<PlayerRecord[]> {
-  return request<PlayerRecord[]>(`/api/v1/teams/${teamId}/players`, token);
+  return boundedTeamRequest<PlayerRecord[]>(`/api/v1/teams/${teamId}/players`, token, {},
+    "Loading the roster took too long. Retry the roster refresh.");
 }
 
 export function createPlayer(
@@ -491,10 +532,10 @@ export function createPlayer(
   teamId: number,
   payload: { name: string; jersey_number: string }
 ): Promise<PlayerRecord> {
-  return request<PlayerRecord>(`/api/v1/teams/${teamId}/players`, token, {
+  return boundedTeamRequest<PlayerRecord>(`/api/v1/teams/${teamId}/players`, token, {
     method: "POST",
     body: JSON.stringify(payload),
-  });
+  }, "Saving the player took too long. It may have succeeded. Refresh the roster to check before retrying.");
 }
 
 export function fetchGames(token: string, teamId: number): Promise<GameRecord[]> {
@@ -507,21 +548,28 @@ export function updatePlayer(
   playerId: number,
   payload: { name: string; jersey_number: string }
 ): Promise<PlayerRecord> {
-  return request<PlayerRecord>(`/api/v1/teams/${teamId}/players/${playerId}`, token, {
+  return boundedTeamRequest<PlayerRecord>(`/api/v1/teams/${teamId}/players/${playerId}`, token, {
     method: "PATCH",
     body: JSON.stringify(payload),
-  });
+  }, "Saving the player took too long. It may have succeeded. Refresh the roster to check before retrying.");
 }
 
 export function createGame(
   token: string,
   teamId: number,
-  payload: { matchup: string; scheduled_at: string; location?: string }
+  payload: { matchup: string; scheduled_at: string; location?: string; client_request_id?: string }
 ): Promise<GameRecord> {
-  return request<GameRecord>(`/api/v1/teams/${teamId}/games`, token, {
+  return boundedControl(undefined, (signal) => request<GameRecord>(`/api/v1/teams/${teamId}/games`, token, {
     method: "POST",
     body: JSON.stringify(payload),
-  });
+    signal,
+  }), "Game creation took too long. It may have succeeded. Retry the unchanged draft to reconcile it.", "Game creation cancelled");
+}
+
+export function associateGameFilm(token: string, teamId: number, uploadId: number, gameId: number | null): Promise<GameUploadRecord> {
+  return boundedControl(undefined, (signal) => request<GameUploadRecord>(`/api/v1/teams/${teamId}/film/${uploadId}/game`, token, {
+    method: "PATCH", body: JSON.stringify({ game_id: gameId }), signal,
+  }), "Game association took too long. Check the film before retrying.", "Game association cancelled");
 }
 
 export function fetchGame(token: string, teamId: number, gameId: number): Promise<GameRecord> {
@@ -542,6 +590,7 @@ export function fetchPossessions(
 }
 
 export type PossessionPayload = {
+  client_request_id?: string;
   player_id?: number | null;
   label?: string;
   outcome?: string;
@@ -560,10 +609,10 @@ export function createPossession(
   gameId: number,
   payload: PossessionPayload
 ): Promise<PossessionRecord> {
-  return request<PossessionRecord>(`/api/v1/teams/${teamId}/games/${gameId}/possessions`, token, {
+  return boundedTeamRequest<PossessionRecord>(`/api/v1/teams/${teamId}/games/${gameId}/possessions`, token, {
     method: "POST",
     body: JSON.stringify(payload),
-  });
+  }, "Saving the possession took too long. It may have succeeded. Refresh the game before deliberately retrying.", "AIM couldn't confirm the possession save. It may have succeeded. Refresh and inspect the game before deliberately retrying. Nothing is retried automatically.");
 }
 
 export function updatePossession(
@@ -573,13 +622,15 @@ export function updatePossession(
   possessionId: number,
   payload: Partial<PossessionPayload> & { review_status?: ReviewStatus }
 ): Promise<PossessionRecord> {
-  return request<PossessionRecord>(
+  return boundedTeamRequest<PossessionRecord>(
     `/api/v1/teams/${teamId}/games/${gameId}/possessions/${possessionId}`,
     token,
     {
       method: "PATCH",
       body: JSON.stringify(payload),
-    }
+    },
+    "Updating the possession took too long. It may have succeeded. Refresh the game before deliberately retrying.",
+    "AIM couldn't confirm the possession update. It may have succeeded. Refresh and inspect the game before deliberately retrying. Nothing is retried automatically."
   );
 }
 
@@ -589,17 +640,20 @@ export async function deletePossession(
   gameId: number,
   possessionId: number
 ): Promise<void> {
-  const response = await fetch(
-    `${baseUrl}/api/v1/teams/${teamId}/games/${gameId}/possessions/${possessionId}`,
-    {
-      method: "DELETE",
-      headers: { Authorization: `Bearer ${token}` },
+  return boundedControl(undefined, async (signal) => {
+    const response = await fetch(
+      `${baseUrl}/api/v1/teams/${teamId}/games/${gameId}/possessions/${possessionId}`,
+      {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+        signal,
+      }
+    );
+    if (!response.ok) {
+      const detail = await response.json().catch(() => ({}));
+      throw new TeamApiError(errorMessage(detail, "Failed to delete possession"), response.status);
     }
-  );
-  if (!response.ok) {
-    const detail = await response.json().catch(() => ({}));
-    throw new Error(detail.detail ?? "Failed to delete possession");
-  }
+  }, "Deleting the possession took too long. It may have succeeded. Refresh the game before deliberately retrying.", "Possession deletion cancelled");
 }
 
 export function fetchShotChart(token: string, teamId: number, gameId: number): Promise<ShotChartRecord> {

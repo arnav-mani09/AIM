@@ -3,6 +3,7 @@
 // Opponent. Same shooting formulas and zone names as ml/tools/insights.py.
 
 import { normalizeLine, type PointAvailability, type TeamSide } from "./reviewApi";
+import { coachRequest } from "./coachRequest";
 
 export type InsightZone = "rim" | "paint" | "midrange" | "corner3" | "above_break3" | "unknown" | "fg_unknown";
 
@@ -81,19 +82,9 @@ const baseUrl = process.env.NEXT_PUBLIC_BASE_URL ?? "http://127.0.0.1:8000";
 /** Insights over the given films, or every ready film when none are given. */
 export async function fetchInsights(token: string, teamId: number, uploadIds?: number[]): Promise<Insights> {
   const query = (uploadIds ?? []).map((id) => `upload_ids=${id}`).join("&");
-  let response: Response;
-  try {
-    response = await fetch(`${baseUrl}/api/v1/teams/${teamId}/insights${query ? `?${query}` : ""}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-  } catch {
-    throw new Error("Can't reach AIM right now. Check your connection and try again.");
-  }
-  if (!response.ok) {
-    const detail = await response.json().catch(() => ({}));
-    throw new Error(detail.detail ?? "Couldn't load the insights. Please try again.");
-  }
-  const data = await response.json() as Insights;
+  const data = await coachRequest<Insights>(`${baseUrl}/api/v1/teams/${teamId}/insights${query ? `?${query}` : ""}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  }, "Couldn't load the insights. Please try again.");
   const normalizeTeam = (team: TeamInsights): TeamInsights => {
     const pointsAvailable = team.games > 0 && team.point_coverage === "complete" && team.pts != null;
     const ready = team.games > 0;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 
@@ -34,6 +34,7 @@ export default function FilmEditorPage() {
 function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: number }) {
   const router = useRouter();
   const [token, setToken] = useState<string | null>(null);
+  const accountTokenRef = useRef<string | null>(null);
   const [upload, setUpload] = useState<GameUploadRecord | null>(null);
   const [segments, setSegments] = useState<FilmSegment[]>([]);
   const [segmentsLoading, setSegmentsLoading] = useState(false);
@@ -61,10 +62,23 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
   const [previewBounds, setPreviewBounds] = useState<{ start: number; end: number } | null>(null);
   const [publishingIds, setPublishingIds] = useState<Set<number>>(new Set());
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const playbackPositionRef = useRef(0);
   const activeRef = useRef(false);
   const createPendingRef = useRef(false);
   const rangeInitializedRef = useRef(false);
   const segmentDraftRevisionRef = useRef(0);
+  const mutationScope = JSON.stringify([token, teamId, uploadId]);
+  const mutationScopeRef = useRef<object | null>(null);
+  const createIntentRef = useRef<{ signature: string; requestId: string } | null>(null);
+  const publishIntentsRef = useRef(new Map<string, string>());
+  useLayoutEffect(() => {
+    mutationScopeRef.current = {};
+    createIntentRef.current = null;
+    publishIntentsRef.current.clear();
+    createPendingRef.current = false;
+    publishPendingRef.current.clear();
+    return () => { mutationScopeRef.current = null; };
+  }, [mutationScope]);
   const publishPendingRef = useRef(new Set<number>());
   const processingRetryPendingRef = useRef(false);
   const statusLabel = upload?.status ?? "processing";
@@ -73,6 +87,45 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
     && startValue >= 0 && endValue > startValue && (duration === 0 || endValue <= duration);
   const isError = statusLabel === "error";
   const isProcessing = !isReady && !isError;
+
+  const synchronizeAccount = useCallback(() => {
+    const stored = window.localStorage.getItem("aim_access_token");
+    if (accountTokenRef.current !== stored) {
+      accountTokenRef.current = stored;
+      mutationScopeRef.current = null;
+      createIntentRef.current = null;
+      publishIntentsRef.current.clear();
+      createPendingRef.current = false;
+      publishPendingRef.current.clear();
+      setPublishingIds(new Set());
+      setToken(stored);
+      setUpload(null);
+      setSegments([]);
+      setClips([]);
+      setVideoUrl(null);
+      setLoading(true);
+      setFormStatus("idle");
+      setFormMessage("");
+      setPublishError(null);
+      processingRetryPendingRef.current = false;
+      setRetryingProcessing(false);
+      setProcessingRetryError(null);
+      setError(null);
+      setSegmentsError(null);
+      setDuration(0);
+      setStartValue(0);
+      setEndValue(0);
+      setLabel("");
+      setNotes("");
+      rangeInitializedRef.current = false;
+      playbackPositionRef.current = 0;
+      setPreviewBounds(null);
+      segmentDraftRevisionRef.current += 1;
+    }
+    return stored !== null && stored === token;
+  }, [token]);
+
+  useLayoutEffect(() => { synchronizeAccount(); });
 
   useEffect(() => {
     activeRef.current = true;
@@ -87,13 +140,18 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
       return;
     }
     if (typeof window === "undefined") return;
-    const stored = window.localStorage.getItem("aim_access_token");
-    if (!stored) {
-      router.push("/auth/login");
-      return;
-    }
-    setToken(stored);
-  }, [router, teamId]);
+    const sync = () => {
+      synchronizeAccount();
+      if (!window.localStorage.getItem("aim_access_token")) router.push("/auth/login");
+    };
+    sync();
+    window.addEventListener("storage", sync);
+    window.addEventListener("focus", sync);
+    return () => {
+      window.removeEventListener("storage", sync);
+      window.removeEventListener("focus", sync);
+    };
+  }, [router, teamId, synchronizeAccount]);
 
   useEffect(() => {
     if (!token || !teamId) {
@@ -188,22 +246,24 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
   }, [upload]);
 
   const handleRetryProcessing = async () => {
+    if (!activeRef.current || !synchronizeAccount()) return;
     if (!token || !teamId || !isError || processingRetryPendingRef.current) return;
+    const submittedScope = mutationScopeRef.current;
     processingRetryPendingRef.current = true;
     setRetryingProcessing(true);
     setProcessingRetryError(null);
     try {
       const updated = await retryFilmProcessing(token, Number(teamId), uploadId);
-      if (!activeRef.current) return;
+      if (!activeRef.current || !synchronizeAccount() || mutationScopeRef.current !== submittedScope) return;
       setUpload(updated);
       setError(null);
     } catch (err) {
-      if (activeRef.current) {
+      if (activeRef.current && synchronizeAccount() && mutationScopeRef.current === submittedScope) {
         setProcessingRetryError(err instanceof Error ? err.message : "Could not confirm processing retry");
       }
     } finally {
-      processingRetryPendingRef.current = false;
-      if (activeRef.current) {
+      if (mutationScopeRef.current === submittedScope) processingRetryPendingRef.current = false;
+      if (activeRef.current && mutationScopeRef.current === submittedScope) {
         setRetryingProcessing(false);
         setStatusRevision((revision) => revision + 1);
       }
@@ -214,6 +274,8 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
     const video = videoRef.current;
     if (!video || !Number.isFinite(video.duration) || video.duration < 1) return;
     const total = Math.floor(video.duration);
+    video.currentTime = Math.min(playbackPositionRef.current, video.duration);
+    playbackPositionRef.current = video.currentTime;
     setDuration(total);
     if (!rangeInitializedRef.current) {
       rangeInitializedRef.current = true;
@@ -280,14 +342,21 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
 
   const handleCreateSegment = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (!synchronizeAccount()) return;
     if (!token || !teamId || !activeRef.current || createPendingRef.current) return;
     if (!isReady || !rangeIsValid) {
       setFormStatus("error");
       setFormMessage("Choose a valid start and end time before saving.");
       return;
     }
-    createPendingRef.current = true;
     const submittedRevision = segmentDraftRevisionRef.current;
+    const submittedScope = mutationScopeRef.current;
+    const signature = JSON.stringify([mutationScope, submittedRevision, startValue, endValue, label, notes]);
+    if (createIntentRef.current?.signature !== signature) {
+      createIntentRef.current = { signature, requestId: window.crypto.randomUUID() };
+    }
+    const intent = createIntentRef.current;
+    createPendingRef.current = true;
     setFormStatus("loading");
     setFormMessage("");
     try {
@@ -296,8 +365,10 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
         end_second: endValue,
         label: label || undefined,
         notes: notes || undefined,
+        client_request_id: intent.requestId,
       });
-      if (!activeRef.current) return;
+      if (!activeRef.current || !synchronizeAccount() || mutationScopeRef.current !== submittedScope) return;
+      if (createIntentRef.current === intent) createIntentRef.current = null;
       setSegments((prev) => [...prev.filter((entry) => entry.id !== segment.id), segment]
         .sort((a, b) => a.start_second - b.start_second));
       const draftUnchanged = segmentDraftRevisionRef.current === submittedRevision;
@@ -308,46 +379,39 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
       setFormStatus("success");
       setFormMessage(draftUnchanged ? "Segment saved." : "Segment saved. Your newer draft is still here.");
     } catch (err) {
-      if (!activeRef.current) return;
+      if (!activeRef.current || !synchronizeAccount() || mutationScopeRef.current !== submittedScope) return;
       setFormStatus("error");
-      setFormMessage(err instanceof Error ? err.message : "Failed to save segment");
+      setFormMessage(`${err instanceof Error ? err.message : "Failed to save segment"} The save may have completed. Retry the unchanged draft to recover the same segment; editing starts a new save. Retry keys last only while this editor stays open.`);
     } finally {
-      createPendingRef.current = false;
+      if (mutationScopeRef.current === submittedScope) createPendingRef.current = false;
     }
   };
 
   const handlePublish = async (segmentId: number) => {
+    if (!synchronizeAccount()) return;
     if (!token || !teamId || !activeRef.current || publishPendingRef.current.has(segmentId)) return;
+    const submittedScope = mutationScopeRef.current;
+    const intentScope = JSON.stringify([mutationScope, segmentId]);
+    const requestId = publishIntentsRef.current.get(intentScope) ?? window.crypto.randomUUID();
+    publishIntentsRef.current.set(intentScope, requestId);
     publishPendingRef.current.add(segmentId);
     setPublishingIds(new Set(publishPendingRef.current));
     setPublishError(null);
     try {
-      const clip = await publishFilmSegment(token, Number(teamId), uploadId, segmentId);
-      if (!activeRef.current) return;
-      setClips((prev) => [clip, ...prev]);
+      const clip = await publishFilmSegment(token, Number(teamId), uploadId, segmentId, requestId);
+      if (!activeRef.current || !synchronizeAccount() || mutationScopeRef.current !== submittedScope) return;
+      publishIntentsRef.current.delete(intentScope);
+      setClips((prev) => [clip, ...prev.filter((entry) => entry.id !== clip.id)]);
     } catch (err) {
-      if (!activeRef.current) return;
-      setPublishError(err instanceof Error ? err.message : "Failed to publish clip");
+      if (!activeRef.current || !synchronizeAccount() || mutationScopeRef.current !== submittedScope) return;
+      setPublishError(`${err instanceof Error ? err.message : "Failed to publish clip"} Publishing may have completed. Retry this segment to recover the same clip. Retry keys last only while this editor stays open.`);
     } finally {
-      publishPendingRef.current.delete(segmentId);
-      if (activeRef.current) setPublishingIds(new Set(publishPendingRef.current));
+      if (mutationScopeRef.current === submittedScope) {
+        publishPendingRef.current.delete(segmentId);
+        if (activeRef.current) setPublishingIds(new Set(publishPendingRef.current));
+      }
     }
   };
-
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video) return;
-    const handleTimeUpdate = () => {
-      if (previewBounds && video.currentTime >= previewBounds.end) {
-        video.pause();
-        setPreviewBounds(null);
-      }
-    };
-    video.addEventListener("timeupdate", handleTimeUpdate);
-    return () => {
-      video.removeEventListener("timeupdate", handleTimeUpdate);
-    };
-  }, [previewBounds]);
 
   if (!teamId) {
     return null;
@@ -422,7 +486,21 @@ function FilmEditor({ teamId, uploadId }: { teamId: string | null; uploadId: num
                   src={videoUrl}
                   className="max-h-[65vh] w-full"
                   onLoadedMetadata={handleMetadataLoaded}
+                  onTimeUpdate={() => {
+                    const position = videoRef.current?.currentTime;
+                    if (position !== undefined && Number.isFinite(position) && position >= 0) {
+                      playbackPositionRef.current = position;
+                      if (previewBounds && position >= previewBounds.end) {
+                        videoRef.current?.pause();
+                        setPreviewBounds(null);
+                      }
+                    }
+                  }}
                   onError={() => {
+                    const position = videoRef.current?.currentTime;
+                    if (position !== undefined && Number.isFinite(position) && position >= 0) {
+                      playbackPositionRef.current = position;
+                    }
                     setVideoUrl(null);
                     setVideoLoading(false);
                     setVideoError(true);

@@ -27,6 +27,17 @@ function TeamRosterPanel({ token, teamId, canEdit }: RosterPanelProps) {
   const saveLock = useRef(false);
   const nameInput = useRef<HTMLInputElement>(null);
   const requestVersion = useRef(0);
+  const scope = useRef({ active: true, cancelRefresh: null as (() => void) | null });
+
+  useEffect(() => {
+    const current = scope.current;
+    current.active = true;
+    return () => {
+      current.active = false;
+      requestVersion.current += 1;
+      current.cancelRefresh?.();
+    };
+  }, []);
 
   useEffect(() => {
     const version = ++requestVersion.current;
@@ -75,21 +86,55 @@ function TeamRosterPanel({ token, teamId, canEdit }: RosterPanelProps) {
     setSaving(true);
     setSaveError(null);
     setNotice("");
-    try {
-      const saved = editingId === null
-        ? await createPlayer(token, teamId, payload)
-        : await updatePlayer(token, teamId, editingId, payload);
-      requestVersion.current += 1;
+    const version = ++requestVersion.current;
+    const isCurrent = () => scope.current.active && version === requestVersion.current;
+    const acknowledge = (saved: PlayerRecord) => {
       setPlayers((current) => [...current.filter((player) => player.id !== saved.id), saved]
         .sort((first, second) => first.name.localeCompare(second.name)));
       resetForm();
       setNotice(`${saved.name} saved to the roster.`);
       nameInput.current?.focus();
+    };
+    try {
+      const saved = editingId === null
+        ? await createPlayer(token, teamId, payload)
+        : await updatePlayer(token, teamId, editingId, payload);
+      if (isCurrent()) acknowledge(saved);
     } catch (error) {
-      setSaveError(error instanceof Error ? error.message : "Unable to save player. Your entries are still here.");
+      if (!isCurrent()) return;
+      const failure = error as { ambiguous?: boolean; status?: number } | null;
+      const ambiguous = failure?.ambiguous ?? !(typeof failure?.status === "number" && failure.status < 500);
+      if (!ambiguous) {
+        setSaveError(error instanceof Error ? error.message : "Unable to save player. Your entries are still here.");
+        return;
+      }
+      setSaveError("The save response was lost. Checking the roster without resending your changes…");
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const refreshed = await Promise.race([
+          fetchPlayers(token, teamId),
+          new Promise<null>((resolve) => {
+            scope.current.cancelRefresh = () => resolve(null);
+            timer = setTimeout(() => resolve(null), 30_000);
+          }),
+        ]);
+        if (!isCurrent()) return;
+        if (!refreshed) throw new Error("Roster check timed out.");
+        setPlayers(refreshed);
+        const match = refreshed.find((player) =>
+          (editingId === null || player.id === editingId) &&
+          player.name === payload.name && player.jersey_number === payload.jersey_number);
+        if (match) acknowledge(match);
+        else setSaveError("The save may have succeeded, but the roster does not confirm these exact changes. Your draft is retained. Check the roster before saving again.");
+      } catch {
+        if (isCurrent()) setSaveError("The save may have succeeded, and the roster check could not complete. Your draft is retained. Check the roster before saving again.");
+      } finally {
+        clearTimeout(timer);
+        scope.current.cancelRefresh = null;
+      }
     } finally {
       saveLock.current = false;
-      setSaving(false);
+      if (isCurrent()) setSaving(false);
     }
   }
 

@@ -45,13 +45,13 @@ function NavLinks({ isTabActive, onNavigate }: { isTabActive: (tab: string) => b
 function AccountLinks({ onSignOut, onNavigate }: { onSignOut: () => void; onNavigate?: () => void }) {
   return (
     <nav aria-label="Account" className="flex flex-col gap-1 text-sm">
-      <a
-        href="mailto:support@aimsports.com"
+      <Link
+        href="/dashboard/help"
         onClick={onNavigate}
         className="dashboard-nav-link"
       >
         Get help
-      </a>
+      </Link>
       <button
         onClick={() => {
           onNavigate?.();

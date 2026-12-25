@@ -6,6 +6,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { prepareCorrection, confirmCorrection, abandonCorrection } from "@/lib/correctionIntent";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 
 import ChatPanel from "@/components/ChatPanel";
@@ -99,7 +100,7 @@ function ReviewScope({ uploadId, teamId, teamParam, mockOnly }: {
   // Sign-in check, same as the film page.
   useEffect(() => {
     if (mockOnly) {
-      forceMock();
+      forceMock("mock", teamId, uploadId);
       setToken("mock");
       return;
     }
@@ -113,7 +114,7 @@ function ReviewScope({ uploadId, teamId, teamParam, mockOnly }: {
       return;
     }
     setToken(stored);
-  }, [mockOnly, router, teamParam]);
+  }, [mockOnly, router, teamParam, teamId, uploadId]);
 
   const load = useCallback(() => {
     if (!token || savingRef.current) return;
@@ -175,15 +176,25 @@ function ReviewScope({ uploadId, teamId, teamParam, mockOnly }: {
     setSaving(true);
     setActionError(null);
     setSwapping(true);
-    swapReviewTeams(token, teamId, uploadId)
+    const version = loadVersionRef.current;
+    return prepareCorrection({ token, team: teamId, resource: `film:${uploadId}`, operation: "swap" }, {})
+      .then(async (intent) => {
+        if (version !== loadVersionRef.current) return;
+        const result = await swapReviewTeams(token, teamId, uploadId, intent.id);
+        if (version !== loadVersionRef.current) return;
+        confirmCorrection(intent);
+        return result;
+      })
       .then((result) => {
+        if (!result || version !== loadVersionRef.current) return;
         setData(result);
         setEvents(result.events);
         setPlays(result.plays ?? []);
         setLoadError(null);
       })
-      .catch((err) => setActionError(err instanceof Error ? err.message : "Couldn't swap the teams."))
+      .catch((err) => { if (version === loadVersionRef.current) setActionError(err instanceof Error ? err.message : "Couldn't confirm the swap. Refresh before retrying."); })
       .finally(() => {
+        if (version !== loadVersionRef.current) return;
         savingRef.current = false;
         setSaving(false);
         setSwapping(false);
@@ -222,7 +233,9 @@ function ReviewScope({ uploadId, teamId, teamParam, mockOnly }: {
   const reviewed = events.filter((e) => e.status !== "draft").length;
   const coverage = useMemo(() => playCoverage(data, plays), [data, plays]);
   const hasPlays = coverage.rebounds !== "unavailable" || coverage.turnovers !== "unavailable";
-  const lines = useMemo(() => boxScore(events, plays, coverage, data?.status === "ready"), [events, plays, coverage, data?.status]);
+  const lines = useMemo(() => data?.status !== "ready" && data?.box_score
+    ? data.box_score
+    : boxScore(events, plays, coverage, data?.status === "ready"), [events, plays, coverage, data]);
 
   const playFrom = useCallback((t: number) => {
     const video = videoRef.current;
@@ -265,7 +278,7 @@ function ReviewScope({ uploadId, teamId, teamParam, mockOnly }: {
         return true;
       } catch (err) {
         setActionError(
-          `Your change to the shot at ${clock(event.t)} didn't save. The last saved values are still shown. ${
+          `Couldn't confirm your change to the shot at ${clock(event.t)}. The previously loaded values are still shown. ${
             err instanceof Error ? err.message : ""
           }`,
         );
@@ -305,21 +318,29 @@ function ReviewScope({ uploadId, teamId, teamParam, mockOnly }: {
     if (!token || savingRef.current || data?.status !== "ready") return;
     savingRef.current = true;
     loadVersionRef.current += 1;
+    const version = loadVersionRef.current;
     setSaving(true);
     const t = Math.round((videoRef.current?.currentTime ?? selected?.t ?? 0) * 10) / 10;
     setActionError(null);
     try {
-      const created = await addReviewShot(token, teamId, uploadId, {
+      const payload = {
         t,
-        team: selected?.team ?? "valley",
-        shot_type: "fg_unknown",
+        team: selected?.team ?? "valley" as TeamSide,
+        shot_type: "fg_unknown" as const,
         made: false,
-      });
-      setEvents((all) => [...all, created]);
+      };
+      const intent = await prepareCorrection({ token, team: teamId, resource: `film:${uploadId}`, operation: "shot" }, payload);
+      if (version !== loadVersionRef.current) return;
+      const created = await addReviewShot(token, teamId, uploadId, { ...intent.payload, client_request_id: intent.id });
+      if (version !== loadVersionRef.current) return;
+      confirmCorrection(intent);
+      setEvents((all) => [...all.filter((entry) => entry.id !== created.id), created]);
       setSelectedId(created.id);
     } catch (err) {
-      setActionError(`The new shot didn't save. ${err instanceof Error ? err.message : ""}`);
+      if (version !== loadVersionRef.current) return;
+      setActionError(`Couldn't confirm the new shot. ${err instanceof Error ? err.message : "Refresh before retrying."}`);
     } finally {
+      if (version !== loadVersionRef.current) return;
       savingRef.current = false;
       setSaving(false);
     }
@@ -337,7 +358,7 @@ function ReviewScope({ uploadId, teamId, teamParam, mockOnly }: {
         setPlays((all) => all.map((p) => (p.id === saved.id ? saved : p)));
       } catch (err) {
         setActionError(
-          `Your change at ${clock(play.t)} didn't save. The last saved values are still shown. ${err instanceof Error ? err.message : ""}`,
+          `Couldn't confirm your change at ${clock(play.t)}. The previously loaded values are still shown. ${err instanceof Error ? err.message : ""}`,
         );
       } finally {
         savingRef.current = false;
@@ -352,15 +373,22 @@ function ReviewScope({ uploadId, teamId, teamParam, mockOnly }: {
       if (!token || savingRef.current || data?.status !== "ready") return;
       savingRef.current = true;
       loadVersionRef.current += 1;
+      const version = loadVersionRef.current;
       setSaving(true);
       const t = Math.round((videoRef.current?.currentTime ?? 0) * 10) / 10;
       setActionError(null);
       try {
-        const created = await addReviewPlay(token, teamId, uploadId, { t, team, type });
-        setPlays((all) => [...all, created]);
+        const intent = await prepareCorrection({ token, team: teamId, resource: `film:${uploadId}`, operation: "play" }, { t, team, type });
+        if (version !== loadVersionRef.current) return;
+        const created = await addReviewPlay(token, teamId, uploadId, { ...intent.payload, client_request_id: intent.id });
+        if (version !== loadVersionRef.current) return;
+        confirmCorrection(intent);
+        setPlays((all) => [...all.filter((entry) => entry.id !== created.id), created]);
       } catch (err) {
-        setActionError(`That didn't save. ${err instanceof Error ? err.message : ""}`);
+        if (version !== loadVersionRef.current) return;
+        setActionError(`Couldn't confirm the new play. ${err instanceof Error ? err.message : "Refresh before retrying."}`);
       } finally {
+        if (version !== loadVersionRef.current) return;
         savingRef.current = false;
         setSaving(false);
       }
@@ -418,7 +446,7 @@ function ReviewScope({ uploadId, teamId, teamParam, mockOnly }: {
             anything that looks wrong. The lowest model scores are at the top.
           </p>
         </div>
-        {isUsingMock() && (
+        {isUsingMock(token ?? "", teamId, uploadId) && (
           <span className="rounded-full bg-yellow-100 px-3 py-1 text-xs font-semibold text-yellow-700">
             Sample data (development only)
           </span>
@@ -433,6 +461,17 @@ function ReviewScope({ uploadId, teamId, teamParam, mockOnly }: {
           </button>
         </div>
       )}
+      <p className="text-sm text-subtext">Unconfirmed additions retry the original event, including its time and team, even after playback or reload.</p>
+      <button disabled={saving} onClick={async () => {
+        if (!token || savingRef.current || !window.confirm("Warning: an unconfirmed addition may already be saved. Inspect saved events first. Abandon shot/play retries and allow genuinely new events? This can create duplicates.")) return;
+        savingRef.current = true;
+        setSaving(true);
+        try {
+          for (const operation of ["shot", "play"]) await abandonCorrection({ token, team: teamId, resource: `film:${uploadId}`, operation });
+          setActionError(null);
+        } catch (err) { setActionError(err instanceof Error ? err.message : "Could not abandon additions."); }
+        finally { savingRef.current = false; setSaving(false); }
+      }}>Abandon unresolved additions / start new events (duplicate risk)</button>
       {saving && <p role="status" className="text-sm text-subtext">Saving… Last saved counts remain shown.</p>}
 
       {/* Swap teams: a banner when AIM guessed which team is yours, a small link otherwise. */}
@@ -533,7 +572,7 @@ function ReviewScope({ uploadId, teamId, teamParam, mockOnly }: {
           <FilmShotChart events={events} onPick={select} />
 
           <GameInsights
-            token={isUsingMock() ? null : token}
+            token={isUsingMock(token ?? "", teamId, uploadId) ? null : token}
             teamId={teamId}
             uploadId={uploadId}
             version={JSON.stringify([data.status, events, plays])}

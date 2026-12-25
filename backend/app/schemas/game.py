@@ -1,4 +1,5 @@
 from datetime import datetime
+from uuid import UUID
 
 from pydantic import BaseModel
 
@@ -7,6 +8,7 @@ class GameCreate(BaseModel):
     matchup: str
     scheduled_at: datetime
     location: str | None = None
+    client_request_id: UUID | None = None
 
 
 class GameRead(BaseModel):

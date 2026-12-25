@@ -49,6 +49,7 @@ class FilmImportStart(BaseModel):
   client_request_id: UUID | None = None
   title: str = Field(min_length=1, max_length=200)
   source_url: SecretStr
+  game_id: int | None = Field(default=None, strict=True, gt=0)
   notes: str | None = None
   valley_jersey: str | None = Field(default=None, max_length=40)
   opponent_jersey: str | None = Field(default=None, max_length=40)

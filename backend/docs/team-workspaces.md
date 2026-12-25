@@ -92,3 +92,31 @@ When an upload completes, the backend starts `make_proxy` in the Modal app `aim-
 - `POST /api/v1/teams/{teamId}/film/{uploadId}/segments/{segmentId}/publish` – promote a segment into a regular `Clip` tied to the team, preserving the source upload/timecode.
 
 Planned: background worker populates `film_segment` rows automatically; the UI then lets coaches tweak those bounds before publishing to team spaces.
+## Durable team creation request contract
+
+`POST /api/v1/teams` accepts optional `client_request_id: string | null` in
+`TeamCreate`; non-null values must be UUIDs (invalid values return 422). The
+frontend should create one UUID per deliberate creation action, retain the same
+UUID and payload across ambiguous network failures, and use a new UUID for a
+new action. No frontend changes are included in this backend implementation.
+
+Both first success and replay return HTTP 201 with the existing
+`TeamMembershipRead` shape, including the original membership/team IDs. UUIDs
+are canonicalized before persistence. Missing and explicit-null optional team
+fields are equivalent; otherwise `name`, `level`, and `season_label` must match
+exactly. Reusing a key with a changed payload returns 409. A key is scoped to the
+authenticated creator, not the name or another user. Different keys can create
+identically named teams. Missing/null keys preserve unconditional legacy creation.
+
+The separate `team_creation_request` ledger reserves each creator/key via its
+database primary key before inserting a team. Reservation, team, and coach
+membership commit atomically. A competing insert waits for the winning
+transaction, rolls back its failed reservation, then replays the persisted
+membership or returns 409 on payload mismatch. A failed team/membership write
+rolls back its reservation so the same key can retry. Removed memberships leave
+a tombstone; retries return 409 rather than silently recreating access or a team.
+Replay returns the existing membership's current state, not a response snapshot.
+
+Requires authored migration `0019` after `0018`; see `db-migrations.md` for
+release/rollback compatibility. This is local implementation, not a deployment
+or a claim that any configured database has been migrated.

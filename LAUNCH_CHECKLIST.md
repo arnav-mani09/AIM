@@ -6,16 +6,64 @@ or accurate basketball statistics. Review remains optional for coaches.
 
 ## Latest local verification
 
-- Backend discovery: 568 tests passed with network access denied and dotenv
+- The ongoing December 22 coach-demo pass adds `COACH_DEMO_RUNBOOK.md` and
+  `python3 tools/check_coach_demo.py`. At its latest completed integration
+  checkpoint, all four local checks passed: backend, frontend reliability,
+  TypeScript and ML/worker. Six runner unit tests also passed. This command does
+  not certify the live release; the gates below are unchanged.
+- Backend discovery: 630 tests passed with network access denied and dotenv
   loading disabled, including processing-retry and fallback recovery checks and nine
   deployment-workflow checks using fake HTTP commands.
-- The combined ML/worker regression suite passes 852 tests with network access
+  Single-use/expired invite retries return an existing membership without spending
+  another use; new users remain denied expired/exhausted access. Membership reads
+  refresh after failed create/join responses without auto-replaying mutations.
+- The combined ML/worker regression suite passes 862 tests with network access
   denied. This does not measure basketball accuracy on additional games.
-- Frontend actual-source harnesses: library loading 8, link-import retries 15,
-  clip playback 16, unknown points 30, legacy possession values 70, email
-  verification 12, auth submission 17, film workspace failure isolation 71,
-  team actions 16, team loading 6 checks passed.
-- The actual multipart transport module passes 22 synthetic recovery tests.
+- Frontend actual-source harnesses: library loading 8, link-import retries 22,
+  clip playback 16, unknown points 34, legacy possession values 79, email
+  verification 15, auth submission 23, film workspace failure isolation 71,
+  team actions 27, team loading 6 checks passed.
+- Connected-game contracts now cover stable game-create UUID retries, explicit
+  dated-game choice for device upload and link import, and coach/admin linking of
+  unassociated film. New backend ledgers require migrations through `0020`.
+  The composed synthetic flow verifies keyed creation/import replay, mocked
+  worker handoff and association recovery without changing events or segments.
+  Final cross-layer review found no actionable findings. PostgreSQL execution,
+  real authentication/storage/workers and browser acceptance remain unverified.
+- The December 23 recovery pass verifies the authentication deadline work left
+  when agent usage was exhausted, plus three composed worker-v5 regressions
+  across actual ingestion, review, season and scouting routes. Unknown point
+  values and unavailable possession categories survive across those views;
+  optional corrections propagate without a required review gate. The legacy
+  recorded-possession chart remains a separate scope, not automatic film stats.
+  Chat and composed-worker cases execute in fresh offline subprocesses; discovery
+  does not initialize their application configuration. The isolation regression
+  checks fresh collection plus existing settings, engine and session identities,
+  alongside environment and network/dotenv patch restoration.
+- Breakdown read failures now expose an explicit read-only retry, with abandoned
+  responses ignored. The possession/breakdown harness passes 79 checks. Manual
+  correction API regressions reject explicit null labels and shot changes that
+  would silently drop a shot from its zone chart.
+- Missing holder/timeline evidence now marks rebound/turnover coverage unavailable
+  rather than complete zeroes; the worker adapter preserves per-category partial
+  coverage. These are evidence-availability fixes, not accuracy improvements.
+- Season, scouting and Ask AIM requests now bound stalled response headers/bodies
+  at 30 seconds, preserve explicit retry and never auto-replay chat requests.
+  Chat citations require current-question fetched shot evidence on ready team
+  film with usable timestamps; invalid selected games fail before model/quota use.
+- The public landing now renders explicit fictional examples without a backend
+  request, uses working CTA destinations and avoids unmeasured service metrics.
+  Dashboard help opens an in-app recovery/privacy guide rather than an unverified
+  mailbox. Actual-source static-render checks pass; browser navigation, mobile
+  layout and live support are not verified.
+- The actual multipart transport module passes 27 synthetic recovery tests.
+  Upload control requests now bound headers/body at 30 seconds and forward Pause
+  cancellation. Uncertain create/complete outcomes retain request/session identity
+  for explicit reconciliation instead of automatic POST replay. Independent
+  review found a null/malformed error-body parser issue, now fixed with typed HTTP
+  status preserved and regression coverage. The combined integration run passed
+  all four checks before that final parser fix; its 27 focused tests, full
+  frontend reliability chain and TypeScript pass afterward.
   `cd aim-app && npm run test:reliability` runs these and the other frontend
   harnesses without real API calls or file transfers. The December 22 follow-up
   adds processing retry/reconciliation checks and 16 game-list/create regression
@@ -26,6 +74,21 @@ or accurate basketball statistics. Review remains optional for coaches.
   review UI reconciles successful or ambiguous POST responses with GET, never
   automatically repeats POST, and ignores abandoned responses. Its new
   actual-source regression fails against the previous lost-response behavior.
+  Follow-up recovery fixes preserve backend-declared points/coverage during a
+  pending/failed rerun while keeping absent output unavailable. Rerun headers/body
+  have a 30-second deadline; timeout releases controls and reconciles status.
+  Focused tests and independent review pass, without real-browser verification.
+  Twelve additional transition cases exercise late load/rerun outcomes after
+  team/upload replacement and explicit token remount. Remounting is manual in
+  the harness, not evidence of automatic token-change detection in a browser.
+- Games and Game film expose each linked film's automatic stats separately from
+  manual recorded possessions; multiple films are not silently merged. Manual
+  loading/failure does not hide automatic links. Focused tests and independent
+  review pass; routing and layout still need a real browser walkthrough.
+- Full-film Retry video now retains the last valid playback position, clamps it
+  to replacement duration, and retains segment preview stopping after recovery.
+  Actual-source workspace tests and TypeScript pass; live signed-media/browser
+  seeking remains a separate acceptance step.
 - A composed offline API smoke passes account verification/login, team/invite/
   roster setup, game association, multipart replay/completion, actual processing
   service result ingestion, proxy signing and segment-to-clip publication. It
@@ -41,7 +104,7 @@ or accurate basketball statistics. Review remains optional for coaches.
   database/signing configuration, so its overall preflight did not pass. This
   says nothing about the actual production environment.
 - The latest production frontend webpack build passed with network access
-  denied, including compilation, TypeScript, all nine static pages and trace
+  denied, including compilation, TypeScript, all ten static pages and trace
   collection. Telemetry, Sentry DSNs and source-map upload credentials were
   disabled; the public API base was a synthetic loopback URL. This verifies
   the local build, not production environment values or a deployment.
@@ -60,6 +123,21 @@ sandbox-exec -p '(version 1) (allow default) (deny network*)' \
 ```
 
 ## Current live blocker
+
+Local team creation now accepts a creator-scoped UUID request identity, persisted
+by revision `0019`. Same-key/payload replays return the original membership;
+conflicting payloads and deleted-membership tombstones reject replay. The mounted
+frontend retains identity on ambiguous failure, rotates it for new drafts/account
+scope or confirmed success, and never automatically repeats POST. Review found
+commit-timing and old-account lock issues; both have targeted regressions and
+local fixes. The new migration has been authored, not applied to a deployed DB.
+Client identity is memory-only: after reload/remount, inspect memberships before
+retrying. SQLite tests do not certify PostgreSQL runtime concurrency.
+Create/join now bound response headers and bodies at 30 seconds, release local
+submission locks after timeout, preserve request identity, and never auto-repeat
+POST. Their actual-source deadline harness is part of `test:reliability`;
+focused checks and independent review pass.
+
 
 The December 22 prototype work adds a safe read-only release probe; it does not
 supersede the dated observation below. Use
@@ -107,13 +185,13 @@ production target. The evidence is consistent with the failed readiness gate,
 but does not by itself prove that deployment's exact failure cause.
 
 The next operational action is to confirm the intended target and authorize its
-reviewed migration rollout through `0018`, not to keep changing statistical
+reviewed migration rollout through `0022`, not to keep changing statistical
 thresholds or bypass readiness. Migration SQL was only generated offline; it
 has not been executed against either the configured or production database.
 
 ## Required before inviting pilot coaches
 
-1. **Compatible release:** verify migrations through `0018` in the actual target
+1. **Compatible release:** verify migrations through `0022` in the actual target
    database through the reviewed migration procedure. Drain incompatible old
    writers. Serve compatible readers before publishing version-5 worker events.
    Confirm the deployed frontend, backend, and Modal worker versions together.

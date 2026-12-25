@@ -10,26 +10,26 @@ export type FeaturePanel = {
 };
 
 export const heroMetrics: HeroMetric[] = [
-  { title: "12 hrs", copy: "Average turnaround for labeled film" },
-  { title: "2.1 TB", copy: "Secure film archived this season" },
-  { title: "47 clips", copy: "Shared per game to staff & athletes" },
+  { title: "Game film", copy: "Direct uploads to your team library" },
+  { title: "Draft stats", copy: "Available shooting data with coverage notes" },
+  { title: "Team clips", copy: "Publish selected film ranges for members" },
 ];
 
 export const overviewItems: OverviewItem[] = [
   {
-    title: "Live possession split",
-    value: "62% vs 38%",
-    detail: "Tracker updates right after each trip down the floor.",
+    title: "Add film",
+    value: "Upload",
+    detail: "Choose authorized MP4 or MOV game film for your team.",
   },
   {
-    title: "Shot profile",
-    value: "1.32 PPP",
-    detail: "Zone tags highlight catch vs off-dribble efficiency.",
+    title: "Explore the game",
+    value: "Watch + inspect",
+    detail: "Play ready film and inspect available draft stats without mandatory review.",
   },
   {
-    title: "Share center",
-    value: "184 clips delivered",
-    detail: "Push curated reels to coaches, players, and recruiters.",
+    title: "Work together",
+    value: "Team workspace",
+    detail: "Invite members and publish selected clips to the correct team.",
   },
 ];
 
@@ -57,34 +57,34 @@ export const exampleCards: ExampleCard[] = [
 ];
 
 export const featureSummary: FeatureSummary[] = [
-  { title: "Live possession", copy: "clocks tempo and momentum." },
-  { title: "Auto player ID", copy: "keeps stats tied to each jersey." },
-  { title: "Insights feed", copy: "flags shooters, handlers, and matchups." },
+  { title: "Film library", copy: "keeps uploads and clips together." },
+  { title: "Draft breakdowns", copy: "make missing evidence explicit." },
+  { title: "Optional review", copy: "lets your staff correct available events." },
 ];
 
 export const featurePanels: FeaturePanel[] = [
   {
     label: "Stats intelligence",
-    title: "Possession & efficiency",
-    body: "See offensive rating, pace, and live possession split without digging.",
-    bullets: ["Auto-updated ORtg and tempo", "Player usage + shot quality snapshot", "One-tap exports"],
+    title: "Shooting breakdowns",
+    body: "Explore available shot counts, shooting rates, and court zones with explicit uncertainty.",
+    bullets: ["Game and season shooting views", "Coverage and small-sample notes", "Optional shot corrections"],
   },
   {
     label: "Clip locker",
     title: "Share and organize film",
-    body: "Upload, tag, and deliver film to any unit with built-in view tracking.",
-    bullets: ["Drag-and-drop uploads", "Assign clips to players or groups", "Instant share links"],
+    body: "Keep game film and selected clips in your team's workspace.",
+    bullets: ["MP4 and MOV device uploads", "Select and preview film ranges", "Publish clips for team members"],
   },
   {
     label: "AI chat",
     title: "AIM assistant",
-    body: "Ask for shooter rankings, lineup combos, or tendencies mid-game.",
-    bullets: ["Uses live + historical stats", "Suggests matchups and actions", "Copies answers into notes"],
+    body: "Ask questions about your team's available game data, not unsupported live-game predictions.",
+    bullets: ["Team-scoped questions", "Available shot evidence and timestamps", "Explicit limits when data is missing"],
   },
   {
     label: "Team spaces",
     title: "Secure collaboration",
-    body: "Invite-only workrooms keep coaches, players, and recruiters aligned.",
-    bullets: ["Unique codes per team", "Role-based permissions", "Shared calendars and clip sets"],
+    body: "Give your staff a shared team library with membership-based access.",
+    bullets: ["Team invitations", "Coach-managed optional rosters", "Shared game film and published clips"],
   },
 ];

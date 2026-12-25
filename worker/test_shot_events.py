@@ -162,6 +162,23 @@ class ExtractionCoverageTest(unittest.TestCase):
         result = self.build(info={"method": "v2", "film_read": False, "film_error": "no film"})
         self.assertEqual(result["play_coverage"]["rebounds"], "complete")
 
+    def test_explicit_category_coverage_is_preserved(self):
+        coverage = {"rebounds": "unavailable", "turnovers": "partial"}
+        result = self.build(info={"play_coverage": coverage})
+        self.assertEqual(result["play_coverage"], coverage)
+        for line in result["box_score"].values():
+            self.assertIsNone(line["reb"])
+            self.assertEqual(line["to"], 0)
+
+    def test_invalid_explicit_coverage_fails_optional_batch_closed(self):
+        for coverage in (None, [], {}, {"rebounds": "complete"},
+                         {"rebounds": "complete", "turnovers": "accurate"}):
+            with self.subTest(coverage=coverage):
+                result = self.build(info={"play_coverage": coverage})
+                self.assertEqual(result["play_coverage"],
+                                 {"rebounds": "unavailable", "turnovers": "unavailable"})
+                self.assertIn("ValueError", result["possession"]["error"])
+
     def test_failed_possession_diagnostics_do_not_store_exception_payload(self):
         private = "https://film.example/private.mp4?signature=synthetic-private-token"
         result = self.build(error=f"Could not decode {private}\n/private/local/film.mp4")

@@ -1,4 +1,5 @@
 from datetime import datetime
+from uuid import UUID
 
 from pydantic import BaseModel, Field
 
@@ -23,7 +24,12 @@ class FilmSegmentRead(FilmSegmentBase):
 
 
 class FilmSegmentCreate(BaseModel):
+    client_request_id: UUID | None = None
     start_second: int = Field(strict=True, ge=0, le=MAX_FILM_SECOND)
     end_second: int = Field(strict=True, ge=0, le=MAX_FILM_SECOND)
     label: str | None = None
     notes: str | None = None
+
+
+class FilmSegmentPublish(BaseModel):
+    client_request_id: UUID | None = None

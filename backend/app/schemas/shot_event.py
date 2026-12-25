@@ -1,4 +1,5 @@
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.services.point_value_provenance import resolve_point_value
@@ -60,7 +61,13 @@ class PlayEventRead(BaseModel):
         from_attributes = True
 
 
+class EventTeamSwap(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    client_request_id: UUID | None = None
+
+
 class PlayEventCreate(BaseModel):
+    client_request_id: UUID | None = None
     model_config = ConfigDict(extra="forbid")
 
     t: float = Field(ge=0, allow_inf_nan=False)
@@ -87,6 +94,7 @@ class ShotEventPatch(BaseModel):
 
 
 class ShotEventCreate(BaseModel):
+    client_request_id: UUID | None = None
     t: float = Field(ge=0, allow_inf_nan=False)
     team: Team
     shot_type: ShotType

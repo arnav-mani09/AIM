@@ -107,10 +107,15 @@ def build_possession(doc: dict, labeled: list[dict], info: dict, span: tuple, ha
     split = {"shots": [dict(s) for s in labeled], "halftime": info["halftime"],
              "valley_basket_first_half": info["valley_basket_first_half"]}
     timeline, events = P.run_v2(doc, split, window, half_break, names, runs)
+    coverage = "complete" if runs and timeline else "unavailable"
+    coverage_reason = None if coverage == "complete" else (
+        "no holder evidence" if not runs else "no resolved possession timeline")
     return {
-        "events": site_events(events, film_read),
+        "events": site_events(events, film_read) if coverage == "complete" else [],
         "info": {
             "method": "v2",
+            "play_coverage": dict.fromkeys(("rebounds", "turnovers"), coverage),
+            "coverage_reason": coverage_reason,
             "film_read": film_read,
             "film_error": film_error,
             "holds": len(runs),

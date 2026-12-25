@@ -73,6 +73,10 @@ def migration_heads(root):
     import_columns = set()
     replay_columns = set()
     value_columns = set()
+    team_replay_columns = set()
+    game_replay_columns = set()
+    segment_replay_columns = set()
+    event_replay_columns = set()
     for path in sorted((root / "backend/alembic/versions").glob("*.py")):
         tree = read_tree(path)
         values = literals(tree)
@@ -116,12 +120,34 @@ def migration_heads(root):
                             and isinstance(column, ast.Call) and column.args
                             and isinstance(column.args[0], ast.Constant)):
                         value_columns.add(column.args[0].value)
+        if revision in {"0019", "0020", "0021", "0022"}:
+            replay_table = {"0019": "team_creation_request", "0020": "game_creation_request", "0021": "film_segment_request", "0022": "manual_event_request"}[revision]
+            creation_columns = {"0019": team_replay_columns, "0020": game_replay_columns, "0021": segment_replay_columns, "0022": event_replay_columns}[revision]
+            for node in ast.walk(tree):
+                if (not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute)
+                        or node.func.attr != "create_table" or not node.args
+                        or not isinstance(node.args[0], ast.Constant)
+                        or node.args[0].value != replay_table):
+                    continue
+                for column in node.args[1:]:
+                    if (isinstance(column, ast.Call) and isinstance(column.func, ast.Attribute)
+                            and column.func.attr == "Column" and column.args
+                            and isinstance(column.args[0], ast.Constant)):
+                        creation_columns.add(column.args[0].value)
     if not {"import_job_id", "import_started_at"} <= import_columns:
         raise ValueError("Missing import migration")
     if not {"team_id", "uploaded_by_id", "client_request_id", "fingerprint", "upload_id"} <= replay_columns:
         raise ValueError("Missing durable upload replay migration")
     if "point_value_source" not in value_columns:
         raise ValueError("Missing shot point value provenance migration")
+    if not {"created_by_id", "client_request_id", "fingerprint", "membership_id"} <= team_replay_columns:
+        raise ValueError("Missing durable team creation migration")
+    if not {"created_by_id", "team_id", "client_request_id", "fingerprint", "game_id"} <= game_replay_columns:
+        raise ValueError("Missing durable game creation migration")
+    if not {"created_by_id", "team_id", "upload_id", "operation", "client_request_id", "fingerprint", "segment_id", "clip_id"} <= segment_replay_columns:
+        raise ValueError("Missing durable segment request migration")
+    if not {"created_by_id", "team_id", "resource_id", "operation", "client_request_id", "fingerprint", "possession_id", "event_id"} <= event_replay_columns:
+        raise ValueError("Missing durable manual event request migration")
     visited = set()
 
     def visit(revision, active):
@@ -262,9 +288,9 @@ def build_report(environment, root=ROOT, check_database=False):
     heads = []
     try:
         heads = migration_heads(root)
-        add("local_migrations", "verified", "Local migration graph has one head, import columns in revision 0016, upload replay columns in revision 0017 and shot value provenance in revision 0018; nothing applied.")
+        add("local_migrations", "verified", "Local migration graph has one head, import columns in revision 0016, upload replay columns in revision 0017, shot value provenance in revision 0018, team creation replay columns in revision 0019, game creation replay columns in revision 0020, segment replay columns in revision 0021 and manual event replay columns in revision 0022; nothing applied.")
     except (OSError, SyntaxError, ValueError, TypeError, RecursionError):
-        add("local_migrations", "invalid", "Restore a complete single-head migration chain including import columns in revision 0016, upload replay columns in revision 0017 and shot value provenance in revision 0018.", True)
+        add("local_migrations", "invalid", "Restore a complete single-head migration chain including import columns in revision 0016, upload replay columns in revision 0017, shot value provenance in revision 0018, team creation replay columns in revision 0019, game creation replay columns in revision 0020, segment replay columns in revision 0021 and manual event replay columns in revision 0022.", True)
     try:
         worker_contract(root, enabled, detection, value("MODAL_FILM_APP"))
         add("local_worker", "verified", "Required decorated worker entrypoints and app name match local configuration; static inspection only.")

@@ -22,6 +22,7 @@ async function mount(initialToken = "synthetic-a") {
   const effects = [];
   const requests = [];
   const timers = new Map();
+  const deadlines = new Map();
   const routes = [];
   let timerId = 0;
   const router = { push: (target) => routes.push(target) };
@@ -46,10 +47,10 @@ async function mount(initialToken = "synthetic-a") {
     },
   };
   const subject = { exports: {} };
-  vm.runInNewContext(output, {
-    module: subject, exports: subject.exports, Error, process: { env: {} },
-    setTimeout(callback) { timers.set(++timerId, callback); return timerId; },
-    clearTimeout(id) { timers.delete(id); },
+  const globals = {
+    module: subject, exports: subject.exports, Error, DOMException, AbortController, process: { env: {} },
+    setTimeout(callback, delay) { (delay === 30_000 ? deadlines : timers).set(++timerId, callback); return timerId; },
+    clearTimeout(id) { timers.delete(id); deadlines.delete(id); },
     fetch(url, options) {
       let resolve;
       let reject;
@@ -58,6 +59,7 @@ async function mount(initialToken = "synthetic-a") {
       return promise;
     },
     require(specifier) {
+      if (specifier.endsWith("/lib/authRequest")) return auth;
       if (specifier === "react") return react;
       if (specifier === "react/jsx-runtime") return { jsx: element, jsxs: element };
       if (specifier === "next/navigation") return {
@@ -65,7 +67,9 @@ async function mount(initialToken = "synthetic-a") {
       };
       throw new Error(`Unexpected import ${specifier}`);
     },
-  }, { filename });
+  };
+  const auth = require("./auth-vm.cjs")(globals);
+  vm.runInNewContext(output, globals, { filename });
   const render = () => {
     cursor = 0;
     const tree = subject.exports.TestedVerify();
@@ -73,7 +77,7 @@ async function mount(initialToken = "synthetic-a") {
     return tree;
   };
   const flush = async () => {
-    for (let turn = 0; turn < 12; turn += 1) { render(); await Promise.resolve(); }
+    for (let turn = 0; turn < 30; turn += 1) { render(); await Promise.resolve(); }
     return render();
   };
   const close = () => {
@@ -82,7 +86,8 @@ async function mount(initialToken = "synthetic-a") {
   };
   await flush();
   return {
-    requests, timers, routes, render, flush, close,
+    requests, timers, deadlines, routes, render, flush, close,
+    expire() { for (const callback of [...deadlines.values()]) callback(); },
     async navigate(nextToken) { token = nextToken; await flush(); },
     async settle(index, ok = true, payload = { detail: "Verified" }) {
       requests[index].resolve({ ok, json: async () => payload });
@@ -111,6 +116,32 @@ async function main() {
     catch (error) { failed += 1; console.error(`FAIL ${name}: ${error.message}`); }
     finally { harness.close(); }
   };
+  for (const phase of ["headers", "success body", "error body"]) {
+    await check(`stalled ${phase} settles without replaying a one-use token`, async (harness) => {
+      let finishBody;
+      if (phase !== "headers") {
+        harness.requests[0].resolve({ ok: phase === "success body", json: () => new Promise((resolve) => { finishBody = resolve; }) });
+        await harness.flush();
+      }
+      assert.equal(harness.deadlines.size, 1);
+      harness.expire(); await harness.flush();
+      assert.match(text(harness.render()), /took too long.*may have completed/);
+      assert.match(text(harness.render()), /Go to sign in/);
+      assert.equal(harness.deadlines.size, 0);
+      assert.equal(harness.requests[0].options.signal.aborted, true);
+      await harness.replayEffects();
+      await harness.navigate("synthetic-b");
+      await harness.navigate("synthetic-a");
+      assert.equal(harness.requests.length, 2);
+      assert.match(text(harness.render()), /took too long/);
+      if (finishBody) finishBody({ detail: "Verified" });
+      else await harness.settle(0);
+      await harness.flush();
+      assert.doesNotMatch(text(harness.render()), /Account verified/);
+      assert.equal(harness.timers.size, 0);
+      assert.equal(harness.routes.length, 0);
+    });
+  }
   await check("effect replay does not consume a one-use token twice", async (harness) => {
     await harness.replayEffects();
     assert.equal(harness.requests.length, 1);

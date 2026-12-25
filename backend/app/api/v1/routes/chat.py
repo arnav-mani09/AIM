@@ -19,6 +19,7 @@ def ask(
 ):
     """Answer a coach's question from this team's AIM data."""
     try:
+        chat.selected_upload(db, team_id, payload.upload_id)
         client = chat.get_client()
         chat.take_daily_slot(team_id)
         return chat.answer(db, team_id, [m.model_dump() for m in payload.messages], payload.upload_id, client=client)

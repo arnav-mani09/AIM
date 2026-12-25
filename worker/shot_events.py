@@ -288,13 +288,19 @@ def build_events(doc: dict, valley_jersey: str | None = None, opponent_jersey: s
             got = possession_events.build_possession(doc, labeled, info, span, half_break, names, video)
             possession_info = got["info"]
             if not possession_info.get("error"):
+                coverage = possession_info.get("play_coverage", {
+                    "rebounds": "complete", "turnovers": "complete"})
+                if not isinstance(coverage, dict) or any(
+                        coverage.get(category) not in ("complete", "partial", "unavailable")
+                        for category in ("rebounds", "turnovers")):
+                    raise ValueError("Invalid possession category coverage")
                 _validate_events(got["events"], span, PLAY_TYPES + ("ast", "stl"))
                 plays = [dict(event) for event in got["events"]]
                 for event in plays:
                     if event["type"] in ("ast", "stl"):
                         event["hidden"] = True
                 events += plays
-                play_coverage = {"rebounds": "complete", "turnovers": "complete"}
+                play_coverage = {category: coverage[category] for category in play_coverage}
         except Exception as exc:  # rebounds and turnovers failing shouldn't lose the shots
             possession_info = {"error": f"possession failed ({type(exc).__name__})"}
         events.sort(key=lambda e: e["t"])

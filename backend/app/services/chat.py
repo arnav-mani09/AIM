@@ -7,6 +7,7 @@ returns them as citations, so the page can turn each one into a clickable film t
 """
 
 import re
+import math
 from collections import defaultdict
 from datetime import date
 
@@ -49,7 +50,7 @@ Rules:
 - Use the tools to get every number. Never guess, estimate or round a stat, and never use outside knowledge about these teams or players.
 - If the data can't answer the question (for example, most shots have no jersey number yet), say so plainly and give what you do have.
 - If shots are still drafts that no coach has reviewed, say once that the numbers may change after review.
-- When you point to specific shots, cite each one as [[event:ID]] using the id from the tools, right after the words about it. Cite at most 8.
+- Before citing a specific shot, fetch it with list_shots in this question. Cite each one as [[event:ID]] using the returned id, right after the words about it. Cite at most 8. Film times are seconds into the upload, not game-clock times.
 - Answer in plain, short sentences a busy coach can read in a few seconds. Show shooting as made/attempted, like 5/12.
 - Don't use em dashes."""
 
@@ -255,20 +256,29 @@ def _clean_history(messages: list[dict]) -> list[dict]:
     return out
 
 
+def selected_upload(db: Session, team_id: int, upload_id: int | None):
+    if upload_id is None:
+        return None
+    upload = _upload(db, team_id, upload_id)
+    if not upload:
+        raise ValueError("The selected game is unavailable for this team. Select an available game and try again.")
+    return upload
+
+
 def answer(db: Session, team_id: int, messages: list[dict], upload_id: int | None = None, client=None) -> dict:
     """Run one question through Claude and the tools. Returns the answer text (with [[event:ID]]
     markers) and the citations the page can link to the film."""
     import json
 
     history = _clean_history(messages)
-    client = client or get_client()
     system = SYSTEM
-    if upload_id is not None:
-        upload = _upload(db, team_id, upload_id)
-        if upload:
-            system += f'\n\nThe coach is looking at the game "{upload.title}" (upload_id {upload.id}). ' \
-                      "Questions without another game named are about this one."
+    upload = selected_upload(db, team_id, upload_id)
+    if upload is not None:
+        system += f'\n\nThe coach is looking at the game "{upload.title}" (upload_id {upload.id}). ' \
+                  "Questions without another game named are about this one."
 
+    client = client or get_client()
+    evidence_ids = set()
     convo = list(history)
     response = None
     for _ in range(MAX_TURNS):
@@ -292,6 +302,8 @@ def answer(db: Session, team_id: int, messages: list[dict], upload_id: int | Non
                 continue
             try:
                 result = run_tool(db, team_id, block.name, dict(block.input or {}))
+                if block.name == "list_shots":
+                    evidence_ids.update(shot["id"] for shot in result.get("shots", []))
                 results.append({"type": "tool_result", "tool_use_id": block.id, "content": json.dumps(result)})
             except Exception as exc:  # a broken tool shouldn't sink the whole answer
                 results.append({"type": "tool_result", "tool_use_id": block.id, "is_error": True,
@@ -305,7 +317,8 @@ def answer(db: Session, team_id: int, messages: list[dict], upload_id: int | Non
     if response.stop_reason == "tool_use" or not text:
         return {"answer": "Sorry, that question took too many steps. Try asking it in a simpler way.",
                 "citations": []}
-    cited = citations(db, team_id, text)
+    cited = [citation for citation in citations(db, team_id, text)
+             if citation["event_id"] in evidence_ids][:8]
     known = {c["event_id"] for c in cited}
     # Drop markers for shots that aren't this team's (or don't exist), so the page never shows a dead link.
     text = CITE.sub(lambda m: m.group(0) if int(m.group(1)) in known else "", text)
@@ -313,11 +326,14 @@ def answer(db: Session, team_id: int, messages: list[dict], upload_id: int | Non
 
 
 def citations(db: Session, team_id: int, text: str) -> list[dict]:
-    """Shots cited in the answer that belong to this team, in the order they appear."""
+    """Live, ready shots with usable film times belonging to this team."""
     ids = list(dict.fromkeys(int(i) for i in CITE.findall(text)))
     if not ids:
         return []
     rows = (db.query(ShotEvent).join(GameUpload, GameUpload.id == ShotEvent.upload_id)
-            .filter(ShotEvent.id.in_(ids), GameUpload.team_id == team_id).all())
-    found = {e.id: e for e in rows}
+            .filter(ShotEvent.id.in_(ids), GameUpload.team_id == team_id,
+                    ShotEvent.status != "deleted", ShotEvent.type == shot_events.SHOT).all())
+    found = {event.id: event for event in rows
+             if event.t is not None and math.isfinite(event.t) and event.t >= 0
+             and shot_events.review_status(event.upload) == "ready"}
     return [{"event_id": i, "upload_id": found[i].upload_id, "t": found[i].t} for i in ids if i in found]

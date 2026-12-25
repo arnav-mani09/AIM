@@ -117,10 +117,11 @@ def load_events(db: Session, upload: GameUpload, result: dict) -> int:
     kept exactly as is, since a rerun must never throw away their work; a group with only
     model drafts is replaced. So a rerun adds rebounds and turnovers to a film whose shots were
     reviewed before they existed. Returns how many events were stored."""
+    upload = db.query(GameUpload).filter(GameUpload.id == upload.id).populate_existing().with_for_update().one()
     validated = WorkerEventsPayload.model_validate(result)
     for event in validated.events:
         validate_event_time(upload, event.t)
-    old = db.query(ShotEvent).filter(ShotEvent.upload_id == upload.id).all()
+    old = db.query(ShotEvent).filter(ShotEvent.upload_id == upload.id).populate_existing().all()
     old_shots = [e for e in old if e.type == SHOT]
     old_plays = [e for e in old if e.type != SHOT]
     keep_shots = any(e.status != "draft" for e in old_shots)
@@ -191,7 +192,8 @@ def apply_patch(event: ShotEvent, patch: dict, user_id: int | None) -> ShotEvent
 def swap_teams(db: Session, upload: GameUpload, user_id: int | None) -> None:
     """Flip Valley and Opponent on every event (the colors were guessed wrong). A rebound stays
     offensive or defensive: the shooting team flips with it."""
-    for e in db.query(ShotEvent).filter(ShotEvent.upload_id == upload.id):
+    upload = db.query(GameUpload).filter(GameUpload.id == upload.id).populate_existing().with_for_update().one()
+    for e in db.query(ShotEvent).filter(ShotEvent.upload_id == upload.id).populate_existing():
         e.team = "opponent" if e.team == "valley" else "valley"
         e.updated_by_id = user_id
         if e.status == "draft" and e.type in VISIBLE_TYPES:  # the model's call was wrong, so it's a fix

@@ -42,9 +42,12 @@ function mount() {
   const context = {
     Error, Date, authToken: "synthetic-token", filmTeamId: 3, dataScope: scope,
     activeDataScope: { current: scope }, gameSubmitOwner: { current: null },
+    gameCreateIntent: { current: null }, crypto: require("node:crypto"),
     gamesReadScope: { current: null },
     React: { createElement: (type, props, ...children) => ({ type, props, children }) },
     Link: "Link", formatLocalDateTime: () => "date",
+    GameFilmStats: "GameFilmStats", filmListTeamId: 3, filmListToken: "synthetic-token", filmList: [],
+    libraryScope: scope, filmLoading: false, filmError: null, setFilmRefreshTick() {},
     teams: [],
     newGameForm: { matchup: "Home vs Away", scheduledAt: "2026-12-22T12:00", location: "Gym" },
     fetchGames: (...args) => {
@@ -245,5 +248,26 @@ const existing = { id: 11, matchup: "Existing game" };
     "A list that sees the committed game before its POST response must not duplicate its ID");
   assert.equal(committed.state.GamesList[0].matchup, saved.matchup,
     "The canonical POST response must replace the list snapshot for the saved ID");
-  console.log("Game list races: 16 actual-source regression groups passed");
+  const identities = mount();
+  const payloads = [];
+  identities.context.createGame = async (token, team, payload) => {
+    payloads.push(payload);
+    throw new Error("Ambiguous response");
+  };
+  await identities.save();
+  await identities.save();
+  assert.match(payloads[0].client_request_id, /^[0-9a-f-]{36}$/);
+  assert.equal(payloads[0].client_request_id, payloads[1].client_request_id);
+  identities.context.newGameForm = { ...identities.context.newGameForm, location: "Different gym" };
+  await identities.save();
+  assert.notEqual(payloads[1].client_request_id, payloads[2].client_request_id);
+  identities.context.dataScope = {};
+  identities.context.activeDataScope.current = identities.context.dataScope;
+  await identities.save();
+  assert.notEqual(payloads[2].client_request_id, payloads[3].client_request_id);
+  identities.context.createGame = async (token, team, payload) => { payloads.push(payload); return saved; };
+  await identities.save();
+  await identities.save();
+  assert.notEqual(payloads[4].client_request_id, payloads[5].client_request_id);
+  console.log("Game list races: 16 actual-source regression groups plus UUID retry/edit/scope/success rotation passed");
 })().catch((error) => { console.error(error); process.exitCode = 1; });

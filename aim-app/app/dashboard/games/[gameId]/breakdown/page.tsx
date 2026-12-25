@@ -1,4 +1,5 @@
 "use client";
+import { prepareCorrection, confirmCorrection, abandonCorrection } from "@/lib/correctionIntent";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
@@ -26,6 +27,7 @@ import {
 import { formatLocalDateTime } from "@/lib/dateTime";
 import { CourtDiagram } from "@/components/CourtDiagram";
 import { ShotChart } from "@/components/ShotChart";
+import { LinkedGameFilmStats } from "@/components/GameFilmStats";
 
 type Params = {
   gameId: string;
@@ -69,6 +71,7 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
   const [shotChart, setShotChart] = useState<ShotChartRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const refreshRevision = useRef(0);
@@ -85,6 +88,11 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
   const [formMessage, setFormMessage] = useState("");
   const possessionSaveLock = useRef(false);
   const draftRevision = useRef(0);
+  const correctionVersion = useRef(0);
+  useEffect(() => {
+    correctionVersion.current += 1;
+    return () => { correctionVersion.current += 1; };
+  }, [token, teamId, gameId]);
 
   const [newPlayerName, setNewPlayerName] = useState("");
   const [newPlayerJersey, setNewPlayerJersey] = useState("");
@@ -120,33 +128,33 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
     setToken(stored);
   }, [router, teamId]);
 
-  const loadAll = async (authToken: string, team: number) => {
-    setLoading(true);
-    try {
-      const [gameData, playersData, possessionsData, chartData] = await Promise.all([
-        fetchGame(authToken, team, gameId),
-        fetchPlayers(authToken, team),
-        fetchPossessions(authToken, team, gameId, { shotOnly: true }),
-        fetchShotChart(authToken, team, gameId),
-      ]);
-      setGame(gameData);
-      setPlayers(playersData);
-      setPossessions(possessionsData);
-      setShotChart(chartData);
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load game breakdown");
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
     if (!token || !teamId) return;
-    loadAll(token, Number(teamId));
-    return () => { refreshRevision.current += 1; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token, teamId, gameId]);
+    let active = true;
+    setLoading(true);
+    setError(null);
+    Promise.all([
+      fetchGame(token, Number(teamId), gameId),
+      fetchPlayers(token, Number(teamId)),
+      fetchPossessions(token, Number(teamId), gameId, { shotOnly: true }),
+      fetchShotChart(token, Number(teamId), gameId),
+    ])
+      .then(([gameData, playersData, possessionsData, chartData]) => {
+        if (!active) return;
+        setGame(gameData);
+        setPlayers(playersData);
+        setPossessions(possessionsData);
+        setShotChart(chartData);
+      })
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : "Failed to load game breakdown");
+      })
+      .finally(() => { if (active) setLoading(false); });
+    return () => {
+      active = false;
+      refreshRevision.current += 1;
+    };
+  }, [token, teamId, gameId, loadAttempt]);
 
   const refresh = async () => {
     if (!token || !teamId) return;
@@ -270,6 +278,7 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
       return;
     }
     possessionSaveLock.current = true;
+    const submittedScope = correctionVersion.current;
     const submittedRevision = draftRevision.current;
     setFormStatus("loading");
     setFormMessage("");
@@ -285,12 +294,21 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
       if (editingId) {
         await updatePossession(token, Number(teamId), gameId, editingId, payload);
       } else {
-        await createPossession(token, Number(teamId), gameId, payload);
+        const intent = await prepareCorrection({ token, team: Number(teamId), resource: `game:${gameId}`, operation: "possession" }, payload);
+        if (submittedScope !== correctionVersion.current) return;
+        if (JSON.stringify(intent.payload) !== JSON.stringify(payload)) {
+          throw new Error("An unresolved shot has different saved values. Restore the original draft to retry, or inspect saved shots and explicitly abandon the unresolved addition before saving a new draft.");
+        }
+        await createPossession(token, Number(teamId), gameId, { ...intent.payload, client_request_id: intent.id });
+        if (submittedScope !== correctionVersion.current) return;
+        confirmCorrection(intent);
       }
+      if (submittedScope !== correctionVersion.current) return;
       if (draftRevision.current === submittedRevision) resetForm();
       setFormStatus("idle");
       refresh();
     } catch (err) {
+      if (submittedScope !== correctionVersion.current) return;
       if (draftRevision.current === submittedRevision) {
         setFormStatus("error");
         setFormMessage(err instanceof Error ? err.message : "Failed to save shot");
@@ -298,7 +316,7 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
         setFormStatus("idle");
       }
     } finally {
-      possessionSaveLock.current = false;
+      if (submittedScope === correctionVersion.current) possessionSaveLock.current = false;
     }
   };
 
@@ -336,10 +354,23 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
         ← Back to games
       </Link>
 
+      <section className="section-card space-y-3">
+        <h2 className="text-xl font-semibold text-ink">Manual game possessions</h2>
+        <p className="text-sm text-subtext">This chart shows only manually recorded game possessions. Automatic film shots are reviewed separately below, even when this chart is empty. Manual edits here do not change film review, season or scouting stats.</p>
+        <LinkedGameFilmStats token={token} teamId={Number(teamId)} gameId={gameId} />
+      </section>
+
       {loading ? (
-        <p>Loading game breakdown…</p>
+        <p role="status">Loading game breakdown…</p>
       ) : error ? (
-        <p className="text-red-500">{error}</p>
+        <div role="alert" className="space-y-3 text-red-700">
+          <p>{error}</p>
+          <button type="button" onClick={() => {
+            setLoading(true);
+            setError(null);
+            setLoadAttempt((attempt) => attempt + 1);
+          }} className="btn-secondary">Retry game breakdown</button>
+        </div>
       ) : game ? (
         <>
           {refreshError && (
@@ -381,6 +412,16 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
 
           <section className="section-card">
             <p className="label-text">{editingId ? "Edit shot" : "Log shot"}</p>
+            <p className="text-sm text-subtext">Unconfirmed additions retain their original values across reloads. Draft edits do not silently start a new event.</p>
+            <button disabled={formStatus === "loading"} onClick={async () => {
+              if (!token || !teamId || possessionSaveLock.current || !window.confirm("Warning: this shot may already be saved. Inspect saved shots first. Abandon the unresolved addition and allow a genuinely new event? This can create duplicates.")) return;
+              possessionSaveLock.current = true;
+              try {
+                await abandonCorrection({ token, team: Number(teamId), resource: `game:${gameId}`, operation: "possession" });
+                setFormMessage("Unresolved addition abandoned. The next save starts a new event.");
+              } catch (err) { setFormMessage(err instanceof Error ? err.message : "Could not abandon addition."); }
+              finally { possessionSaveLock.current = false; }
+            }}>Abandon unresolved addition / start new event (duplicate risk)</button>
             <form onSubmit={handleSubmit} className="mt-4 grid gap-4 md:grid-cols-2">
               <div className="flex flex-col gap-2 text-sm">
                 <span>Zone</span>
@@ -553,7 +594,7 @@ function GameBreakdown({ teamId, gameId }: { teamId: string | null; gameId: numb
             <div className="section-card">
               <p className="label-text">Logged shots ({possessions.length})</p>
               {possessions.length === 0 ? (
-                <p className="mt-3 text-sm text-subtext">No shots logged yet.</p>
+                <p className="mt-3 text-sm text-subtext">No manual shots logged yet. For automatic shots, open a linked film’s automatic stats above.</p>
               ) : (
                 <ul className="mt-4 space-y-3 text-sm">
                   {possessions.map((possession) => (

@@ -1,4 +1,5 @@
 from datetime import datetime
+from uuid import UUID
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -16,6 +17,7 @@ def _validate_zone(value: str | None) -> str | None:
 
 
 class PossessionCreate(BaseModel):
+    client_request_id: UUID | None = None
     player_id: int | None = None
     label: str | None = None
     outcome: str | None = None
@@ -60,6 +62,13 @@ class PossessionUpdate(BaseModel):
     review_status: ReviewStatus | None = None
 
     _validate_shot_zone = field_validator("shot_zone")(_validate_zone)
+
+    @field_validator("label")
+    @classmethod
+    def _validate_label(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("label cannot be null")
+        return value
 
 
 class PossessionRead(BaseModel):

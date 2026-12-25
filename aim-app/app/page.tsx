@@ -5,11 +5,10 @@ import { ExampleSection } from "@/components/ExampleSection";
 import { FeaturesSection } from "@/components/FeaturesSection";
 import { HeroSection } from "@/components/HeroSection";
 import { getPlatformData } from "@/lib/platformData";
-import { getGameStats } from "@/lib/statsData";
+import { getMockStats } from "@/lib/statsData";
 
 export default async function Home() {
-  const baseUrl = process.env.NEXT_PUBLIC_BASE_URL;
-  const [platformData, stats] = await Promise.all([getPlatformData(), getGameStats(baseUrl)]);
+  const [platformData, stats] = await Promise.all([getPlatformData(), getMockStats()]);
   const { heroMetrics, overviewItems, featureSummary, featurePanels } = platformData;
 
   const navLinks = [
@@ -71,7 +70,8 @@ export default async function Home() {
           <section id="about" className="section-card">
             <p className="label-text">About</p>
             <h2 className="mt-2 text-2xl font-semibold text-ink">About AIM</h2>
-            <p className="mt-2 italic text-subtext">(Placeholder content. Add program story here.)</p>
+            <p className="mt-2 text-subtext">AIM brings basketball film, draft shooting breakdowns, clips, and team workspaces together for high school coaching staffs.</p>
+            <p className="mt-3 text-sm text-subtext">Film-derived stats can be incomplete or uncertain. Optional review lets your staff correct available events; it is not required to watch film or explore a breakdown. Pilot readiness and independent statistical accuracy are still being validated.</p>
           </section>
         </div>
       </main>
@@ -82,7 +82,7 @@ export default async function Home() {
             <Image src="/aim-logo.png" alt="AIM logo" width={32} height={32} className="h-8 w-8" />
             <div>
               <h4 className="text-base font-semibold text-ink">AIM</h4>
-              <p className="text-sm text-subtext">Hudl-level structure with AI-native workflows.</p>
+              <p className="text-sm text-subtext">Basketball film and draft insights for your coaching staff.</p>
             </div>
           </div>
           <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm text-subtext">

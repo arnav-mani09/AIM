@@ -18,6 +18,14 @@ or form draft. Accepted imports invalidate earlier library reads. Returned ready
 processing, importing, and error states receive appropriate feedback. Terminal
 errors retain the form rather than reporting success or clearing the coach's input.
 
+Import status and its submission lock are now owned by the initiating scope.
+At a team/account scope commit, an unresolved import releases its local loading
+state without waiting for the old response. A late old response cannot release
+the replacement request's lock. This reset does not clear direct-upload locks or
+paused upload sessions. The import's ambiguous intent remains available if the
+coach returns to its original scope. Request headers and bodies have a 30-second
+deadline; timeout never automatically repeats the POST.
+
 ## Offline reproduction
 
 From the repository root:
@@ -31,11 +39,17 @@ rm "$before"
 ```
 
 The original 12-case harness passed 1 case and failed 11 before the fix. The
-expanded harness passes all 15 cases, including ambiguous HTTP 503 responses,
+expanded harness passes all 22 cases, including ambiguous HTTP 503 responses,
 returning to a prior team, and unavailable UUID support. Unsupported browsers
 receive a secure-connection message before the submit lock is acquired. The
 harness extracts and executes the actual TypeScript handler
 with deterministic UUIDs, deferred API responses, and in-memory form/state refs.
+It executes the actual commit-phase scope callback rather than manually resetting
+loading during simulated navigation, including unresolved old requests and
+replacement-lock ownership. Throwing UUID preparation is caught before acquiring
+the lock; an explicit retry remains usable. Stale acknowledgements also retain
+the intent until active-scope reconciliation, including response loss in a
+same-intent replacement request. It does not simulate React's scheduler itself.
 It does not mount React or certify browser, deployment, or live storage behavior.
 
 Related validations: clip playback (13 checks), unknown points (30 checks), legacy

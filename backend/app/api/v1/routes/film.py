@@ -32,8 +32,10 @@ from app.schemas.game_upload import (
     SignPartsRequest,
     UploadedPart,
 )
-from app.schemas.film_segment import FilmSegmentRead, FilmSegmentCreate
+from app.schemas.film_segment import FilmSegmentRead, FilmSegmentCreate, FilmSegmentPublish
+from app.schemas.film_game import FilmGamePatch
 from app.schemas.shot_event import (
+    EventTeamSwap,
     PlayEventCreate,
     PlayEventRead,
     ShotEventCreate,
@@ -46,6 +48,8 @@ from app.services import shot_events
 from app.schemas.clip import ClipRead
 from app.services import storage
 from app.services import film_upload_requests
+from app.services import film_segment_requests
+from app.services import manual_event_requests
 from app.services.film_processing import FilmProcessingService, ORPHANED_PROCESSING_ERROR
 from app.services.clip_stats import link_clip_to_possessions, hydrate_clip_stats
 from app.services.game_matching import find_game_for_upload
@@ -175,6 +179,24 @@ def retry_film_processing(
     return upload
 
 
+@router.patch("/{upload_id}/game", response_model=GameUploadRead)
+def update_film_game(
+    team_id: int,
+    upload_id: int,
+    payload: FilmGamePatch,
+    db: Session = Depends(deps.get_db_session),
+    membership=Depends(deps.require_team_membership),
+):
+    if membership.role not in {"coach", "admin"}:
+        raise HTTPException(403, "Coach or admin role required")
+    upload = _get_upload(db, team_id, upload_id, for_update=True)
+    game = _get_game(db, team_id, payload.game_id) if payload.game_id is not None else None
+    upload.game = game
+    db.commit()
+    db.refresh(upload)
+    return upload
+
+
 @router.get("/capabilities", response_model=FilmIntakeCapabilities)
 def film_intake_capabilities(
     team_id: int,
@@ -244,18 +266,24 @@ def import_film(
             "id": str(payload.client_request_id),
             "sha256": hashlib.sha256(json.dumps(
                 {"kind": "link_import", "source_url": source_url,
-                 **payload.model_dump(mode="json", exclude={"client_request_id", "source_url"})},
+                 **payload.model_dump(mode="json", exclude={"client_request_id", "source_url"} | (
+                     {"game_id"} if payload.game_id is None else set()
+                 ))},
                 sort_keys=True, separators=(",", ":"), ensure_ascii=True,
             ).encode("utf-8")).hexdigest(),
         }
         film_upload_requests.lock_team(db, team_id)
+        if payload.game_id is not None:
+            _get_game(db, team_id, payload.game_id)
         existing = film_upload_requests.replay(db, team_id, current_user.id, request_info)
         if existing is not None:
             if existing.status == "importing" and existing.import_job_id is None:
                 db.commit()
                 launch_import(db, existing, source_url)
             return existing
-    game = find_game_for_upload(db, payload.title, payload.notes, team_id=team_id)
+    game = _get_game(db, team_id, payload.game_id) if payload.game_id is not None else find_game_for_upload(
+        db, payload.title, payload.notes, team_id=team_id,
+    )
     upload = GameUpload(
         team_id=team_id, uploaded_by_id=current_user.id, title=payload.title,
         game_id=game.id if game else None,
@@ -618,6 +646,23 @@ def create_segment(
     current_user=Depends(deps.get_current_user),
     _membership=Depends(deps.require_team_membership),
 ):
+    try:
+        record, replay = film_segment_requests.reserve(
+            db, current_user.id, team_id, upload_id, "create", payload.client_request_id,
+            payload.model_dump(mode="json", exclude={"client_request_id"}),
+        )
+        if replay is not None:
+            upload = _get_upload(db, team_id, upload_id)
+            if not valid_film_range(replay.start_second, replay.end_second, upload.duration_seconds):
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Segment must be within the film duration")
+            return replay
+        return _create_segment(db, team_id, upload_id, payload, current_user, record)
+    except Exception:
+        db.rollback()
+        raise
+
+
+def _create_segment(db, team_id, upload_id, payload, current_user, record):
     upload = _get_upload(db, team_id, upload_id)
     if payload.end_second <= payload.start_second:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="End must be after start")
@@ -631,9 +676,7 @@ def create_segment(
         notes=payload.notes,
         created_by_id=current_user.id,
     )
-    db.add(segment)
-    db.commit()
-    db.refresh(segment)
+    film_segment_requests.persist(db, record, segment, "create")
     return segment
 
 
@@ -645,7 +688,26 @@ def publish_segment_as_clip(
     db: Session = Depends(deps.get_db_session),
     current_user=Depends(deps.get_current_user),
     _membership=Depends(deps.require_team_membership),
+    payload: FilmSegmentPublish | None = None,
 ):
+    try:
+        record, replay = film_segment_requests.reserve(
+            db, current_user.id, team_id, upload_id, "publish",
+            payload.client_request_id if payload is not None else None, {"segment_id": segment_id},
+        )
+        if replay is not None:
+            upload = _get_upload(db, team_id, upload_id)
+            if not valid_film_range(replay.source_start_second, replay.source_end_second, upload.duration_seconds):
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Clip must be within the film duration")
+            hydrate_clip_stats(db, replay)
+            return replay
+        return _publish_segment(db, team_id, upload_id, segment_id, current_user, record)
+    except Exception:
+        db.rollback()
+        raise
+
+
+def _publish_segment(db, team_id, upload_id, segment_id, current_user, record):
     upload = _get_upload(db, team_id, upload_id)
     segment = (
         db.query(FilmSegment)
@@ -668,9 +730,7 @@ def publish_segment_as_clip(
         source_end_second=segment.end_second,
         game_id=upload.game_id,
     )
-    db.add(clip)
-    db.commit()
-    db.refresh(clip)
+    film_segment_requests.persist(db, record, clip, "publish")
     link_clip_to_possessions(db, clip)
     hydrate_clip_stats(db, clip)
     return clip
@@ -755,7 +815,7 @@ def update_shot_event(
 ):
     """Fix a shot, or a rebound or turnover (team, time or status only; switching a rebound's
     team also switches offensive and defensive)."""
-    upload = _get_upload(db, team_id, upload_id)
+    upload = _get_upload(db, team_id, upload_id, for_update=True)
     event = _get_event(db, upload_id, event_id)
     patch = payload.model_dump(exclude_unset=True)
     if "t" in patch:
@@ -779,13 +839,17 @@ def add_shot_event(
     _membership=Depends(deps.require_team_membership),
 ):
     """A shot the model missed, added by the coach."""
-    upload = _get_upload(db, team_id, upload_id)
+    upload = _get_upload(db, team_id, upload_id, for_update=True)
     _check_event_time(upload, payload.t)
+    record, replay = manual_event_requests.reserve(
+        db, current_user.id, team_id, upload_id, "add_film_shot", payload.client_request_id,
+        payload.model_dump(mode="json", exclude={"client_request_id"}),
+    )
+    if replay is not None:
+        return replay
     event = ShotEvent(upload_id=upload_id, type="shot", confidence=1.0, status="fixed", original=None, point_value_source="manual",
-                      updated_by_id=current_user.id, **payload.model_dump())
-    db.add(event)
-    db.commit()
-    db.refresh(event)
+                      updated_by_id=current_user.id, **payload.model_dump(exclude={"client_request_id"}))
+    manual_event_requests.persist(db, record, event)
     return event
 
 
@@ -799,14 +863,18 @@ def add_play_event(
     _membership=Depends(deps.require_team_membership),
 ):
     """A team rebound or turnover the model missed, added by the coach."""
-    upload = _get_upload(db, team_id, upload_id)
+    upload = _get_upload(db, team_id, upload_id, for_update=True)
     _check_event_time(upload, payload.t)
+    record, replay = manual_event_requests.reserve(
+        db, current_user.id, team_id, upload_id, "add_film_play", payload.client_request_id,
+        payload.model_dump(mode="json", exclude={"client_request_id"}),
+    )
+    if replay is not None:
+        return replay
     event = ShotEvent(upload_id=upload_id, type=payload.type, t=payload.t, team=payload.team,
                       shot_type=shot_events.PLAY_SHOT_TYPE, made=False, confidence=1.0, status="fixed",
                       original=None, updated_by_id=current_user.id)
-    db.add(event)
-    db.commit()
-    db.refresh(event)
+    manual_event_requests.persist(db, record, event)
     return event
 
 
@@ -814,12 +882,19 @@ def add_play_event(
 def swap_shot_event_teams(
     team_id: int,
     upload_id: int,
+    payload: EventTeamSwap | None = None,
     db: Session = Depends(deps.get_db_session),
     current_user=Depends(deps.get_current_user),
     _membership=Depends(deps.require_team_membership),
 ):
     """Flip Valley and Opponent on every shot, rebound and turnover, for when the jersey colors were guessed wrong."""
-    upload = _get_upload(db, team_id, upload_id)
+    upload = _get_upload(db, team_id, upload_id, for_update=True)
+    record, replay = manual_event_requests.reserve(
+        db, current_user.id, team_id, upload_id, "swap_event_teams",
+        payload.client_request_id if payload else None, {},
+    )
+    if replay is not None:
+        return _events_response(db, upload)
     shot_events.swap_teams(db, upload, current_user.id)
     db.commit()
     return _events_response(db, upload)

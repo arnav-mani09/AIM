@@ -65,7 +65,7 @@ class FallbackTest(unittest.TestCase):
         messages = []
         with mock.patch.object(cv2, "VideoCapture", return_value=capture), \
                 mock.patch.object(PE.P, "hold_runs", return_value=runs), \
-                mock.patch.object(PE.P, "run_v2", return_value=([], [
+                mock.patch.object(PE.P, "run_v2", return_value=([{"team": "Valley"}], [
                     {"type": "to", "team": "Valley", "t": 40.0}])) as infer:
             got = PE.build_possession(doc, [], INFO, (0, 41), None,
                                       {0: "Valley", 1: "Opponent"}, "synthetic.mp4", log=messages.append)
@@ -120,6 +120,39 @@ class SiteEventsTest(unittest.TestCase):
 
 
 class BoxScoreTest(unittest.TestCase):
+    def test_no_holder_evidence_is_unavailable_not_zero(self):
+        document = fake_game()
+        for frame in document["frames"]:
+            frame[1] = [box for box in frame[1] if box[0] != 0]
+        result = shot_events.build_events(document)
+        self.assertEqual(result["possession"]["holds"], 0)
+        self.assertEqual(result["possession"]["coverage_reason"], "no holder evidence")
+        self.assertEqual(result["events"], [])
+        self.assertEqual(result["play_coverage"],
+                         {"rebounds": "unavailable", "turnovers": "unavailable"})
+        for line in result["box_score"].values():
+            self.assertEqual(line["pts"], 0)
+            self.assertTrue(all(line[key] is None for key in ("oreb", "dreb", "reb", "to")))
+        shot = {"t": 10.0, "kind": "FG", "team": "Valley", "made": True}
+        info = {**INFO, "votes": {"left": 1, "right": 0},
+                "warmup_dropped": 0, "dead_ball_dropped": 0}
+        with mock.patch.object(shot_events.shot_split, "split", return_value=([shot], info)):
+            result = shot_events.build_events(document)
+        self.assertEqual([event["type"] for event in result["events"]], ["shot"])
+        self.assertEqual(result["box_score"]["valley"]["fgm"], 1)
+        self.assertIsNone(result["box_score"]["valley"]["pts"])
+        self.assertIsNone(result["box_score"]["valley"]["reb"])
+
+    def test_holder_runs_without_resolved_timeline_are_unavailable(self):
+        inferred = [{"type": "to", "team": "Valley", "t": 30.0}]
+        with mock.patch.object(PE.P, "run_v2", return_value=([], inferred)):
+            result = PE.build_possession(fake_game(), [], INFO, (0, 59.9), None,
+                                         {0: "Valley", 1: "Opponent"}, log=lambda message: None)
+        self.assertGreater(result["info"]["holds"], 0)
+        self.assertEqual(result["events"], [])
+        self.assertEqual(result["info"]["play_coverage"],
+                         {"rebounds": "unavailable", "turnovers": "unavailable"})
+
     def test_real_track_only_adapter_keeps_successful_empty_shots_and_play_totals(self):
         result = shot_events.build_events(fake_game())
         self.assertEqual(result["three_point"], "not run")

@@ -70,8 +70,8 @@ export function normalizeLine<T extends TeamLine>(line: T, ready = true): T {
 
 function normalizeReview(data: ReviewData): ReviewData {
   return { ...data, events: data.events.map(normalizeShot), box_score: data.box_score ? {
-    valley: normalizeLine(data.box_score.valley, data.status === "ready"),
-    opponent: normalizeLine(data.box_score.opponent, data.status === "ready"),
+    valley: normalizeLine(data.box_score.valley),
+    opponent: normalizeLine(data.box_score.opponent),
   } : null };
 }
 export type EventStatus = "draft" | "confirmed" | "fixed" | "deleted";
@@ -140,9 +140,9 @@ export type ReviewData = {
 };
 
 export type EventPatch = Partial<Pick<ShotEvent, "made" | "team" | "shot_type" | "player_number" | "status" | "t">>;
-export type NewShot = Pick<ShotEvent, "t" | "team" | "shot_type" | "made">;
+export type NewShot = Pick<ShotEvent, "t" | "team" | "shot_type" | "made"> & { client_request_id?: string };
 export type PlayPatch = Partial<Pick<PlayEvent, "team" | "status" | "t">>;
-export type NewPlay = Pick<PlayEvent, "t" | "team" | "type">;
+export type NewPlay = Pick<PlayEvent, "t" | "team" | "type"> & { client_request_id?: string };
 
 const baseUrl = process.env.NEXT_PUBLIC_BASE_URL ?? "http://127.0.0.1:8000";
 const isDev = process.env.NODE_ENV === "development";
@@ -153,6 +153,7 @@ const eventsPath = (teamId: number, uploadId: number) => `/api/v1/teams/${teamId
 class NotAvailable extends Error {}
 
 async function call<T>(path: string, token: string, init?: RequestInit): Promise<T> {
+  if (init?.method && init.method !== "GET") return mutation<T>(path, token, init);
   let response: Response;
   try {
     response = await fetch(`${baseUrl}${path}`, {
@@ -171,25 +172,67 @@ async function call<T>(path: string, token: string, init?: RequestInit): Promise
   return response.json() as Promise<T>;
 }
 
-let usingMock = false;
-let loadedReal = false;
-
-/** True once the screen has fallen back to fake data (development only). */
-export function isUsingMock(): boolean {
-  return usingMock;
+async function mutation<T>(path: string, token: string, init: RequestInit): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const guidance = "The change may have succeeded. Refresh and inspect the latest review before deliberately retrying. Nothing is retried automatically.";
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error(`AIM took too long to respond. ${guidance}`));
+    }, 30_000);
+  });
+  try {
+    return await Promise.race([timeout, (async () => {
+      let response: Response;
+      try {
+        response = await fetch(`${baseUrl}${path}`, {
+          ...init,
+          signal: controller.signal,
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, ...(init.headers ?? {}) },
+        });
+      } catch {
+        throw new Error(`Can't reach AIM right now. ${guidance}`);
+      }
+      if (!response.ok) {
+        const detail = await response.json().catch(() => null);
+        const message = typeof detail?.detail === "string" ? detail.detail : typeof detail?.message === "string" ? detail.message : "AIM couldn't confirm the change.";
+        throw new Error(`${message} ${guidance}`);
+      }
+      try {
+        return await response.json() as T;
+      } catch {
+        throw new Error(`AIM's confirmation couldn't be read. ${guidance}`);
+      }
+    })()]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
-export function forceMock(): void {
-  if (isDev) usingMock = true;
+const mockScopes = new Set<string>();
+const realScopes = new Set<string>();
+const reviewScope = (token: string, teamId: number, uploadId: number) => JSON.stringify([token, teamId, uploadId]);
+
+/** Scoped development mock state. Legacy no-argument calls safely return false. */
+export function isUsingMock(token?: string, teamId?: number, uploadId?: number): boolean {
+  return token !== undefined && teamId !== undefined && uploadId !== undefined
+    && mockScopes.has(reviewScope(token, teamId, uploadId));
 }
 
-async function withMock<T>(real: () => Promise<T>, fake: () => Promise<T>, allowFallback = false): Promise<T> {
-  if (usingMock) return fake();
+export function forceMock(token?: string, teamId?: number, uploadId?: number): void {
+  if (isDev && token !== undefined && teamId !== undefined && uploadId !== undefined) {
+    mockScopes.add(reviewScope(token, teamId, uploadId));
+  }
+}
+
+async function withMock<T>(scope: string, real: () => Promise<T>, fake: () => Promise<T>, allowFallback = false): Promise<T> {
+  if (mockScopes.has(scope)) return fake();
   try {
     return await real();
   } catch (err) {
     if (allowFallback && err instanceof NotAvailable) {
-      usingMock = true;
+      mockScopes.add(scope);
       return fake();
     }
     throw err;
@@ -197,11 +240,12 @@ async function withMock<T>(real: () => Promise<T>, fake: () => Promise<T>, allow
 }
 
 export function fetchReviewEvents(token: string, teamId: number, uploadId: number): Promise<ReviewData> {
-  return withMock(async () => {
+  const scope = reviewScope(token, teamId, uploadId);
+  return withMock(scope, async () => {
     const result = await call<ReviewData>(eventsPath(teamId, uploadId), token);
-    loadedReal = true;
+    realScopes.add(scope);
     return normalizeReview(result);
-  }, mockFetchEvents, !loadedReal);
+  }, mockFetchEvents, !realScopes.has(scope));
 }
 
 export function patchReviewEvent(
@@ -211,7 +255,7 @@ export function patchReviewEvent(
   eventId: number,
   patch: EventPatch,
 ): Promise<ShotEvent> {
-  return withMock(
+  return withMock(reviewScope(token, teamId, uploadId),
     async () => normalizeShot(await call<ShotEvent>(`${eventsPath(teamId, uploadId)}/${eventId}`, token, { method: "PATCH", body: JSON.stringify(patch) })),
     () => mockPatchEvent(eventId, patch),
   );
@@ -225,14 +269,14 @@ export function patchReviewPlay(
   playId: number,
   patch: PlayPatch,
 ): Promise<PlayEvent> {
-  return withMock(
+  return withMock(reviewScope(token, teamId, uploadId),
     () => call<PlayEvent>(`${eventsPath(teamId, uploadId)}/${playId}`, token, { method: "PATCH", body: JSON.stringify(patch) }),
     () => mockPatchEvent(playId, patch) as unknown as Promise<PlayEvent>,
   );
 }
 
 export function addReviewPlay(token: string, teamId: number, uploadId: number, play: NewPlay): Promise<PlayEvent> {
-  return withMock(
+  return withMock(reviewScope(token, teamId, uploadId),
     () =>
       call<PlayEvent>(`/api/v1/teams/${teamId}/film/${uploadId}/plays`, token, {
         method: "POST",
@@ -243,7 +287,7 @@ export function addReviewPlay(token: string, teamId: number, uploadId: number, p
 }
 
 export function addReviewShot(token: string, teamId: number, uploadId: number, shot: NewShot): Promise<ShotEvent> {
-  return withMock(
+  return withMock(reviewScope(token, teamId, uploadId),
     async () => normalizeShot(await call<ShotEvent>(eventsPath(teamId, uploadId), token, { method: "POST", body: JSON.stringify(shot) })),
     () => mockAddShot(shot),
   );
@@ -251,16 +295,19 @@ export function addReviewShot(token: string, teamId: number, uploadId: number, s
 
 /** Find the shots again from the film's tracks. Shots a coach already reviewed are kept. */
 export function rerunReviewEvents(token: string, teamId: number, uploadId: number): Promise<ReviewData> {
-  return withMock(
-    async () => normalizeReview(await call<ReviewData>(`${eventsPath(teamId, uploadId)}/rerun`, token, { method: "POST" })),
+  return withMock(reviewScope(token, teamId, uploadId),
+    async () => normalizeReview(await call<ReviewData>(`${eventsPath(teamId, uploadId)}/rerun`, token, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    })),
     mockFetchEvents,
   );
 }
 
 /** Flip Valley and Opponent on every shot, for when AIM picked the wrong team. */
-export function swapReviewTeams(token: string, teamId: number, uploadId: number): Promise<ReviewData> {
-  return withMock(
-    async () => normalizeReview(await call<ReviewData>(`${eventsPath(teamId, uploadId)}/swap-teams`, token, { method: "POST" })),
+export function swapReviewTeams(token: string, teamId: number, uploadId: number, requestId?: string): Promise<ReviewData> {
+  return withMock(reviewScope(token, teamId, uploadId),
+    async () => normalizeReview(await call<ReviewData>(`${eventsPath(teamId, uploadId)}/swap-teams`, token, { method: "POST", ...(requestId ? { body: JSON.stringify({ client_request_id: requestId }) } : {}) })),
     mockSwapTeams,
   );
 }

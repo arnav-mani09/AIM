@@ -18,3 +18,6 @@ Check what's live: `curl https://aim-8tt1.onrender.com/health` returns the backe
 Backend details: [backend/README.md](backend/README.md). Film upload and processing: [backend/docs/team-workspaces.md](backend/docs/team-workspaces.md).
 
 Pilot release gates and verified-versus-unverified status: [LAUNCH_CHECKLIST.md](LAUNCH_CHECKLIST.md).
+
+Coach acceptance walkthrough and one-command local regressions:
+[COACH_DEMO_RUNBOOK.md](COACH_DEMO_RUNBOOK.md).

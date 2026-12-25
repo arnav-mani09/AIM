@@ -1,11 +1,15 @@
 from datetime import datetime
+import hashlib
+import json
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api import deps
 from app.models.game import Game
+from app.models.game_creation_request import GameCreationRequest
 from app.models.player import Player
 from app.models.possession import Possession
 from app.schemas.game import GameCreate, GameRead
@@ -13,6 +17,7 @@ from app.schemas.possession import PossessionCreate, PossessionRead, PossessionU
 from app.schemas.shot_chart import ShotChart
 from app.services.game_matching import link_uploads_to_game
 from app.services.shot_chart import ShotChartService
+from app.services import manual_event_requests
 
 router = APIRouter(prefix="/teams/{team_id}/games", tags=["games"])
 
@@ -56,7 +61,33 @@ def create_game(
     payload: GameCreate,
     db: Session = Depends(deps.get_db_session),
     _membership=Depends(deps.require_team_membership),
+    current_user=Depends(deps.get_current_user),
 ):
+    record = None
+    if payload.client_request_id is not None:
+        request_id = str(payload.client_request_id)
+        fingerprint = hashlib.sha256(json.dumps(
+            payload.model_dump(mode="json", exclude={"client_request_id"}),
+            sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+        ).encode("utf-8")).hexdigest()
+        record = GameCreationRequest(
+            created_by_id=current_user.id, team_id=team_id,
+            client_request_id=request_id, fingerprint=fingerprint,
+        )
+        db.add(record)
+        try:
+            db.flush()
+        except IntegrityError:
+            db.rollback()
+            existing = db.get(GameCreationRequest, (current_user.id, team_id, request_id))
+            if existing is None:
+                raise
+            if existing.fingerprint != fingerprint:
+                raise HTTPException(409, "client_request_id was already used for a different game")
+            game = db.get(Game, existing.game_id) if existing.game_id is not None else None
+            if game is None:
+                raise HTTPException(409, "This game creation request no longer has a game. Use a new client_request_id.")
+            return _game_read(game, team_id)
     game = Game(
         matchup=payload.matchup,
         scheduled_at=payload.scheduled_at,
@@ -64,7 +95,14 @@ def create_game(
         home_team_id=team_id,
     )
     db.add(game)
-    db.commit()
+    try:
+        if record is not None:
+            db.flush()
+            record.game_id = game.id
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     db.refresh(game)
     link_uploads_to_game(db, game)
     return _game_read(game, team_id)
@@ -136,6 +174,12 @@ def create_possession(
         if not player:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Player is not on this team")
 
+    record, replay = manual_event_requests.reserve(
+        db, current_user.id, team_id, game_id, "create_possession", payload.client_request_id,
+        payload.model_dump(mode="json", exclude={"client_request_id"}),
+    )
+    if replay is not None:
+        return replay
     possession = Possession(
         game_id=game.id,
         player_id=payload.player_id,
@@ -152,9 +196,7 @@ def create_possession(
         review_status="confirmed",
         created_by_id=current_user.id,
     )
-    db.add(possession)
-    db.commit()
-    db.refresh(possession)
+    manual_event_requests.persist(db, record, possession)
     return possession
 
 
@@ -183,6 +225,14 @@ def update_possession(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Possession not found")
 
     data = payload.model_dump(exclude_unset=True)
+    if data.get("shot_made", possession.shot_made) is not None:
+        if data.get("shot_zone", possession.shot_zone) is None and (
+            "shot_zone" in data or "shot_made" in data
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="shot_zone is required when logging a shot attempt",
+            )
     if "player_id" in data:
         player = db.query(Player).filter(Player.id == data["player_id"], Player.team_id == team_id).first()
         if not player:

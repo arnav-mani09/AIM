@@ -22,7 +22,7 @@ function harness(overrides = {}) {
     calls[name].push(args);
     return await (overrides[name] || implementation)(...args);
   };
-  const api = {
+  let api = {
     TeamApiError,
     startFilmUpload: wrap("start", () => ({ upload, part_size: 4, part_count: 2 })),
     fetchGameUpload: wrap("fetch", () => upload),
@@ -64,23 +64,41 @@ function harness(overrides = {}) {
   }
   const exports = {};
   const context = {
-    exports, Error, TypeError, AbortController, XMLHttpRequest: FakeXHR,
+    exports, Error, TypeError, DOMException, AbortController, XMLHttpRequest: FakeXHR,
+    process: { env: {} },
+    fetch: overrides.transport,
     require(name) {
       assert.equal(name, "@/lib/teamApi");
       return api;
     },
     setTimeout(callback, delay) {
+      if (delay === 30000 && overrides.controlTimers) {
+        const id = {};
+        overrides.controlTimers.set(id, callback);
+        return id;
+      }
       if (delay < 120000) return setTimeout(callback, 0);
       return setTimeout(callback, delay).unref();
     },
-    clearTimeout,
+    clearTimeout(id) {
+      if (overrides.controlTimers?.delete(id)) return;
+      clearTimeout(id);
+    },
   };
+  if (overrides.transport) {
+    const apiExports = {};
+    const apiSource = ts.transpileModule(fs.readFileSync(path.join(__dirname, "../lib/teamApi.ts"), "utf8"), {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+    }).outputText;
+    vm.runInNewContext(apiSource, { ...context, exports: apiExports });
+    api = apiExports;
+  }
   vm.runInNewContext(output, context, { filename });
   const file = { name: "synthetic.mp4", type: "video/mp4", size: 8,
     slice(start, end) { return { size: Math.max(0, Math.min(this.size, end) - start) }; } };
   const options = { token: "synthetic-token", teamId: 3, file, title: "Synthetic game",
     clientRequestId: "00000000-0000-4000-8000-000000000001" };
-  return { ...exports, calls, upload, options,
+  return { ...exports, api, calls, upload, options,
     get active() { return active; }, get maximumActive() { return maximumActive; },
     get aborts() { return aborts; } };
 }
@@ -163,14 +181,20 @@ test("already received upload returns current state without PUT or completion", 
   assert.equal(current.calls.complete.length, 0);
 });
 
-test("lost completion response retries completion without reuploading", async () => {
+test("lost completion response preserves session and resume reconciles without POST replay", async () => {
   let attempts = 0;
   const current = harness({ complete: () => {
     if (++attempts === 1) throw new TypeError("Synthetic response loss");
     return { id: 7, status: "processing" };
   } });
-  await current.uploadFilm(current.options);
-  assert.equal(current.calls.complete.length, 2);
+  await assert.rejects(current.uploadFilm(current.options), (error) => {
+    assert.equal(error.session.uploadId, 7);
+    return true;
+  });
+  current.upload.status = "processing";
+  await current.uploadFilm({ ...current.options, resume: { uploadId: 7, partSize: 4, partCount: 2 } });
+  assert.equal(current.calls.complete.length, 1);
+  assert.equal(current.calls.start.length, 1);
   assert.equal(current.calls.put.length, 2);
 });
 
@@ -180,11 +204,11 @@ test("completion validation failure is not retried", async () => {
   assert.equal(current.calls.complete.length, 1);
 });
 
-test("part retries obtain a fresh signed URL", async () => {
+test("part PUT retries do not replay signing POST", async () => {
   const current = harness({ put: (xhr, attempt) => queueMicrotask(() => xhr.finish(attempt === 1 ? 503 : 200)) });
   await current.uploadFilm(current.options);
   assert.equal(current.calls.put.length, 3);
-  assert.equal(current.calls.sign.length, 3);
+  assert.equal(current.calls.sign.length, 2);
 });
 
 test("abort after signing does not issue a late PUT", async () => {
@@ -198,10 +222,10 @@ test("abort after signing does not issue a late PUT", async () => {
   assert.equal(current.calls.complete.length, 0);
 });
 
-test("permanent completion response loss exhausts bounded retries", async () => {
+test("permanent completion response loss is not replayed", async () => {
   const current = harness({ complete: () => { throw new TypeError("Synthetic response loss"); } });
   await assert.rejects(current.uploadFilm(current.options), /Synthetic response loss/);
-  assert.equal(current.calls.complete.length, 4);
+  assert.equal(current.calls.complete.length, 1);
   assert.equal(current.calls.put.length, 2);
 });
 
@@ -236,10 +260,10 @@ test("failed worker waits for sibling signing before returning", async () => {
     () => { settled = true; throw new Error("Unexpected upload success"); },
     (error) => { settled = true; return error; },
   );
-  for (let attempt = 0; attempt < 50 && failedAttempts < 4; attempt += 1) {
+  for (let attempt = 0; attempt < 50 && failedAttempts < 1; attempt += 1) {
     await new Promise((resolve) => setTimeout(resolve, 1));
   }
-  assert.equal(failedAttempts, 4);
+  assert.equal(failedAttempts, 1);
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(settled, false);
   releaseSibling([{ part_number: 2, url: "https://synthetic.invalid/part/2" }]);
@@ -291,4 +315,151 @@ test("ambiguous cancellation retains the session for recovery", async () => {
     assert.equal(error.cancelled, false);
     return true;
   });
+});
+
+const flushControls = async () => { for (let step = 0; step < 30; step += 1) await Promise.resolve(); };
+const never = () => new Promise(() => {});
+
+test("upload HTTP failures retain typed status for arbitrary JSON error bodies", async () => {
+  for (const body of [null, 17, "upstream error", [], {}, { detail: [null, 17, {}, { msg: "Invalid file" }] }, { message: { unexpected: true } }]) {
+    const current = harness({ transport: async () => ({ ok: false, status: 502, json: async () => body }) });
+    for (const invoke of [
+      () => current.api.startFilmUpload("token", 3, {}),
+      () => current.api.abortFilmUpload("token", 3, 7),
+    ]) {
+      await assert.rejects(invoke(), (error) => {
+        assert.equal(error.name, "TeamApiError");
+        assert.equal(error.status, 502);
+        assert.equal(typeof error.message, "string");
+        assert.ok(error.message.length);
+        return true;
+      });
+    }
+  }
+});
+
+test("actual upload APIs bound pending headers and success/error bodies without replay", async () => {
+  for (const phase of ["headers", "body", "error-body"]) {
+    for (const endpoint of ["start", "list", "sign", "complete", "fetch", "abort"]) {
+      const timers = new Map();
+      const requests = [];
+      const current = harness({ controlTimers: timers, transport: (...args) => {
+        requests.push(args);
+        return phase === "headers" ? never() : Promise.resolve({ ok: phase !== "error-body", status: 502, json: never });
+      } });
+      const invoke = (signal) => ({
+        start: () => current.api.startFilmUpload("token", 3, {}, signal),
+        list: () => current.api.listFilmUploadParts("token", 3, 7, signal),
+        sign: () => current.api.signFilmUploadParts("token", 3, 7, [1], signal),
+        complete: () => current.api.completeFilmUpload("token", 3, 7, signal),
+        fetch: () => current.api.fetchGameUpload("token", 3, 7, signal),
+        abort: () => current.api.abortFilmUpload("token", 3, 7, signal),
+      })[endpoint]();
+      if (endpoint === "abort" && phase === "body") continue;
+      const pending = invoke();
+      const rejected = assert.rejects(pending, /took too long/);
+      await flushControls();
+      for (const callback of [...timers.values()]) callback();
+      await rejected;
+      assert.equal(requests.length, 1);
+      assert.equal(requests[0][1].signal.aborted, true);
+      assert.equal(timers.size, 0);
+      const controller = new AbortController();
+      const paused = assert.rejects(invoke(controller.signal), { name: "AbortError" });
+      controller.abort();
+      await paused;
+      assert.equal(timers.size, 0);
+      const before = requests.length;
+      await assert.rejects(invoke(controller.signal), { name: "AbortError" });
+      assert.equal(requests.length, before);
+    }
+  }
+});
+
+test("actual-source pause cancels every pending control phase and resume reconciles ambiguity", async () => {
+  for (const phase of ["headers", "body"]) {
+    for (const stalled of ["uploads", "upload/parts", "upload/sign", "upload/complete", "7"]) {
+      const timers = new Map();
+      const requests = [];
+      let paused = false;
+      const record = { id: 7, status: "uploading", size_bytes: 8 };
+      const session = { uploadId: 7, partSize: 4, partCount: 2 };
+      const current = harness({ controlTimers: timers, transport: async (url, init) => {
+        requests.push({ url, init });
+        if (!paused && url.endsWith(`/${stalled}`)) {
+          return phase === "headers" ? never() : { ok: true, json: never };
+        }
+        let data = record;
+        if (url.endsWith("/uploads")) data = { upload: record, part_size: 4, part_count: 2 };
+        if (url.endsWith("/parts")) data = [];
+        if (url.endsWith("/sign")) data = [{ part_number: 1, url: "https://synthetic.invalid/part" }];
+        return { ok: true, json: async () => data };
+      } });
+      const controller = new AbortController();
+      let savedSession = stalled === "7" ? session : null;
+      const pending = current.uploadFilm({ ...current.options, resume: savedSession, signal: controller.signal,
+        onSession: (value) => { savedSession = value; } });
+      const rejected = assert.rejects(pending, (error) => {
+        assert.match(error.message, /Upload paused/);
+        assert.equal(error.session?.uploadId ?? null, savedSession?.uploadId ?? null);
+        return true;
+      });
+      for (let step = 0; step < 10 && !requests.some(({ url }) => url.endsWith(`/${stalled}`)); step += 1) {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      assert.ok(requests.some(({ url }) => url.endsWith(`/${stalled}`)), `${phase}: ${stalled}`);
+      paused = true;
+      controller.abort();
+      await rejected;
+      assert.equal(timers.size, 0);
+      record.status = "processing";
+      const before = requests.length;
+      const result = await current.uploadFilm({ ...current.options, resume: savedSession });
+      assert.equal(result.status, "processing");
+      const resumed = requests.slice(before);
+      assert.equal(resumed.length, 1);
+      if (!savedSession) {
+        assert.equal(JSON.parse(resumed[0].init.body).client_request_id, current.options.clientRequestId);
+      } else {
+        assert.notEqual(resumed[0].init.method, "POST");
+      }
+    }
+  }
+});
+
+test("actual-source creation timeout keeps the original request identity for explicit resume", async () => {
+  const timers = new Map();
+  const requests = [];
+  let recovered = false;
+  const current = harness({ controlTimers: timers, transport: async (url, init) => {
+    requests.push({ url, init });
+    if (!recovered) return { ok: true, json: never };
+    return { ok: true, json: async () => ({ upload: { id: 7, status: "processing", size_bytes: 8 }, part_size: 4, part_count: 2 }) };
+  } });
+  const rejected = assert.rejects(current.uploadFilm(current.options), (error) => {
+    assert.match(error.message, /took too long/);
+    assert.equal(error.session, null);
+    assert.equal(error.cancelled, false);
+    return true;
+  });
+  await flushControls();
+  for (const callback of [...timers.values()]) callback();
+  await rejected;
+  assert.equal(requests.length, 1);
+  recovered = true;
+  assert.equal((await current.uploadFilm(current.options)).id, 7);
+  assert.equal(requests.length, 2);
+  assert.equal(JSON.parse(requests[0].init.body).client_request_id, JSON.parse(requests[1].init.body).client_request_id);
+});
+
+test("actual control wrapper preserves tombstones, missing uploads, and empty DELETE success", async () => {
+  let response;
+  const current = harness({ controlTimers: new Map(), transport: async () => response });
+  response = { ok: false, status: 409, json: async () => ({ detail: "This film upload request was cancelled or deleted. Start a new upload to send this film again." }) };
+  await assert.rejects(current.uploadFilm(current.options), (error) => error.cancelled === true);
+  response = { ok: false, status: 404, json: async () => ({ detail: "Upload not found" }) };
+  assert.equal((await current.cancelFilmUpload({ ...current.options, resume: { uploadId: 7, partSize: 4, partCount: 2 } })).status, "cancelled");
+  await current.api.abortFilmUpload("token", 3, 7);
+  response = { ok: true, status: 204, json: () => { throw new Error("Must not read an empty DELETE body"); } };
+  await current.api.abortFilmUpload("token", 3, 7);
 });

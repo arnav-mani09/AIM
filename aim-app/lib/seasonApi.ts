@@ -3,6 +3,7 @@
 
 import type { ShotEvent, TeamLine, TeamSide } from "./reviewApi";
 import { normalizeLine, normalizeShot } from "./reviewApi";
+import { coachRequest } from "./coachRequest";
 
 export type PlayCoverageState = "complete" | "partial" | "unavailable";
 export type PlayCategory = "rebounds" | "turnovers";
@@ -41,19 +42,9 @@ export type SeasonSummary = {
 const baseUrl = process.env.NEXT_PUBLIC_BASE_URL ?? "http://127.0.0.1:8000";
 
 export async function fetchSeason(token: string, teamId: number): Promise<SeasonSummary> {
-  let response: Response;
-  try {
-    response = await fetch(`${baseUrl}/api/v1/teams/${teamId}/season`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-  } catch {
-    throw new Error("Can't reach AIM right now. Check your connection and try again.");
-  }
-  if (!response.ok) {
-    const detail = await response.json().catch(() => ({}));
-    throw new Error(detail.detail ?? "Couldn't load the season. Please try again.");
-  }
-  const data = await response.json() as SeasonSummary;
+  const data = await coachRequest<SeasonSummary>(`${baseUrl}/api/v1/teams/${teamId}/season`, {
+    headers: { Authorization: `Bearer ${token}` },
+  }, "Couldn't load the season. Please try again.");
   return {
     ...data,
     shots: data.shots.map(normalizeShot) as SeasonShot[],

@@ -28,7 +28,7 @@ class PossessionColorIntegrityTest(unittest.TestCase):
     def build_stubbed(self, runs, reader, video="synthetic.mp4"):
         with mock.patch.object(PE.P, "hold_runs", return_value=runs), \
                 mock.patch.object(PE.P, "read_holder_colors", side_effect=reader) as read, \
-                mock.patch.object(PE.P, "run_v2", return_value=([], RAW_EVENTS)) as rules:
+                mock.patch.object(PE.P, "run_v2", return_value=([{"team": "Valley"}], RAW_EVENTS)) as rules:
             result = PE.build_possession({}, [], INFO, (0, 2), None, NAMES,
                                          video, log=lambda message: None)
         return result, rules.call_args.args[-1], read
@@ -38,6 +38,11 @@ class PossessionColorIntegrityTest(unittest.TestCase):
         self.assertTrue(result["info"]["film_error"])
         for run in runs:
             self.assertFalse(COLOR_FIELDS.intersection(run))
+        if not runs:
+            self.assertEqual(result["events"], [])
+            self.assertEqual(result["info"]["play_coverage"],
+                             {"rebounds": "unavailable", "turnovers": "unavailable"})
+            return
         self.assertEqual([event["confidence"] for event in result["events"]],
                          [0.42, 0.35, 0.28])
         self.assertEqual([event["parts"]["event"] for event in result["events"]],
@@ -63,7 +68,7 @@ class PossessionColorIntegrityTest(unittest.TestCase):
                                             (False, None) if failure == "frame" else (True, image)]
                 with mock.patch.object(cv2, "VideoCapture", return_value=capture), \
                         mock.patch.object(PE.P, "hold_runs", return_value=runs), \
-                        mock.patch.object(PE.P, "run_v2", return_value=([], RAW_EVENTS)) as rules:
+                        mock.patch.object(PE.P, "run_v2", return_value=([{"team": "Valley"}], RAW_EVENTS)) as rules:
                     result = PE.build_possession(doc, [], INFO, (0, 2), None, NAMES,
                                                  "synthetic.mp4", log=lambda message: None)
                 self.assert_fallback(result, rules.call_args.args[-1])
@@ -80,7 +85,7 @@ class PossessionColorIntegrityTest(unittest.TestCase):
         capture.read.return_value = True, np.full((20, 20, 3), 180, dtype=np.uint8)
         with mock.patch.object(cv2, "VideoCapture", return_value=capture), \
                 mock.patch.object(PE.P, "hold_runs", return_value=runs), \
-                mock.patch.object(PE.P, "run_v2", return_value=([], RAW_EVENTS)) as rules:
+                mock.patch.object(PE.P, "run_v2", return_value=([{"team": "Valley"}], RAW_EVENTS)) as rules:
             result = PE.build_possession(doc, [], INFO, (0, 2), None, NAMES,
                                          "synthetic.mp4", log=lambda message: None)
         self.assert_fallback(result, rules.call_args.args[-1])

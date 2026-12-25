@@ -25,7 +25,14 @@ and membership of that team. Request:
 ```
 
 Only `title` and `source_url` are required. No game/box score is required or
-created. Success is **202** with the existing `GameUploadRead` object, initially
+created. Optional `game_id` must be a positive integer identifying a game with
+this team as home or away; missing and foreign games both return **404** without
+disclosing another team's game. An explicit selection overrides title matching.
+Without a selection, only an unambiguous same-team title/notes match is linked.
+Selection is persisted on the upload through import and processing, and is part
+of keyed retry identity: changing it with the same `client_request_id` returns
+**409**. Omitted/null selection retains legacy retry fingerprints.
+Success is **202** with the existing `GameUploadRead` object, initially
 `status: "importing"` and `processing_error: null`. Poll the existing GET film
 list or GET film/{id}; statuses advance through `importing` → `processing` →
 `ready`, or `error` with a safe `processing_error`. There is no byte-level import

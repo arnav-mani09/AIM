@@ -139,6 +139,31 @@ class TeamInvitesTest(unittest.TestCase):
         with self.Session() as db:
             self.assertEqual(db.get(TeamInvite, invite_id).uses, 1)
 
+    def test_retry_after_single_use_acceptance_returns_existing_membership(self):
+        invite_id = self.invite(max_uses=1)
+        first = self.join("ABC_DEF")
+        retry = self.join("ABC_DEF")
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(retry.status_code, 201)
+        self.assertEqual(first.json()["id"], retry.json()["id"])
+        self.assertEqual(self.join("ABC_DEF", user=2).status_code, 400)
+        with self.Session() as db:
+            self.assertEqual(db.get(TeamInvite, invite_id).uses, 1)
+
+    def test_expiration_after_acceptance_preserves_retry_but_not_new_access(self):
+        invite_id = self.invite()
+        first = self.join("ABC_DEF")
+        self.assertEqual(first.status_code, 201)
+        with self.Session() as db:
+            db.get(TeamInvite, invite_id).expires_at = datetime.utcnow() - timedelta(hours=1)
+            db.commit()
+        retry = self.join("ABC_DEF")
+        self.assertEqual(retry.status_code, 201)
+        self.assertEqual(first.json()["id"], retry.json()["id"])
+        self.assertEqual(self.join("ABC_DEF", user=2).status_code, 400)
+        with self.Session() as db:
+            self.assertEqual(db.get(TeamInvite, invite_id).uses, 1)
+
     def race(self, first_code, second_code, *, same_user=False):
         first_checked, second_reached = threading.Event(), threading.Event()
 

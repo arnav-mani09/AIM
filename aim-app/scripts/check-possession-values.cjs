@@ -3,6 +3,13 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const ts = require("typescript");
+const waitFor = async predicate => {
+  const deadline = Date.now() + 5000;
+  while (!predicate()) {
+    assert.ok(Date.now() < deadline, "Timed out waiting for persisted intent preparation");
+    await new Promise(resolve => setImmediate(resolve));
+  }
+};
 
 const filename = path.resolve(__dirname, "../app/dashboard/games/[gameId]/breakdown/page.tsx");
 const sourcePath = process.argv[2] ? path.resolve(process.argv[2]) : filename;
@@ -17,7 +24,10 @@ const react = {
     const instance = owner;
     const index = instance.cursor++;
     if (!(index in instance.slots)) instance.slots[index] = typeof initial === "function" ? initial() : initial;
-    return [instance.slots[index], (value) => { instance.slots[index] = typeof value === "function" ? value(instance.slots[index]) : value; }];
+    return [instance.slots[index], (value) => {
+      instance.writes = (instance.writes || 0) + 1;
+      instance.slots[index] = typeof value === "function" ? value(instance.slots[index]) : value;
+    }];
   },
   useRef(initial) { return react.useState(() => ({ current: initial }))[0]; },
   useEffect(effect, deps) {
@@ -60,14 +70,14 @@ async function mount(records, role = "coach", createPlayer = async () => ({ id: 
   const api = {
     fetchTeams: async () => [5, 6].map((id) => ({ team: { id }, role })),
     canManageRoster: (membership) => ["coach", "admin"].includes(membership?.role),
-    fetchGame: async (token, team, game) => ({ id: game, matchup: "Test game", scheduled_at: "2026-12-10T12:00:00Z",
+    fetchGame: async (token, team, game) => options.readGame ? options.readGame(token, team, game) : ({ id: game, matchup: "Test game", scheduled_at: "2026-12-10T12:00:00Z",
       primary_upload_id: Object.hasOwn(options, "primaryUploadId") ? options.primaryUploadId : 21 }),
     fetchFilmPlaybackUrl: async (...args) => {
       playbackCalls.push(args);
       return options.readPlayback ? options.readPlayback(playbackCalls.length) : { url: "mock-film-url" };
     },
     createPlayer,
-    fetchPlayers: async () => [{ id: 9, name: "Shooter", jersey_number: "9" }, { id: 10, name: "Other", jersey_number: "10" }],
+    fetchPlayers: async () => options.readPlayers ? options.readPlayers() : [{ id: 9, name: "Shooter", jersey_number: "9" }, { id: 10, name: "Other", jersey_number: "10" }],
     fetchPossessions: async (token, team, game) => {
       reads.push({ team, game });
       return options.readPossessions ? options.readPossessions(reads.length, team, game) : scopeRecords(team, game);
@@ -86,10 +96,12 @@ async function mount(records, role = "coach", createPlayer = async () => ({ id: 
   };
   const probeModule = { exports: {} };
   vm.runInNewContext(output, {
+    crypto: require("node:crypto").webcrypto,
     module: probeModule, exports: probeModule.exports,
     Error,
     window: { localStorage: { getItem: () => "test-token" } },
     require(specifier) {
+      if (specifier === "@/lib/correctionIntent") return require("./correction-intent-vm.cjs")();
       if (specifier === "react") return react;
       if (specifier === "react/jsx-runtime") return { jsx: element, jsxs: element, Fragment: "fragment" };
       if (specifier === "next/navigation") return {
@@ -102,6 +114,7 @@ async function mount(records, role = "coach", createPlayer = async () => ({ id: 
       if (specifier === "@/lib/dateTime") return { formatLocalDateTime: () => "Test date" };
       if (specifier === "@/components/CourtDiagram") return { CourtDiagram: court };
       if (specifier === "@/components/ShotChart") return { ShotChart: "chart" };
+      if (specifier === "@/components/GameFilmStats") return { LinkedGameFilmStats: "linked-film-stats" };
       throw new Error(`Unexpected import: ${specifier}`);
     },
     fetch() { throw new Error("Network forbidden"); },
@@ -127,6 +140,10 @@ async function mount(records, role = "coach", createPlayer = async () => ({ id: 
   };
   return {
     calls, reads, playbackCalls, render,
+    trackWrites() {
+      const tracked = instance;
+      return () => tracked.writes || 0;
+    },
     async navigate(teamId, gameId) {
       route = { teamId, gameId };
       for (let turn = 0; turn < 5; turn += 1) { render(); await settle(); }
@@ -162,6 +179,100 @@ async function main() {
     }
     catch (error) { failed += 1; console.error(`FAIL ${name}: ${error.message}`); }
     finally { clearTimeout(timer); }
+  }
+  await check("empty manual chart preserves automatic film navigation and manual logging", async () => {
+    const editor = await mount([]);
+    const tree = editor.render();
+    const navigation = nodes(tree, (node) => node.type === "linked-film-stats")[0];
+    assert.equal(navigation.props.gameId, 7);
+    assert.equal(navigation.props.teamId, 5);
+    assert.equal(navigation.props.token, "test-token");
+    assert.match(text(tree), /No manual shots logged yet/);
+    assert.ok(editor.submitHandler());
+    assert.equal(editor.calls.length, 0);
+  });
+  for (const state of ["loading", "error"]) {
+    await check(`automatic navigation remains mounted during manual ${state}`, async () => {
+      const pending = deferred();
+      const editor = await mount([], "coach", undefined, {
+        readChart: () => state === "loading" ? pending.promise : Promise.reject(new Error("Manual chart unavailable")),
+      });
+      const tree = editor.render();
+      assert.equal(nodes(tree, (node) => node.type === "linked-film-stats").length, 1);
+      assert.match(text(tree), state === "loading" ? /Loading game breakdown/ : /Manual chart unavailable/);
+      assert.equal(editor.calls.length, 0);
+      pending.resolve(null);
+      await settle();
+    });
+  }
+  await check("initial breakdown failure offers read-only retry and recovers all data", async () => {
+    let attempts = 0;
+    const recovery = deferred();
+    const editor = await mount([{ ...base }], "coach", undefined, {
+      readGame: (token, team, game) => {
+        assert.equal(token, "test-token");
+        assert.equal(team, 5);
+        assert.equal(game, 7);
+        attempts += 1;
+        return attempts === 1 ? Promise.reject(new Error("Temporary game failure")) : recovery.promise;
+      },
+    });
+    assert.match(text(editor.render()), /Temporary game failure/);
+    assert.ok(nodes(editor.render(), (node) => node.props.role === "alert").length);
+    editor.click("Retry game breakdown");
+    assert.match(text(editor.render()), /Loading game breakdown/);
+    assert.doesNotMatch(text(editor.render()), /Temporary game failure/);
+    assert.ok(nodes(editor.render(), (node) => node.props.role === "status").length);
+    await settle();
+    assert.equal(attempts, 2);
+    assert.equal(editor.reads.length, 2);
+    assert.equal(editor.calls.length, 0, "Recovery must not replay writes");
+    recovery.resolve({ id: 7, matchup: "Recovered game", primary_upload_id: null });
+    await settle();
+    assert.match(text(editor.render()), /Recovered game/);
+    editor.edit();
+    assert.ok(editor.submitHandler(), "Recovered shots and form must be usable");
+  });
+  for (const dependency of ["readPlayers", "readPossessions", "readChart"]) {
+    await check(`${dependency} failures remain recoverable across repeated retries`, async () => {
+      let attempts = 0;
+      const editor = await mount([{ ...base }], "coach", undefined, {
+        [dependency]: () => {
+          attempts += 1;
+          if (attempts < 3) throw new Error("Temporary dependency failure");
+          return dependency === "readChart" ? null : dependency === "readPlayers"
+            ? [{ id: 9, name: "Shooter", jersey_number: "9" }] : [{ ...base }];
+        },
+      });
+      for (let retry = 0; retry < 2; retry += 1) {
+        assert.match(text(editor.render()), /Temporary dependency failure/);
+        editor.click("Retry game breakdown");
+        editor.render();
+        await settle();
+      }
+      assert.equal(attempts, 3);
+      assert.match(text(editor.render()), /Test game/);
+      assert.doesNotMatch(text(editor.render()), /Temporary dependency failure/);
+      editor.edit();
+      assert.equal(editor.calls.length, 0);
+    });
+  }
+  for (const outcome of ["success", "failure"]) {
+    await check(`abandoned initial load ignores late ${outcome}`, async () => {
+      const initial = deferred();
+      const editor = await mount([{ ...base }], "coach", undefined, {
+        readGame: (token, team, game) => team === 5 ? initial.promise : { id: game, matchup: "Current team", primary_upload_id: null },
+      });
+      const writes = editor.trackWrites();
+      await editor.navigate("6", 8);
+      const before = writes();
+      if (outcome === "success") initial.resolve({ id: 7, matchup: "Abandoned game" });
+      else initial.reject(new Error("Abandoned failure"));
+      await settle();
+      assert.equal(writes(), before, "Unmounted scope must receive no state updates");
+      assert.match(text(editor.render()), /Current team/);
+      assert.doesNotMatch(text(editor.render()), /Abandoned/);
+    });
   }
   await check("linked film loading is distinct from missing film", async () => {
     const playback = deferred();
@@ -264,6 +375,7 @@ async function main() {
       const submit = editor.submitHandler();
       const first = submit({ preventDefault() {} });
       const duplicate = submit({ preventDefault() {} });
+      await waitFor(() => editor.calls.length === 1);
       const attempts = editor.calls.length;
       save.resolve();
       await Promise.all([first, duplicate]);
@@ -353,12 +465,14 @@ async function main() {
       else { editor.zone("paint"); editor.player("9"); }
       editor.notes("Retry me"); editor.click("3 pt");
       const pending = editor.submit();
+      await waitFor(() => editor.calls.length === 1);
       save.reject(new Error("Save rejected")); await pending;
       assert.match(text(editor.render()), /Save rejected/);
       assert.equal(editor.notesValue(), "Retry me");
       await editor.submit();
       assert.equal(editor.calls.length, 2);
       assert.deepEqual(editor.calls[1], editor.calls[0]);
+      if (method === "POST") assert.match(editor.calls[0].payload.client_request_id, /^[0-9a-f-]{36}$/);
       assert.equal(editor.notesValue(), "");
       assert.doesNotMatch(text(editor.render()), /Save rejected/);
     });
@@ -369,6 +483,7 @@ async function main() {
       else { editor.zone("paint"); editor.player("9"); }
       const pending = editor.submit();
       editor.notes("Newer draft");
+      await waitFor(() => editor.calls.length === 1);
       save.reject(new Error("Stale failure")); await pending;
       assert.equal(editor.notesValue(), "Newer draft");
       assert.doesNotMatch(text(editor.render()), /Stale failure/);
@@ -433,7 +548,7 @@ async function main() {
         assert.equal(editor.notesValue(), "New scope unsaved");
         assert.equal(editor.button("Saving…").props.disabled, true);
         assert.doesNotMatch(text(editor.render()), /Other scope failed/);
-        assert.deepEqual(editor.reads.slice(readsBefore), outcome === "success" ? [{ team: 5, game: 7 }] : []);
+        assert.deepEqual(editor.reads.slice(readsBefore), [], "Abandoned scopes must not refresh after a late save");
         newSave.resolve(); await newPending;
         assert.equal(editor.notesValue(), "New scope unsaved");
         await editor.submit();

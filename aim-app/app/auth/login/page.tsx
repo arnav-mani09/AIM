@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
+import { authRequest } from "../../../lib/authRequest";
 
 const baseUrl = process.env.NEXT_PUBLIC_BASE_URL ?? "http://127.0.0.1:8000";
 
@@ -42,17 +43,12 @@ export default function LoginPage() {
       const params = new URLSearchParams();
       params.append("username", email);
       params.append("password", password);
-      const response = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      const data = await authRequest<{ access_token?: unknown }>(`${baseUrl}/api/v1/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: params.toString(),
         signal: controller.signal,
-      });
-      if (!response.ok) {
-        const data = await response.json().catch(() => null);
-        throw new Error(typeof data?.detail === "string" ? data.detail : "Unable to sign in. Please try again.");
-      }
-      const data = await response.json();
+      }, "Unable to sign in. Please try again.");
       if (!mounted.current || pending.current !== controller || controller.signal.aborted) return;
       if (typeof data?.access_token !== "string" || !data.access_token.trim()) {
         throw new Error("Login did not return an access token");

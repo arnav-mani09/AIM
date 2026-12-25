@@ -50,8 +50,8 @@ async function mount(mode) {
     },
   };
   const subject = { exports: {} };
-  vm.runInNewContext(output, {
-    module: subject, exports: subject.exports, Error, AbortController, URLSearchParams,
+  const globals = {
+    module: subject, exports: subject.exports, Error, DOMException, AbortController, URLSearchParams,
     process: { env: {} }, window: { localStorage: { setItem: (key, value) => writes.push({ key, value }) } },
     setTimeout(callback) { timers.set(++timerId, callback); return timerId; },
     clearTimeout(id) { timers.delete(id); },
@@ -63,6 +63,7 @@ async function mount(mode) {
       return promise;
     },
     require(specifier) {
+      if (specifier.endsWith("/lib/authRequest")) return auth;
       if (specifier === "react") return react;
       if (specifier === "react/jsx-runtime") return { jsx: element, jsxs: element };
       if (specifier === "next/navigation") return { useRouter: () => router };
@@ -70,7 +71,9 @@ async function mount(mode) {
       if (specifier === "next/link") return { default: "a" };
       throw new Error(`Unexpected import ${specifier}`);
     },
-  }, { filename });
+  };
+  const auth = require("./auth-vm.cjs")(globals);
+  vm.runInNewContext(output, globals, { filename });
   const render = () => {
     cursor = 0;
     const tree = subject.exports.default();
@@ -78,7 +81,7 @@ async function mount(mode) {
     return tree;
   };
   const flush = async () => {
-    for (let turn = 0; turn < 10; turn += 1) { render(); await Promise.resolve(); }
+    for (let turn = 0; turn < 30; turn += 1) { render(); await Promise.resolve(); }
     return render();
   };
   const submit = () => nodes(render(), (node) => node.type === "form")[0].props.onSubmit({ preventDefault() {} });
@@ -112,6 +115,35 @@ async function main() {
     finally { harness.close(); }
   };
   for (const mode of ["login", "register"]) {
+    for (const phase of ["headers", "success body", "error body"]) {
+      await check(mode, `stalled ${phase} unlocks only deliberate retry and ignores late success`, async (harness) => {
+        void harness.submit();
+        let finishBody;
+        if (phase !== "headers") {
+          harness.requests[0].resolve({ ok: phase === "success body", json: () => new Promise((resolve) => { finishBody = resolve; }) });
+          await harness.flush();
+        }
+        assert.equal(harness.timers.size, 1);
+        harness.runTimers();
+        await harness.flush();
+        assert.match(text(harness.render()), /took too long.*may have completed/);
+        assert.equal(harness.requests.length, 1);
+        assert.equal(harness.requests[0].options.signal.aborted, true);
+        assert.equal(harness.timers.size, 0);
+        assert.ok(nodes(harness.render(), (node) => node.type === "input").every((field) => !field.props.disabled));
+        void harness.submit(); void harness.submit();
+        assert.equal(harness.requests.length, 2);
+        if (finishBody) finishBody({ access_token: "late-token" });
+        else await harness.settle(0);
+        await harness.flush();
+        assert.equal(harness.writes.length, 0);
+        assert.equal(harness.routes.length, 0);
+        await harness.settle(1);
+        assert.equal(harness.timers.size, 1);
+        harness.runTimers();
+        assert.deepEqual(harness.routes, [mode === "login" ? "/dashboard" : "/auth/login"]);
+      });
+    }
     await check(mode, "same-turn duplicate submission sends one request", async (harness) => {
       void harness.submit(); void harness.submit();
       assert.equal(harness.requests.length, 1);

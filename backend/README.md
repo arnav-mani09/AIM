@@ -19,4 +19,18 @@ Authorized direct-download film import is disabled by default. See
 
 ## Deploying
 
-Render deploys this folder (Root Directory `backend`) automatically when a push to `main` changes something under `backend/`; changes elsewhere in the repo don't trigger a backend deploy. Render runs the build command only, so apply new migrations yourself first: `PYTHONPATH=. .venv/bin/alembic upgrade head` (local and Render share the Supabase database). Check what's live with `curl https://aim-8tt1.onrender.com/health`, which returns the deployed commit.
+Render deploys this folder (Root Directory `backend`) when a push to `main`
+changes something under `backend/`; changes elsewhere do not trigger the backend
+workflow. Migrations are not automatically applied by that workflow.
+
+Before applying migrations, independently confirm the intended database target,
+review the migration rollout and drain incompatible writers. A local `.env` or
+Supabase hostname does not establish that it is the running backend's production
+database. Do not run `alembic upgrade head` against an unidentified target.
+
+After an authorized rollout, verify the intended deployed commit on `/health`
+and the scoped film-database compatibility response on `/ready`. Liveness alone
+does not establish readiness. See [release preflight](docs/release-preflight.md),
+the root [launch checklist](../LAUNCH_CHECKLIST.md), and the
+[coach demo runbook](../COACH_DEMO_RUNBOOK.md) for the separate storage, worker,
+full-game playback and accuracy gates.

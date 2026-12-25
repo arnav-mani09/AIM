@@ -65,7 +65,7 @@ async function startSession(options: FilmUploadOptions) {
       client_request_id: options.clientRequestId ?? null,
       valley_jersey: options.valleyJersey ?? null,
       opponent_jersey: options.opponentJersey ?? null,
-    });
+    }, options.signal);
   } catch (error) {
     if (options.clientRequestId && error instanceof TeamApiError && error.status === 409 &&
         error.message === "This film upload request was cancelled or deleted. Start a new upload to send this film again.") {
@@ -159,7 +159,7 @@ export async function uploadFilm(options: FilmUploadOptions): Promise<GameUpload
       throw new Error("Upload session does not match this file.");
     }
     {
-      const upload = startedUpload ?? await fetchGameUpload(token, teamId, active.uploadId);
+      const upload = startedUpload ?? await fetchGameUpload(token, teamId, active.uploadId, signal);
       throwIfAborted(signal);
       if (upload.size_bytes != null && upload.size_bytes !== file.size) {
         throw new Error("Upload session does not match this file.");
@@ -170,18 +170,16 @@ export async function uploadFilm(options: FilmUploadOptions): Promise<GameUpload
       }
       if (upload.status !== "uploading") throw new Error("This upload cannot be resumed.");
     }
-    const complete = () => withRetries(signal, () => completeFilmUpload(token, teamId, active.uploadId), (error) =>
-      error instanceof TypeError || (error instanceof TeamApiError && (error.status >= 500 || [408, 429].includes(error.status)))
-    );
+    const complete = () => completeFilmUpload(token, teamId, active.uploadId, signal);
     const loaded = new Map<number, number>();
     const confirmed = new Set<number>();
     let done;
     try {
-      done = await listFilmUploadParts(token, teamId, active.uploadId);
+      done = await listFilmUploadParts(token, teamId, active.uploadId, signal);
     } catch (error) {
       throwIfAborted(signal);
       if (!(error instanceof TeamApiError) || error.status !== 409) throw error;
-      const upload = await fetchGameUpload(token, teamId, active.uploadId);
+      const upload = await fetchGameUpload(token, teamId, active.uploadId, signal);
       throwIfAborted(signal);
       if (upload.size_bytes != null && upload.size_bytes !== file.size) {
         throw new Error("Upload session does not match this file.");
@@ -232,9 +230,8 @@ export async function uploadFilm(options: FilmUploadOptions): Promise<GameUpload
       for (let n = remaining.shift(); n !== undefined && !stop.signal.aborted; n = remaining.shift()) {
         const partNumber = n;
         const body = file.slice((partNumber - 1) * active.partSize, partNumber * active.partSize);
+        const [signed] = await signFilmUploadParts(token, teamId, active.uploadId, [partNumber], stop.signal);
         await withRetries(stop.signal, async () => {
-          // Sign right before sending so a slow connection never uses an expired link.
-          const [signed] = await signFilmUploadParts(token, teamId, active.uploadId, [partNumber]);
           await putPart(signed.url, body, stop.signal, (bytes) => {
             loaded.set(partNumber, bytes);
             reportProgress();

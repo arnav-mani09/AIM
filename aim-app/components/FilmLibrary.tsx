@@ -2,7 +2,8 @@
 
 import { useRef, useState } from "react";
 import Link from "next/link";
-import { GameUploadRecord } from "@/lib/teamApi";
+import { GameRecord, GameUploadRecord } from "@/lib/teamApi";
+import GameSelector, { selectedGameId } from "@/components/GameSelector";
 import { formatLocalDateTime } from "@/lib/dateTime";
 import { filmStatusLabel } from "@/lib/filmIntake";
 
@@ -13,13 +14,15 @@ type Props = {
   error: string | null;
   onDelete: (uploadId: number) => Promise<void>;
   onRefresh: () => void;
+  games?: GameRecord[];
+  onAssociate?: (uploadId: number, gameId: number | null) => Promise<void>;
 };
 
 export default function FilmLibrary(props: Props) {
   return <TeamFilmLibrary key={props.teamId} {...props} />;
 }
 
-function TeamFilmLibrary({ films, teamId, loading, error, onDelete, onRefresh }: Props) {
+function TeamFilmLibrary({ films, teamId, loading, error, onDelete, onRefresh, games = [], onAssociate }: Props) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const pendingDeletes = useRef(new Set<number>());
@@ -60,7 +63,7 @@ function TeamFilmLibrary({ films, teamId, loading, error, onDelete, onRefresh }:
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 id="film-library-heading" className="text-xl font-semibold tracking-tight text-ink">Your film library</h2>
-          <p className="mt-1 text-sm text-subtext">Open a game to watch, explore its stats, or create clips.</p>
+          <p className="mt-1 text-sm text-subtext">Open film to watch or create clips. Automatic stats & plays includes AIM-detected shots and coach corrections for that film; manual game possessions is a separate chart. Video status does not indicate analysis readiness.</p>
         </div>
         <button type="button" onClick={onRefresh} disabled={loading || teamId === ""} className="rounded-xl border border-stroke px-3 py-2 text-sm font-medium text-ink disabled:opacity-50">Refresh library</button>
       </div>
@@ -111,10 +114,11 @@ function TeamFilmLibrary({ films, teamId, loading, error, onDelete, onRefresh }:
                 </div>
                 {film.notes && <p className="mt-3 line-clamp-2 break-words text-sm text-subtext">{film.notes}</p>}
                 {film.processing_error && <p className="mt-3 break-words text-sm text-red-700">{film.processing_error}</p>}
+                {onAssociate && !film.game_id && <FilmGameAssociation games={games} onSave={(gameId) => onAssociate(film.id, gameId)} />}
                 <div className="mt-auto flex flex-wrap items-center gap-3 border-t border-stroke pt-3 text-sm" style={{ marginTop: "1rem" }}>
                   <Link href={`/dashboard/film/${film.id}?team=${teamId}`} className="font-semibold text-accent hover:underline">{film.status === "ready" ? "Open game" : "View status"}<span aria-hidden="true"> →</span></Link>
-                  {film.status === "ready" && <Link href={`/dashboard/film/${film.id}/review?team=${teamId}`} className="text-subtext hover:text-ink">Stats & plays</Link>}
-                  {film.game_id && <Link href={`/dashboard/games/${film.game_id}/breakdown?team=${teamId}`} className="text-subtext hover:text-ink">Shot breakdown</Link>}
+                  <Link href={`/dashboard/film/${film.id}/review?team=${teamId}`} className="text-subtext hover:text-ink">Automatic stats & plays</Link>
+                  {film.game_id && <Link href={`/dashboard/games/${film.game_id}/breakdown?team=${teamId}`} className="text-subtext hover:text-ink">Manual game possessions</Link>}
                   <button type="button" disabled={removing.has(film.id)} aria-label={`Remove ${film.title}`} aria-busy={removing.has(film.id)} aria-describedby={deleteErrors[film.id] ? `film-delete-error-${teamId}-${film.id}` : undefined} onClick={() => removeFilm(film.id)} className="ml-auto text-xs text-subtext hover:text-red-700 disabled:opacity-50">{removing.has(film.id) ? "Removing…" : "Remove"}</button>
                 </div>
                 {deleteErrors[film.id] && <p id={`film-delete-error-${teamId}-${film.id}`} role="alert" className="mt-3 break-words text-sm text-red-700">{deleteErrors[film.id]}</p>}
@@ -125,4 +129,26 @@ function TeamFilmLibrary({ films, teamId, loading, error, onDelete, onRefresh }:
       </div>
     </section>
   );
+}
+
+function FilmGameAssociation({ games, onSave }: { games: GameRecord[]; onSave: (gameId: number) => Promise<void> }) {
+  const [value, setValue] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
+  const pending = useRef(false);
+  const gameId = selectedGameId(value, games);
+  async function save() {
+    if (pending.current || gameId === null) return;
+    pending.current = true;
+    setSaving(true);
+    setMessage("");
+    try { await onSave(gameId); }
+    catch (error) { setMessage(error instanceof Error ? error.message : "Unable to associate film. Refresh before retrying."); }
+    finally { pending.current = false; setSaving(false); }
+  }
+  return <div className="mt-3 space-y-2">
+    <GameSelector games={games} value={value} onChange={setValue} disabled={saving} />
+    <button type="button" onClick={save} disabled={saving || gameId === null} className="text-sm text-accent disabled:opacity-50">{saving ? "Saving association…" : "Link existing film to game"}</button>
+    {message && <p role="alert" className="text-sm text-red-700">{message}</p>}
+  </div>;
 }

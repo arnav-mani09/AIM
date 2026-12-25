@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { FeaturePanel, FeatureSummary } from "@/lib/mockData";
 
 interface FeaturesSectionProps {
@@ -12,10 +13,10 @@ export function FeaturesSection({ summary, panels }: FeaturesSectionProps) {
         <div className="max-w-xl">
           <p className="label-text">Platform features</p>
           <h2 className="mt-2 text-3xl font-semibold text-ink">
-            Every module is tuned for coaches, analysts, and players.
+            A film workflow built around your coaching staff.
           </h2>
           <p className="mt-3 text-subtext">
-            Live stats sync, film distribution, and the AIM assistant keep your staff aligned.
+            Upload film, explore available shooting data, and keep your team in one workspace. Draft outputs show uncertainty where evidence is missing.
           </p>
         </div>
         <ul className="flex flex-col gap-2 text-sm text-subtext">
@@ -27,12 +28,12 @@ export function FeaturesSection({ summary, panels }: FeaturesSectionProps) {
           ))}
         </ul>
         <div className="flex flex-wrap gap-3">
-          <button className="rounded-2xl bg-accent px-5 py-3 font-semibold text-white shadow-soft transition-transform hover:-translate-y-0.5 hover:bg-accentDark">
-            Schedule walkthrough
-          </button>
-          <button className="rounded-2xl border border-stroke bg-white px-5 py-3 font-semibold text-ink transition-colors hover:bg-tint">
-            Download spec sheet
-          </button>
+          <Link href="/auth/register" className="rounded-2xl bg-accent px-5 py-3 font-semibold text-white shadow-soft transition-transform hover:-translate-y-0.5 hover:bg-accentDark">
+            Create your account
+          </Link>
+          <a href="#about" className="rounded-2xl border border-stroke bg-white px-5 py-3 font-semibold text-ink transition-colors hover:bg-tint">
+            About the pilot
+          </a>
         </div>
       </div>
       <div className="grid gap-5 sm:grid-cols-2">

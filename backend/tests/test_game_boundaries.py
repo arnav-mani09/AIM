@@ -128,6 +128,51 @@ class GameBoundariesTest(unittest.TestCase):
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(response.json()["shot_value"], value)
 
+    def test_patch_rejects_null_label_without_changing_record(self):
+        possession = self.possession(self.player.id)
+        response = self.client.patch(
+            f"{self.base}/{self.game.id}/possessions/{possession.id}",
+            json={"label": None, "outcome": "Must not persist"},
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+        self.db.refresh(possession)
+        self.assertEqual(possession.label, "Original")
+        self.assertIsNone(possession.outcome)
+
+    def test_patch_cannot_hide_shot_by_clearing_zone(self):
+        possession = self.possession(self.player.id)
+        possession.shot_made = True
+        possession.shot_zone = "paint"
+        possession.shot_value = 2
+        self.db.commit()
+        url = f"{self.base}/{self.game.id}/possessions/{possession.id}"
+        response = self.client.patch(url, json={"shot_zone": None, "label": "Changed"})
+        self.assertEqual(response.status_code, 422, response.text)
+        self.db.refresh(possession)
+        self.assertEqual((possession.shot_zone, possession.label), ("paint", "Original"))
+        response = self.client.patch(url, json={"shot_made": None, "shot_zone": None})
+        self.assertEqual(response.status_code, 200, response.text)
+
+    def test_patch_converting_non_shot_requires_zone_but_allows_atomic_correction(self):
+        possession = self.possession(self.player.id)
+        url = f"{self.base}/{self.game.id}/possessions/{possession.id}"
+        response = self.client.patch(url, json={"shot_made": True})
+        self.assertEqual(response.status_code, 422, response.text)
+        self.db.refresh(possession)
+        self.assertIsNone(possession.shot_made)
+        response = self.client.patch(url, json={"shot_made": True, "shot_zone": "paint", "shot_value": 2})
+        self.assertEqual(response.status_code, 200, response.text)
+
+    def test_note_only_patch_preserves_legacy_shot_without_zone(self):
+        possession = self.possession(self.player.id)
+        possession.shot_made = True
+        self.db.commit()
+        response = self.client.patch(
+            f"{self.base}/{self.game.id}/possessions/{possession.id}", json={"label": "Reviewed"},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIsNone(response.json()["shot_zone"])
+
     def test_delete_cannot_remove_opponents_or_unassigned_stat(self):
         foreign = self.possession(self.foreign.id)
         unassigned = self.possession(None)

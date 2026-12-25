@@ -13,10 +13,11 @@ export function ExampleSection({ stats }: ExampleSectionProps) {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <p className="label-text">Example: {stats.matchup}</p>
-          <h2 className="mt-2 text-3xl font-semibold text-ink">Sample dashboard</h2>
+          <h2 className="mt-2 text-3xl font-semibold text-ink">Illustrative sample</h2>
         </div>
-        <span className="pill">sample data</span>
+        <span className="pill">Fictional data</span>
       </div>
+      <p className="mt-3 max-w-3xl text-sm text-subtext">This layout uses fictional numbers, not validated film results or accuracy evidence. Offensive rating and possession split are illustrative concepts, not supported pilot statistics. Available draft stats and coverage appear inside your team workspace.</p>
       <div className="mt-8 grid gap-4 md:grid-cols-2">
         <article className="rounded-2xl border border-stroke bg-white p-5 shadow-soft">
           <p className="label-text">Possession split</p>

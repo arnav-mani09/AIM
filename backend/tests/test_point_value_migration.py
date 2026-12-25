@@ -46,7 +46,7 @@ class PointValueMigrationTest(unittest.TestCase):
     def test_single_head_and_postgresql_ddl_without_connections(self):
         config = Config()
         config.set_main_option("script_location", str(self.root / "alembic"))
-        self.assertEqual(ScriptDirectory.from_config(config).get_heads(), ["0018"])
+        self.assertEqual(ScriptDirectory.from_config(config).get_heads(), ["0022"])
         self.assertEqual(self.migration.down_revision, "0017")
         output = io.StringIO()
         operations = Operations(MigrationContext.configure(dialect_name="postgresql", opts={

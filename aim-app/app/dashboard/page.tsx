@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 
@@ -23,6 +23,8 @@ import {
   TeamMembership,
   TeamApiError,
   importGameFilm,
+  associateGameFilm,
+  fetchGameUpload,
 } from "@/lib/teamApi";
 import { formatLocalDateTime } from "@/lib/dateTime";
 import { FilmUploadError, FilmUploadSession, cancelFilmUpload, uploadFilm } from "@/lib/filmUpload";
@@ -30,6 +32,8 @@ import ChatPanel from "@/components/ChatPanel";
 import { SeasonView } from "@/components/SeasonView";
 import { ScoutingView } from "@/components/ScoutingView";
 import FilmLibrary from "@/components/FilmLibrary";
+import GameSelector, { selectedGameId } from "@/components/GameSelector";
+import { GameFilmStats } from "@/components/GameFilmStats";
 import RosterPanel from "@/components/RosterPanel";
 import { validateFilmFile, validateFilmLink } from "@/lib/filmIntake";
 import { useFilmCapabilities } from "@/lib/useFilmCapabilities";
@@ -112,6 +116,9 @@ function Dashboard() {
   const [filmRefreshTick, setFilmRefreshTick] = useState(0);
   const filmRequestVersion = useRef(0);
   const filmSubmitLock = useRef(false);
+  const filmImportOwner = useRef<typeof dataScope | null>(null);
+  const clipDeleteOwners = useRef(new Map<number, typeof dataScope>());
+  const filmDeleteOwners = useRef(new Map<number, typeof dataScope>());
   const filmImportIntents = useRef(new Map<string, { payload: string; requestId: string }>());
   const [filmProgress, setFilmProgress] = useState<{ uploaded: number; total: number } | null>(null);
   // Kept after a failed or paused upload so Resume only sends the missing parts.
@@ -120,6 +127,7 @@ function Dashboard() {
     title: string;
     notes: string | null;
     teamId: number;
+    gameId?: number | null;
     valleyJersey: string | null;
     opponentJersey: string | null;
     clientRequestId: string;
@@ -135,8 +143,35 @@ function Dashboard() {
   const [newGameError, setNewGameError] = useState<string | null>(null);
   const [newGameStatus, setNewGameStatus] = useState<"idle" | "loading">("idle");
   const gameSubmitOwner = useRef<typeof dataScope | null>(null);
+  const gameCreateIntent = useRef<{ scope: typeof dataScope; draft: typeof newGameForm; requestId: string } | null>(null);
+  const [filmGameSelection, setFilmGameSelection] = useState<{ scope: typeof dataScope; value: string } | null>(null);
+  const filmGames = gamesScope === dataScope ? gamesList : [];
+  const filmGameValue = filmGameSelection?.scope === dataScope ? filmGameSelection.value : "";
+  useLayoutEffect(() => {
+    if (gameCreateIntent.current?.scope !== dataScope || gameCreateIntent.current?.draft !== newGameForm) gameCreateIntent.current = null;
+  }, [dataScope, newGameForm]);
+  useLayoutEffect(() => { setFilmGameSelection(null); }, [dataScope]);
   const teamActionsActive = useRef(false);
-  const createTeamPending = useRef(false);
+  const createTeamScope = useMemo(() => ({ token: authToken }), [authToken]);
+  const createTeamPending = useRef<typeof createTeamScope | null>(null);
+  const createTeamDraft = useMemo(() => ({
+    name: createForm.name,
+    level: createForm.level || undefined,
+    season_label: createForm.season || undefined,
+  }), [createForm.name, createForm.level, createForm.season]);
+  const latestCreateTeam = useRef({ scope: createTeamScope, draft: createTeamDraft });
+  const createTeamIntent = useRef<{
+    scope: typeof createTeamScope;
+    draft: typeof createTeamDraft;
+    requestId: string;
+  } | null>(null);
+  useLayoutEffect(() => {
+    if (latestCreateTeam.current.scope !== createTeamScope) setCreateStatus("idle");
+    latestCreateTeam.current = { scope: createTeamScope, draft: createTeamDraft };
+    if (createTeamIntent.current?.scope !== createTeamScope || createTeamIntent.current?.draft !== createTeamDraft) {
+      createTeamIntent.current = null;
+    }
+  }, [createTeamScope, createTeamDraft]);
   const joinTeamPending = useRef(false);
   const invitePending = useRef(false);
 
@@ -145,8 +180,14 @@ function Dashboard() {
     return () => { teamActionsActive.current = false; };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     activeDataScope.current = dataScope;
+    if (filmImportOwner.current && filmImportOwner.current !== dataScope) {
+      filmImportOwner.current = null;
+      filmSubmitLock.current = false;
+      setFilmStatus("idle");
+      setFilmFeedback("");
+    }
     return () => { activeDataScope.current = null; };
   }, [dataScope]);
 
@@ -285,11 +326,17 @@ function Dashboard() {
     setNewGameStatus("loading");
     setNewGameError(null);
     try {
+      if (!gameCreateIntent.current || gameCreateIntent.current.scope !== dataScope || gameCreateIntent.current.draft !== submittedForm) {
+        gameCreateIntent.current = { scope: dataScope, draft: submittedForm, requestId: crypto.randomUUID() };
+      }
+      const intent = gameCreateIntent.current;
       const game = await createGame(authToken, filmTeamId, {
+        client_request_id: intent.requestId,
         matchup: newGameForm.matchup,
         scheduled_at: new Date(newGameForm.scheduledAt).toISOString(),
         location: newGameForm.location || undefined,
       });
+      if (gameCreateIntent.current === intent) gameCreateIntent.current = null;
       if (activeDataScope.current !== dataScope) return;
       setGamesList((prev) => [game, ...prev.filter((existing) => existing.id !== game.id)]);
       setNewGameForm((current) => current === submittedForm
@@ -331,6 +378,7 @@ function Dashboard() {
       const upload = await uploadFilm({
         token: authToken,
         teamId: job.teamId,
+        gameId: job.gameId,
         file: job.file,
         title: job.title,
         notes: job.notes,
@@ -378,6 +426,7 @@ function Dashboard() {
 
   const handleFilmUpload = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (activeDataScope.current !== dataScope) return;
     if (!authToken || filmTeamId === "") {
       setFilmStatus("error");
       setFilmFeedback(teams.length === 0 ? "Create a team in the Teams tab first." : "Select a team.");
@@ -410,27 +459,30 @@ function Dashboard() {
         setFilmFeedback("Use a secure connection in a current browser to import film safely.");
         return;
       }
-      filmSubmitLock.current = true;
-      setFilmStatus("loading");
-      setFilmFeedback("");
       const submitScope = dataScope;
       const scopeKey = JSON.stringify([authToken, filmTeamId]);
-      const importPayload = {
-        title, source_url: sourceUrl,
-        notes: String(formData.get("notes") ?? "").trim() || null,
-        valley_jersey: String(formData.get("valley_jersey") ?? "").trim() || null,
-        opponent_jersey: String(formData.get("opponent_jersey") ?? "").trim() || null,
-      };
-      const payloadKey = JSON.stringify(importPayload);
-      const previousIntent = filmImportIntents.current.get(scopeKey);
-      const requestId = previousIntent?.payload === payloadKey ? previousIntent.requestId : crypto.randomUUID();
-      filmImportIntents.current.set(scopeKey, { payload: payloadKey, requestId });
+      let requestId: string | null = null;
       try {
+        const importPayload = {
+          title, source_url: sourceUrl,
+          game_id: selectedGameId(filmGameValue, filmGames),
+          notes: String(formData.get("notes") ?? "").trim() || null,
+          valley_jersey: String(formData.get("valley_jersey") ?? "").trim() || null,
+          opponent_jersey: String(formData.get("opponent_jersey") ?? "").trim() || null,
+        };
+        const payloadKey = JSON.stringify(importPayload);
+        const previousIntent = filmImportIntents.current.get(scopeKey);
+        requestId = previousIntent?.payload === payloadKey ? previousIntent.requestId : crypto.randomUUID();
+        filmImportIntents.current.set(scopeKey, { payload: payloadKey, requestId });
+        filmSubmitLock.current = true;
+        filmImportOwner.current = submitScope;
+        setFilmStatus("loading");
+        setFilmFeedback("");
         const upload = await importGameFilm(authToken, filmTeamId, {
           ...importPayload, client_request_id: requestId,
         });
-        if (filmImportIntents.current.get(scopeKey)?.requestId === requestId) filmImportIntents.current.delete(scopeKey);
         if (activeDataScope.current !== submitScope) return;
+        if (filmImportIntents.current.get(scopeKey)?.requestId === requestId) filmImportIntents.current.delete(scopeKey);
         filmRequestVersion.current += 1;
         setFilmList((prev) => [upload, ...(filmListTeamId === filmTeamId ? prev : []).filter((item) => item.id !== upload.id)]);
         setFilmListTeamId(filmTeamId);
@@ -446,14 +498,17 @@ function Dashboard() {
               : "Import queued. You can leave this page; AIM will transfer the video and prepare it in the background.");
         if (upload.status !== "error" && formElement.isConnected) formElement.reset();
       } catch (error) {
+        if (activeDataScope.current !== submitScope) return;
         if (error instanceof TeamApiError && error.status === 409
             && filmImportIntents.current.get(scopeKey)?.requestId === requestId) filmImportIntents.current.delete(scopeKey);
-        if (activeDataScope.current !== submitScope) return;
         setFilmStatus("error");
         setFilmRefreshTick((value) => value + 1);
         setFilmFeedback(error instanceof Error && !(error instanceof TypeError) ? error.message : "Could not confirm the import. Retry the unchanged form to check the same request safely.");
       } finally {
-        filmSubmitLock.current = false;
+        if (filmImportOwner.current === submitScope) {
+          filmImportOwner.current = null;
+          filmSubmitLock.current = false;
+        }
       }
       return;
     }
@@ -482,6 +537,7 @@ function Dashboard() {
       title,
       notes: (formData.get("notes") as string | null) || null,
       teamId: filmTeamId,
+      gameId: selectedGameId(filmGameValue, filmGames),
       valleyJersey: (formData.get("valley_jersey") as string | null) || null,
       opponentJersey: (formData.get("opponent_jersey") as string | null) || null,
       clientRequestId,
@@ -550,13 +606,13 @@ function Dashboard() {
       router.push("/auth/login");
       return;
     }
-    if (!teamActionsActive.current || joinTeamPending.current) return;
+    if (!teamActionsActive.current || window.localStorage.getItem("aim_access_token") !== authToken || joinTeamPending.current) return;
     joinTeamPending.current = true;
     setJoinStatus("loading");
     setTeamMessage("");
     try {
       const membership = await joinTeam(authToken, teamCode);
-      if (!teamActionsActive.current) return;
+      if (!teamActionsActive.current || window.localStorage.getItem("aim_access_token") !== authToken) return;
       setTeams((prev) => {
         const exists = prev.find((item) => item.id === membership.id);
         if (exists) {
@@ -569,9 +625,10 @@ function Dashboard() {
       setJoinStatus("success");
       setTeamsRefreshRevision((value) => value + 1);
     } catch (error) {
-      if (!teamActionsActive.current) return;
+      if (!teamActionsActive.current || window.localStorage.getItem("aim_access_token") !== authToken) return;
       setTeamMessage(error instanceof Error ? error.message : "Unable to join team");
       setJoinStatus("error");
+      setTeamsRefreshRevision((value) => value + 1);
     } finally {
       joinTeamPending.current = false;
     }
@@ -583,26 +640,34 @@ function Dashboard() {
       router.push("/auth/login");
       return;
     }
-    if (!teamActionsActive.current || createTeamPending.current) return;
-    createTeamPending.current = true;
+    if (!teamActionsActive.current || window.localStorage.getItem("aim_access_token") !== authToken || createTeamPending.current === createTeamScope) return;
+    createTeamPending.current = createTeamScope;
     setCreateStatus("loading");
     setTeamsError(null);
     try {
+      if (!createTeamIntent.current || createTeamIntent.current.scope !== createTeamScope || createTeamIntent.current.draft !== createTeamDraft) {
+        createTeamIntent.current = { scope: createTeamScope, draft: createTeamDraft, requestId: crypto.randomUUID() };
+      }
+      const intent = createTeamIntent.current;
       const membership = await createTeam(authToken, {
-        name: createForm.name,
-        level: createForm.level || undefined,
-        season_label: createForm.season || undefined,
+        ...createTeamDraft,
+        client_request_id: intent.requestId,
       });
-      if (!teamActionsActive.current) return;
+      if (!teamActionsActive.current || window.localStorage.getItem("aim_access_token") !== authToken || latestCreateTeam.current.scope !== createTeamScope) return;
+      if (createTeamIntent.current === intent) createTeamIntent.current = null;
       setTeams((prev) => [membership, ...prev.filter((item) => item.id !== membership.id)]);
-      setCreateForm({ name: "", level: "", season: "" });
+      if (latestCreateTeam.current.draft === createTeamDraft) {
+        setCreateForm((current) => current.name === createForm.name && current.level === createForm.level && current.season === createForm.season
+          ? { name: "", level: "", season: "" } : current);
+      }
       setTeamsRefreshRevision((value) => value + 1);
     } catch (error) {
-      if (!teamActionsActive.current) return;
+      if (!teamActionsActive.current || window.localStorage.getItem("aim_access_token") !== authToken || latestCreateTeam.current.scope !== createTeamScope) return;
       setTeamsError(error instanceof Error ? error.message : "Unable to create team");
+      setTeamsRefreshRevision((value) => value + 1);
     } finally {
-      createTeamPending.current = false;
-      if (teamActionsActive.current) setCreateStatus("idle");
+      if (createTeamPending.current === createTeamScope) createTeamPending.current = null;
+      if (teamActionsActive.current && window.localStorage.getItem("aim_access_token") === authToken && latestCreateTeam.current.scope === createTeamScope) setCreateStatus("idle");
     }
   };
 
@@ -611,7 +676,7 @@ function Dashboard() {
     if (!authToken || inviteTeamId === "") {
       return;
     }
-    if (!teamActionsActive.current || invitePending.current) return;
+    if (!teamActionsActive.current || window.localStorage.getItem("aim_access_token") !== authToken || invitePending.current) return;
     invitePending.current = true;
     setInviteStatus("loading");
     setInviteMessage("");
@@ -624,46 +689,109 @@ function Dashboard() {
         expires_in_hours: expires ? Number(expires) : undefined,
         max_uses: maxUsesRaw ? Number(maxUsesRaw) : undefined,
       });
-      if (!teamActionsActive.current) return;
+      if (!teamActionsActive.current || window.localStorage.getItem("aim_access_token") !== authToken) return;
       setInviteResult(invite);
     } catch (error) {
-      if (!teamActionsActive.current) return;
+      if (!teamActionsActive.current || window.localStorage.getItem("aim_access_token") !== authToken) return;
       setInviteResult(null);
       setInviteMessage(error instanceof Error ? error.message : "Failed to create invite");
     } finally {
       invitePending.current = false;
-      if (teamActionsActive.current) setInviteStatus("idle");
+      if (teamActionsActive.current && window.localStorage.getItem("aim_access_token") === authToken) setInviteStatus("idle");
     }
+  };
+
+  const handleAssociateFilm = async (uploadId: number, gameId: number | null) => {
+    if (!authToken || filmTeamId === "" || activeDataScope.current !== dataScope) return;
+    if (gameId !== null && !filmGames.some((game) => game.id === gameId)) throw new Error("Select a game from this team.");
+    const scope = dataScope;
+    let upload: GameUploadRecord;
+    try {
+      upload = await associateGameFilm(authToken, filmTeamId, uploadId, gameId);
+    } catch (error) {
+      if (activeDataScope.current !== scope) return;
+      try {
+        upload = await fetchGameUpload(authToken, filmTeamId, uploadId);
+      } catch {
+        throw new Error("Association could not be confirmed. Refresh the library before retrying.");
+      }
+      if (activeDataScope.current !== scope) return;
+      filmRequestVersion.current += 1;
+      setFilmList((prev) => prev.map((film) => film.id === uploadId ? upload : film));
+      setFilmRefreshTick((value) => value + 1);
+      if ((upload.game_id ?? null) !== gameId) throw error;
+      return;
+    }
+    if (activeDataScope.current !== scope) return;
+    filmRequestVersion.current += 1;
+    setFilmList((prev) => prev.map((film) => film.id === uploadId ? upload : film));
+    setFilmRefreshTick((value) => value + 1);
   };
 
   const handleDeleteUpload = async (uploadId: number) => {
     if (!authToken || filmTeamId === "" || activeDataScope.current !== dataScope) return;
+    const scope = dataScope;
+    if (filmDeleteOwners.current.get(uploadId) === scope) return;
     if (!window.confirm("Remove this film from the library?")) {
       return;
     }
+    filmDeleteOwners.current.set(uploadId, scope);
     try {
-      await deleteGameFilm(authToken, filmTeamId, uploadId);
-      if (activeDataScope.current !== dataScope) return;
+      try {
+        await deleteGameFilm(authToken, filmTeamId, uploadId);
+      } catch (error) {
+        if (activeDataScope.current !== scope) return;
+        let absent = false;
+        try {
+          await fetchGameUpload(authToken, filmTeamId, uploadId);
+        } catch (readError) {
+          if (activeDataScope.current !== scope) return;
+          if (readError instanceof TeamApiError && readError.status === 404) absent = true;
+          else throw new Error("Film deletion could not be confirmed. Refresh the library before retrying.");
+        }
+        if (activeDataScope.current !== scope) return;
+        if (!absent) throw error;
+      }
+      if (activeDataScope.current !== scope) return;
       filmRequestVersion.current += 1;
       setFilmList((prev) => prev.filter((upload) => upload.id !== uploadId));
       setFilmRefreshTick((value) => value + 1);
     } catch (error) {
-      if (activeDataScope.current !== dataScope) return;
+      if (activeDataScope.current !== scope) return;
       throw error instanceof Error ? error : new Error("Failed to delete film");
+    } finally {
+      if (filmDeleteOwners.current.get(uploadId) === scope) filmDeleteOwners.current.delete(uploadId);
     }
   };
 
   const handleDeleteClip = async (clipId: number) => {
     if (!authToken || filmTeamId === "" || activeDataScope.current !== dataScope) return;
+    const scope = dataScope;
+    if (clipDeleteOwners.current.get(clipId) === scope) return;
+    clipDeleteOwners.current.set(clipId, scope);
     try {
-      await deleteClip(authToken, filmTeamId, clipId);
-      if (activeDataScope.current !== dataScope) return;
+      try {
+        await deleteClip(authToken, filmTeamId, clipId);
+      } catch (error) {
+        if (activeDataScope.current !== scope) return;
+        let remaining: ClipRecord[];
+        try {
+          remaining = await fetchTeamClips(authToken, filmTeamId);
+        } catch {
+          throw new Error("Clip deletion could not be confirmed. Refresh the library before retrying.");
+        }
+        if (activeDataScope.current !== scope) return;
+        if (remaining.some((clip) => clip.id === clipId)) throw error;
+      }
+      if (activeDataScope.current !== scope) return;
       filmRequestVersion.current += 1;
       setClipList((prev) => prev.filter((clip) => clip.id !== clipId));
       setFilmRefreshTick((value) => value + 1);
     } catch (error) {
-      if (activeDataScope.current !== dataScope) return;
+      if (activeDataScope.current !== scope) return;
       alert(error instanceof Error ? error.message : "Failed to delete clip");
+    } finally {
+      if (clipDeleteOwners.current.get(clipId) === scope) clipDeleteOwners.current.delete(clipId);
     }
   };
 
@@ -746,6 +874,8 @@ function Dashboard() {
                   required
                 />
               </label>
+              <GameSelector games={filmGames} value={filmGameValue} onChange={(value) => setFilmGameSelection({ scope: dataScope, value })} disabled={filmStatus === "loading" || pendingFilm !== null || gamesLoading} />
+              {gamesError && <p role="status" className="text-sm text-subtext">Games unavailable. Upload without an explicit game, or retry in Games.</p>}
               {uploadMethod === "link" ? (
                 <label className="flex min-w-0 flex-col gap-2 text-sm md:col-span-2">
                   Video download link
@@ -858,6 +988,9 @@ function Dashboard() {
           </section>
 
           <FilmLibrary
+            key={authToken}
+            games={filmGames}
+            onAssociate={teams.some((membership) => membership.team.id === filmTeamId && ["coach", "admin"].includes(membership.role)) ? handleAssociateFilm : undefined}
             films={filmListTeamId === filmTeamId && filmListToken === authToken ? filmList : []}
             teamId={filmTeamId}
             loading={libraryScope !== dataScope || filmLoading}
@@ -1032,7 +1165,7 @@ function Dashboard() {
             ) : (
               <ul className="mt-4 space-y-3 text-sm">
                 {gamesList.map((game) => (
-                  <li key={game.id} className="flex items-center justify-between gap-3 rounded-2xl border border-stroke p-4">
+                  <li key={game.id} className="flex flex-col items-start gap-3 rounded-2xl border border-stroke p-4">
                     <div>
                       <p className="font-semibold text-ink">{game.matchup}</p>
                       <p className="text-xs text-subtext">{formatLocalDateTime(game.scheduled_at)}</p>
@@ -1041,8 +1174,16 @@ function Dashboard() {
                       href={`/dashboard/games/${game.id}/breakdown?team=${filmTeamId}`}
                       className="rounded-full bg-accent px-4 py-2 text-xs font-semibold text-white"
                     >
-                      Breakdown →
+                      Manual game possessions →
                     </Link>
+                    <GameFilmStats
+                      gameId={game.id}
+                      teamId={filmTeamId}
+                      films={filmListTeamId === filmTeamId && filmListToken === authToken ? filmList : []}
+                      loading={libraryScope !== dataScope || filmLoading}
+                      error={libraryScope === dataScope ? filmError : null}
+                      onRefresh={() => setFilmRefreshTick((value) => value + 1)}
+                    />
                   </li>
                 ))}
               </ul>

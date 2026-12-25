@@ -65,6 +65,7 @@ function load(relative) {
   };
   vm.runInNewContext(output, {
     module: probeModule, exports: probeModule.exports, require: localRequire, console,
+    AbortController, DOMException, clearTimeout,
     process: { env: { NODE_ENV: "production" } },
     fetch: (...args) => transport(...args),
     setTimeout: (callback) => setTimeout(callback, 0),
@@ -245,10 +246,22 @@ async function main() {
   for (const status of ["pending", "failed"]) {
     transport = async () => response({ status, events: [], box_score: { valley: line([]), opponent: line([]) } });
     const result = await api.fetchReviewEvents("token", 4, 7);
-    check(`${status} review reads cannot leak successful-empty points`, () => {
-      assert.equal(result.box_score.valley.pts, null);
-      assert.equal(result.box_score.valley.pts_known, undefined);
-      assert.equal(result.box_score.valley.fg_value_coverage, "unavailable");
+    check(`${status} review reads preserve explicit retained complete coverage, including zero`, () => {
+      assert.equal(result.box_score.valley.pts, 0);
+      assert.equal(result.box_score.valley.pts_known, 0);
+      assert.equal(result.box_score.valley.fg_value_coverage, "complete");
+    });
+    transport = async () => response({ status, events: [], box_score: { valley: { fgm: 0, fga: 0, pts: null }, opponent: { fgm: 0, fga: 0, pts: null } } });
+    const absent = await api.fetchReviewEvents("token", 4, 7);
+    check(`${status} review reads keep genuinely absent point availability unavailable`, () => {
+      assert.equal(absent.box_score.valley.pts, null);
+      assert.equal(absent.box_score.valley.pts_known, undefined);
+      assert.equal(absent.box_score.valley.fg_value_coverage, "unavailable");
+    });
+    transport = async () => response({ status, events: [], box_score: null });
+    const missing = await api.fetchReviewEvents("token", 4, 7);
+    check(`${status} review reads never fabricate a missing box score`, () => {
+      assert.equal(missing.box_score, null);
     });
   }
   transport = async () => response({ games: [], totals: { valley: line([]), opponent: line([]) }, pending: 1, shots: [] });
