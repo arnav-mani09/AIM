@@ -8,7 +8,8 @@ additions, and replay-safe team swaps. Exact columns and legacy compatibility ar
 in `manual-event-idempotency.md`. The migration is authored, not applied live;
 SQLite tests do not establish PostgreSQL runtime concurrency. Review/apply the
 chain through `0022` before enabling these keyed clients. Preflight requires the
-ledger columns; film-only `/ready` does not certify them. Retain request history
+ledger columns; `/ready` now resolves their mapped columns in its zero-row query,
+but does not certify constraints, indexes or replay/concurrency semantics. Retain request history
 when rolling back and prevent outstanding keyed retries against older backends.
 
 ## Authored release: 0021 segment requests
@@ -21,8 +22,9 @@ synthetic SQLite upgrade/downgrade tests are not a live migration or PostgreSQL
 runtime validation. An authorized operator must review/apply the chain through
 `0021` before deploying the keyed segment/publication backend and frontend.
 
-Local preflight requires its migration columns, but film-only `/ready` does not
-certify this ledger. Retain the table/history during a backend rollback; older
+Local preflight requires its migration columns. `/ready` also resolves mapped
+ledger columns, but does not certify constraints, indexes or replay behavior.
+Retain the table/history during a backend rollback; older
 backends do not enforce replay identity. Disable keyed retries before rollback
 and do not discard history while clients can retry outstanding UUIDs.
 
@@ -35,8 +37,9 @@ migration has been run. An authorized operator must review and apply the chain
 through `0020` before enabling keyed game creation in the compatible backend
 and frontend. PostgreSQL runtime contention has not been exercised locally.
 
-Local preflight now requires both creation ledgers' migration columns. The
-film-only `/ready` check does not validate either ledger. A backend rollback
+Local preflight requires both creation ledgers' migration columns. `/ready`
+also resolves mapped ledger columns, but not their constraints, indexes or
+concurrency behavior. A backend rollback
 may leave the additive ledger in place, but an older backend cannot guarantee
 replay protection; disable keyed retries before rollback. Do not drop the
 ledger while clients can retry outstanding keys: that destroys replay history.
@@ -67,9 +70,11 @@ disable keyed retries before rollback. Dropping `0019` destroys replay history
 and must not be done while clients can retry previously issued keys.
 
 The film preflight's revision allowlist must separately recognize the `0019`
-graph before release. Its film schema checks, including `/ready`'s
-`film_database` result, do not certify this ledger or the full release schema.
-Do not interpret film readiness as evidence that `0019` has been applied.
+graph before release. `/ready`'s `film_database` result now resolves this ledger's
+mapped columns, but does not inspect the migration marker, constraints or indexes
+and does not certify the full release schema. Do not interpret readiness as proof
+that the reviewed `0019` migration was applied; verify the actual target and
+migration history through the authorized procedure.
 
 1. **Create Postgres database**
    ```bash

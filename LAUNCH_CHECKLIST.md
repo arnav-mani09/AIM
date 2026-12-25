@@ -6,6 +6,13 @@ or accurate basketball statistics. Review remains optional for coaches.
 
 ## Latest local verification
 
+- December 24 complete local checkpoint: `python3 tools/check_coach_demo.py`
+  passes all four checks on the completed reliability milestones: 696 backend
+  tests, frontend reliability, TypeScript and 862 ML/worker tests. The production
+  frontend build also passes with network access denied. Offline PostgreSQL SQL
+  for `0015 -> 0022` renders successfully without private dotenv loading or a
+  database connection; no SQL was applied. See `PROGRESS_REPORT_2026-12-24.md`
+  for the pushed milestones and the next reproduced manual-event ownership gap.
 - December 24 email-log follow-up: application-written email stdout no longer
   includes recipients, message bodies, account-action links or raw provider error
   details. Unconfigured delivery explicitly reports that no message was sent.
