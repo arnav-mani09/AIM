@@ -5,6 +5,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.services.shot_zones import ZONE_LABELS
+from app.services.film_ranges import MAX_FILM_SECOND, valid_optional_film_range
 
 PossessionSource = Literal["manual", "csv", "ai"]
 ReviewStatus = Literal["pending", "confirmed", "rejected"]
@@ -26,13 +27,15 @@ class PossessionCreate(BaseModel):
     shot_x: float | None = Field(default=None, ge=0, le=1)
     shot_y: float | None = Field(default=None, ge=0, le=1)
     shot_value: Literal[2, 3] | None = None
-    video_start_second: int | None = None
-    video_end_second: int | None = None
+    video_start_second: int | None = Field(default=None, strict=True, ge=0, le=MAX_FILM_SECOND)
+    video_end_second: int | None = Field(default=None, strict=True, ge=0, le=MAX_FILM_SECOND)
 
     _validate_shot_zone = field_validator("shot_zone")(_validate_zone)
 
     @model_validator(mode="after")
     def _validate_shot_fields(self):
+        if not valid_optional_film_range(self.video_start_second, self.video_end_second):
+            raise ValueError("video_end_second must be after video_start_second")
         if self.shot_made is not None:
             if self.shot_value is None:
                 raise ValueError("shot_value is required when logging a shot attempt")
@@ -57,11 +60,17 @@ class PossessionUpdate(BaseModel):
     shot_x: float | None = Field(default=None, ge=0, le=1)
     shot_y: float | None = Field(default=None, ge=0, le=1)
     shot_value: Literal[2, 3] | None = None
-    video_start_second: int | None = None
-    video_end_second: int | None = None
+    video_start_second: int | None = Field(default=None, strict=True, ge=0, le=MAX_FILM_SECOND)
+    video_end_second: int | None = Field(default=None, strict=True, ge=0, le=MAX_FILM_SECOND)
     review_status: ReviewStatus | None = None
 
     _validate_shot_zone = field_validator("shot_zone")(_validate_zone)
+
+    @model_validator(mode="after")
+    def _validate_video_range(self):
+        if not valid_optional_film_range(self.video_start_second, self.video_end_second):
+            raise ValueError("video_end_second must be after video_start_second")
+        return self
 
     @field_validator("label")
     @classmethod

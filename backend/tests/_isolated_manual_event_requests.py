@@ -60,6 +60,24 @@ class ManualEventRequestsTest(FilmSegmentRequestsTest):
                     db.commit()
                 self.assertEqual(self.client.post(url, json=body).status_code, 409)
 
+    def test_invalid_possession_timestamps_do_not_reserve_request_identity(self):
+        url, payload, model = self.cases[0]
+        body = {**payload, "client_request_id": str(uuid4())}
+        for timing in ({"video_start_second": -1}, {"video_end_second": 2 ** 31},
+                       {"video_start_second": 15, "video_end_second": 12}):
+            with self.subTest(timing=timing):
+                response = self.client.post(url, json={**body, **timing})
+                self.assertEqual(response.status_code, 422, response.text)
+                with self.Session() as db:
+                    self.assertEqual(db.query(ManualEventRequest).count(), 0)
+                    self.assertEqual(db.query(model).count(), 0)
+        body.update(video_start_second=12, video_end_second=15)
+        first = self.client.post(url, json=body)
+        replay = self.client.post(url, json=body)
+        self.assertEqual(first.status_code, 201, first.text)
+        self.assertEqual(replay.status_code, 201, replay.text)
+        self.assertEqual(replay.json()["id"], first.json()["id"])
+
     def test_swap_replay_current_events_and_legacy_bodies(self):
         url, payload, model = self.cases[1]
         target_id = self.client.post(url, json=payload).json()["id"]

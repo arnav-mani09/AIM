@@ -6,6 +6,12 @@ or accurate basketball statistics. Review remains optional for coaches.
 
 ## Latest local verification
 
+- December 24 manual-timing follow-up: manual possession additions/edits reject
+  invalid timestamp types, negative values, integer overflow and reversed/equal
+  ranges. Edits validate against retained endpoints before changing any fields.
+  Single timestamps and explicit clearing remain supported; unrelated edits
+  preserve legacy timing. All 113 focused boundary/recovery/roster tests pass.
+  See `backend/docs/manual-possession-timestamps.md`.
 - December 24 roster-import follow-up: optional CSV intake now takes the shared
   team-row roster lock and reloads player fields before reusing a jersey. Exact
   roster POST retries reject ambiguous legacy duplicate jerseys rather than

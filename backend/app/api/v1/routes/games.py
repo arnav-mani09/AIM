@@ -16,6 +16,7 @@ from app.schemas.game import GameCreate, GameRead
 from app.schemas.possession import PossessionCreate, PossessionRead, PossessionUpdate
 from app.schemas.shot_chart import ShotChart
 from app.services.game_matching import link_uploads_to_game
+from app.services.film_ranges import valid_optional_film_range
 from app.services.shot_chart import ShotChartService
 from app.services import manual_event_requests
 
@@ -225,6 +226,14 @@ def update_possession(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Possession not found")
 
     data = payload.model_dump(exclude_unset=True)
+    if {"video_start_second", "video_end_second"}.intersection(data) and not valid_optional_film_range(
+        data.get("video_start_second", possession.video_start_second),
+        data.get("video_end_second", possession.video_end_second),
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Video timestamps must be nonnegative whole seconds within range, with end after start",
+        )
     if data.get("shot_made", possession.shot_made) is not None:
         if data.get("shot_zone", possession.shot_zone) is None and (
             "shot_zone" in data or "shot_made" in data

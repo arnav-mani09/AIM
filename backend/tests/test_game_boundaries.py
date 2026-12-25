@@ -104,6 +104,85 @@ class GameBoundariesTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["player_id"], second.id)
 
+    def test_create_rejects_invalid_video_timestamps_without_saving(self):
+        url = f"{self.base}/{self.game.id}/possessions"
+        invalid = [
+            {"video_start_second": -1}, {"video_end_second": -1},
+            {"video_start_second": 2 ** 31}, {"video_end_second": 2 ** 31},
+            {"video_start_second": True}, {"video_end_second": False},
+            {"video_start_second": 12.5}, {"video_end_second": "15"},
+            {"video_start_second": 15, "video_end_second": 12},
+            {"video_start_second": 12, "video_end_second": 12},
+        ]
+        for timing in invalid:
+            with self.subTest(timing=timing):
+                response = self.client.post(url, json={"player_id": self.player.id, "label": "New", **timing})
+                self.assertEqual(response.status_code, 422, response.text)
+                self.assertEqual(self.db.query(Possession).count(), 0)
+
+    def test_create_allows_missing_partial_and_bounded_video_timestamps(self):
+        url = f"{self.base}/{self.game.id}/possessions"
+        for timing in ({}, {"video_start_second": 0}, {"video_end_second": 15},
+                       {"video_start_second": 12, "video_end_second": 15},
+                       {"video_start_second": 2 ** 31 - 2, "video_end_second": 2 ** 31 - 1}):
+            with self.subTest(timing=timing):
+                response = self.client.post(url, json={"player_id": self.player.id, "label": "New", **timing})
+                self.assertEqual(response.status_code, 201, response.text)
+                for field, value in timing.items():
+                    self.assertEqual(response.json()[field], value)
+
+    def test_patch_validates_video_timestamps_against_retained_endpoint(self):
+        possession = self.possession(self.player.id)
+        possession.video_start_second, possession.video_end_second = 12, 15
+        self.db.commit()
+        url = f"{self.base}/{self.game.id}/possessions/{possession.id}"
+        invalid = [
+            {"video_start_second": -1}, {"video_end_second": 2 ** 31},
+            {"video_start_second": True}, {"video_end_second": "20"},
+            {"video_start_second": 16}, {"video_end_second": 11},
+            {"video_start_second": 15}, {"video_end_second": 12},
+            {"video_start_second": 20, "video_end_second": 18},
+        ]
+        for timing in invalid:
+            with self.subTest(timing=timing):
+                response = self.client.patch(url, json={"label": "Must not persist", **timing})
+                self.assertEqual(response.status_code, 422, response.text)
+                self.db.refresh(possession)
+                self.assertEqual((possession.label, possession.video_start_second, possession.video_end_second),
+                                 ("Original", 12, 15))
+
+    def test_patch_can_move_or_clear_video_range_atomically(self):
+        possession = self.possession(self.player.id)
+        possession.video_start_second, possession.video_end_second = 12, 15
+        self.db.commit()
+        url = f"{self.base}/{self.game.id}/possessions/{possession.id}"
+        for timing in ({"video_start_second": 20, "video_end_second": 24},
+                       {"video_end_second": None}, {"video_start_second": None},
+                       {"video_start_second": 0}):
+            with self.subTest(timing=timing):
+                response = self.client.patch(url, json=timing)
+                self.assertEqual(response.status_code, 200, response.text)
+                for field, value in timing.items():
+                    self.assertEqual(response.json()[field], value)
+
+    def test_unrelated_patch_preserves_legacy_invalid_video_range(self):
+        possession = self.possession(self.player.id)
+        possession.video_start_second, possession.video_end_second = -5, 2 ** 31
+        self.db.commit()
+        response = self.client.patch(
+            f"{self.base}/{self.game.id}/possessions/{possession.id}", json={"label": "Notes only"},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual((response.json()["video_start_second"], response.json()["video_end_second"]),
+                         (-5, 2 ** 31))
+        url = f"{self.base}/{self.game.id}/possessions/{possession.id}"
+        invalid_repair = self.client.patch(url, json={"video_start_second": 0, "label": "Must not persist"})
+        self.assertEqual(invalid_repair.status_code, 422, invalid_repair.text)
+        repaired = self.client.patch(url, json={"video_start_second": 0, "video_end_second": 15})
+        self.assertEqual(repaired.status_code, 200, repaired.text)
+        self.assertEqual((repaired.json()["video_start_second"], repaired.json()["video_end_second"]), (0, 15))
+        self.assertEqual(repaired.json()["label"], "Notes only")
+
     def test_unrelated_possession_edits_preserve_missing_and_unsupported_values(self):
         for value in (None, 0, 1, 4):
             with self.subTest(value=value):
