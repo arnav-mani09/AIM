@@ -50,6 +50,7 @@ export type ClipPossessionContext = {
   possession_id: number;
   label: string;
   outcome?: string | null;
+  review_status?: string | null;
   player?: string | null;
   team?: string | null;
   start_second?: number | null;

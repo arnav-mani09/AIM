@@ -204,11 +204,14 @@ function ClipDetailContent({ teamId, clipId }: { teamId: string | null; clipId: 
           {clip.notes && <p className="text-subtext">{clip.notes}</p>}
           <div className="grid gap-4 md:grid-cols-2">
             <div className="rounded-2xl border border-stroke p-4">
-              <p className="text-xs uppercase tracking-[0.3em] text-subtext">Stats summary</p>
+              <p className="text-xs uppercase tracking-[0.3em] text-subtext">Recorded event context</p>
+              <p className="mt-2 text-xs text-subtext">
+                Counts describe linked recorded events, including any unreviewed entries — not ball touches or full-game statistics.
+              </p>
               {clip.stats_summary ? (
                 <>
                   <p className="mt-2 text-lg font-semibold text-ink">
-                    {clip.stats_summary.total_possessions} linked possessions
+                    {clip.stats_summary.total_possessions} linked recorded {clip.stats_summary.total_possessions === 1 ? "event" : "events"}
                   </p>
                   {clip.stats_summary.players.length > 0 ? (
                     <ul className="mt-3 space-y-1 text-sm text-subtext">
@@ -219,7 +222,7 @@ function ClipDetailContent({ teamId, clipId }: { teamId: string | null; clipId: 
                             {player.jersey_number ? ` · #${player.jersey_number}` : ""}
                             {player.team ? ` · ${player.team}` : ""}
                           </span>
-                          <span className="font-semibold text-ink">{player.touches} touches</span>
+                          <span className="font-semibold text-ink">{player.touches} {player.touches === 1 ? "event" : "events"}</span>
                         </li>
                       ))}
                     </ul>
@@ -229,12 +232,12 @@ function ClipDetailContent({ teamId, clipId }: { teamId: string | null; clipId: 
                 </>
               ) : (
                 <p className="mt-2 text-sm text-subtext">
-                  Stats context will appear once possessions are ingested for this game.
+                  No recorded events overlap this clip yet. Event timestamps must overlap the clip to appear here.
                 </p>
               )}
             </div>
             <div className="rounded-2xl border border-stroke p-4">
-              <p className="text-xs uppercase tracking-[0.3em] text-subtext">Linked possessions</p>
+              <p className="text-xs uppercase tracking-[0.3em] text-subtext">Linked recorded events</p>
               {possessionContext.length > 0 ? (
                 <ul className="mt-3 space-y-3 text-sm">
                   {possessionContext.map((possession) => {
@@ -243,6 +246,9 @@ function ClipDetailContent({ teamId, clipId }: { teamId: string | null; clipId: 
                     return (
                       <li key={possession.possession_id} className="rounded-xl border border-dashed border-stroke p-3">
                         <p className="font-semibold text-ink">{possession.label}</p>
+                        {possession.review_status === "pending" && (
+                          <span className="mt-1 inline-block rounded-full bg-tint px-2 py-0.5 text-xs text-subtext">Unreviewed</span>
+                        )}
                         <p className="text-xs text-subtext">
                           {startDisplay} – {endDisplay}
                         </p>
@@ -258,7 +264,7 @@ function ClipDetailContent({ teamId, clipId }: { teamId: string | null; clipId: 
                   })}
                 </ul>
               ) : (
-                <p className="mt-3 text-sm text-subtext">No possessions linked to this clip yet.</p>
+                <p className="mt-3 text-sm text-subtext">No recorded events linked to this clip yet.</p>
               )}
             </div>
           </div>

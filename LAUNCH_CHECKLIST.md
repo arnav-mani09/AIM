@@ -6,6 +6,13 @@ or accurate basketball statistics. Review remains optional for coaches.
 
 ## Latest local verification
 
+- December 26 clip-correction follow-up: explicit rejections no longer count in
+  clip context; reconfirmed events return on refresh. Pending rows stay available
+  with Unreviewed labels, and UI counts are recorded events, not ball touches.
+  The full offline checkpoint passes: 736 backend tests, frontend reliability,
+  TypeScript and 866 ML/worker tests. The network-denied production build passes
+  with mocked fonts and no dotenv loading; browser/live acceptance is outstanding.
+  No migration or automatic film-scoring change; see `backend/docs/clip-association.md`.
 - December 26 model-color follow-up: off-screen floor patches no longer borrow
   the last image row and suppress jersey-color votes. Valid torso and visible
   floor evidence remain intact; thresholds are unchanged. All 47 focused checks

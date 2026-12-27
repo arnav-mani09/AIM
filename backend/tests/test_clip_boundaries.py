@@ -403,6 +403,40 @@ class ClipBoundariesTest(unittest.TestCase):
         self.assertEqual([row["possession_id"] for row in response.json()["possession_context"]], [expected.id])
         self.assertEqual(response.json()["stats_summary"]["total_possessions"], 1)
 
+    def test_explicit_coach_rejection_removes_clip_context_until_restored(self):
+        self.client.app.dependency_overrides[deps.require_team_membership] = lambda: SimpleNamespace(role="coach")
+        clip = self.make_clip(source_upload_id=self.make_source().id)
+        event = self.possession(team_id=self.team.id)
+        pending = self.possession(team_id=self.team.id, review_status="pending")
+        link_clip_to_possessions(self.db, clip)
+        event_url = f"/api/v1/teams/{self.team.id}/games/{self.game.id}/possessions/{event.id}"
+        for review_status, expected in (("rejected", [pending.id]), ("confirmed", [event.id, pending.id])):
+            with self.subTest(review_status=review_status):
+                changed = self.client.patch(event_url, json={"review_status": review_status})
+                self.assertEqual(changed.status_code, 200, changed.text)
+                response = self.client.get(f"{self.url}/{clip.id}")
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertCountEqual([row["possession_id"] for row in response.json()["possession_context"]], expected)
+                self.assertEqual({row["possession_id"]: row["review_status"] for row in response.json()["possession_context"]},
+                                 {possession_id: "pending" if possession_id == pending.id else "confirmed"
+                                  for possession_id in expected})
+                self.assertEqual(response.json()["stats_summary"]["total_possessions"], len(expected))
+        self.assertEqual(self.linked_ids(clip), {event.id, pending.id})
+
+    def test_publication_ignores_previously_rejected_recorded_events(self):
+        clip = self.make_clip(source_upload_id=self.make_source().id)
+        rejected = self.possession(review_status="rejected")
+        pending = self.possession(review_status="pending")
+        link_clip_to_possessions(self.db, clip)
+        self.assertEqual(self.linked_ids(clip), {pending.id})
+        hydrate_clip_stats(self.db, clip)
+        self.assertEqual([row["possession_id"] for row in clip.possession_context], [pending.id])
+        self.assertEqual(clip.stats_summary["total_possessions"], 1)
+        rejected.review_status = "confirmed"
+        self.db.commit()
+        hydrate_clip_stats(self.db, clip)
+        self.assertEqual(clip.stats_summary["total_possessions"], 2)
+
     def test_segment_creation_rejects_invalid_and_out_of_film_ranges(self):
         source = self.make_source(duration_seconds=30)
         url = f"/api/v1/teams/{self.team.id}/film/{source.id}/segments"

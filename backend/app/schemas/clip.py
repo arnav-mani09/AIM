@@ -28,6 +28,7 @@ class ClipPossessionContext(BaseModel):
     possession_id: int
     label: str
     outcome: str | None = None
+    review_status: str | None = None
     player: str | None = None
     team: str | None = None
     start_second: int | None = None

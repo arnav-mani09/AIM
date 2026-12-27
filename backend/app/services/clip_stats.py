@@ -79,6 +79,7 @@ def link_clip_to_possessions(db: Session, clip: Clip) -> None:
         matches = (
             db.query(Possession)
             .filter(Possession.game_id == game_id)
+            .filter(Possession.review_status != "rejected")
             .filter(Possession.video_start_second.isnot(None))
             .filter(Possession.video_end_second.isnot(None))
             .filter(Possession.video_start_second >= 0)
@@ -106,6 +107,7 @@ def hydrate_clip_stats(db: Session, clip: Clip) -> Clip:
             Possession.id.label("possession_id"),
             Possession.label,
             Possession.outcome,
+            Possession.review_status,
             Possession.video_start_second,
             Possession.video_end_second,
             Player.id.label("player_id"),
@@ -126,6 +128,7 @@ def hydrate_clip_stats(db: Session, clip: Clip) -> Clip:
             or_(Team.id == Game.home_team_id, Team.id == Game.away_team_id),
         ))
         .filter(Possession.game_id == game_id)
+        .filter(Possession.review_status != "rejected")
         .filter(Possession.video_start_second >= 0)
         .filter(Possession.video_end_second > Possession.video_start_second)
         .filter(Possession.video_end_second > clip.source_start_second)
@@ -143,6 +146,7 @@ def hydrate_clip_stats(db: Session, clip: Clip) -> Clip:
                 "possession_id": row.possession_id,
                 "label": row.label,
                 "outcome": row.outcome,
+                "review_status": row.review_status,
                 "player": player_name,
                 "team": row.team_name,
                 "start_second": row.video_start_second,

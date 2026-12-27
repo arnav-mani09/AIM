@@ -381,15 +381,41 @@ async function main() {
     ] } }));
     const tree = harness.render();
     assert.match(text(tree), /Alex Smith.*#00.*Home/);
-    assert.match(text(tree), /2 touches/);
+    assert.match(text(tree), /2 events/);
   });
   await check("legacy summary remains readable without new identity fields", async (harness) => {
     await harness.ready(record(11, "Legacy summary", { stats_summary: { total_possessions: 2, players: [
       { player: "Legacy Player", touches: 2 },
     ] } }));
     assert.match(text(harness.render()), /Legacy Player/);
-    assert.match(text(harness.render()), /2 touches/);
+    assert.match(text(harness.render()), /2 events/);
     assert.doesNotMatch(text(harness.render()), /undefined|null/);
+  });
+  await check("unreviewed clip context is visible without claiming ball touches", async (harness) => {
+    await harness.ready(record(11, "Recorded context", {
+      stats_summary: { total_possessions: 1, players: [{ player: "Sample player", touches: 1 }] },
+      possession_context: [{ possession_id: 4, label: "Recorded rebound", review_status: "pending",
+        start_second: 12, end_second: 15 }],
+    }));
+    const rendered = text(harness.render());
+    assert.match(rendered, /1 linked recorded event/);
+    assert.match(rendered, /1 event/);
+    assert.match(rendered, /Recorded rebound/);
+    assert.match(rendered, /Unreviewed/);
+    assert.match(rendered, /not ball touches or full-game statistics/);
+    assert.doesNotMatch(rendered, /1 touches/);
+  });
+  await check("confirmed and legacy context remain visible without invented review status", async (harness) => {
+    await harness.ready(record(11, "Legacy context", {
+      possession_context: [
+        { possession_id: 4, label: "Confirmed rebound", review_status: "confirmed", start_second: 12, end_second: 15 },
+        { possession_id: 5, label: "Legacy rebound", start_second: 14, end_second: 16 },
+      ],
+    }));
+    const rendered = text(harness.render());
+    assert.match(rendered, /Confirmed rebound/);
+    assert.match(rendered, /Legacy rebound/);
+    assert.doesNotMatch(rendered, /Unreviewed|undefined|null/);
   });
   console.log(`${passed} passed; ${failed} failed`);
   process.exitCode = failed ? 1 : 0;

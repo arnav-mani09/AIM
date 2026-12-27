@@ -53,8 +53,8 @@ Summary counters use the validated player ID, not display name. Two home players
 with the same name, or an opposing player sharing that name, retain separate
 counts. The additive summary fields `player_id`, `team_id`, `team`, and
 `jersey_number` identify each row. Existing `player` and `touches` fields remain;
-top-four ordering and overall linked-possession totals are unchanged. These are
-linked-row counts under the existing UI label, not an additional touch detector.
+top-four ordering is unchanged. The UI now labels these values as recorded events,
+not ball touches. They are linked-row counts, not an additional touch detector.
 
 The clip page keys rows by player ID and displays available jersey/team labels,
 including the distinct `00` jersey string. It still reads older summary payloads
@@ -126,3 +126,28 @@ Current context still requires a refresh; no live update channel is introduced.
 No migration, backfill, automatic film-to-possession attribution or performance
 guarantee is included. The overlap query reads current events for each clip;
 large-cohort database performance and live PostgreSQL behavior remain unverified.
+
+## Explicit rejections and unreviewed context
+
+An explicitly rejected manual/CSV possession previously remained in clip context
+and player counts, even though the game chart and recorded-confirmed-events
+endpoint excluded it. Current hydration and new publication snapshots now exclude
+`review_status="rejected"`. Reconfirming the event makes it visible on refresh;
+existing stored links need not be repaired. A route regression demonstrates the
+prior rejection failure, and a separate publication control covers an event
+rejected before the clip was published.
+
+Pending events remain available as recorded context, without a new coach-review
+gate. Each context row adds optional `review_status`, and the UI labels pending
+entries Unreviewed. Summary fields retain their existing API names for older
+clients, but the UI calls them recorded events and explicitly distinguishes these
+counts from ball touches and full-game statistics. Context without the additive
+field remains readable without inventing a review status. This does not change
+automatic film-level shot events or confirm/reject permissions.
+
+Verification passes: 74 focused backend tests, 25 actual-source clip UI checks,
+and the full offline checkpoint (736 backend tests, frontend reliability,
+TypeScript and 866 ML/worker tests). The production webpack build also passes
+with network denied, dotenv loading bypassed and Google's font responses mocked.
+This is not browser, live database or font-rendering verification. Targeted lint
+has zero errors and one existing clip-page effect warning.

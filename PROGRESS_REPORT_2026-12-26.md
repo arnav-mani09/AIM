@@ -117,6 +117,24 @@ tracks/cache input hashes unchanged. This improves boundary correctness but
 establishes no accuracy gain on those games. No inference, real-film decoding,
 cache rewrite or training was performed. See `ml/docs/holder_floor_visibility.md`.
 
+## Rejected clip events and honest context labels
+
+Explicitly rejected manual/CSV events previously remained in clip context and
+player counts. Hydration and new publication snapshots now omit rejected events;
+reconfirming an event restores it on refresh without rewriting historical links.
+Pending entries remain usable and carry an optional review-status field. The
+clip UI labels them Unreviewed and describes counts as recorded events rather
+than ball touches or full-game statistics. Older response shapes remain readable;
+automatic film-event scoring and coach permissions are unchanged.
+
+The complete offline checkpoint passes all four checks: 736 backend tests,
+frontend reliability, TypeScript and 866 ML/worker tests. Focused checks include
+74 backend tests and 25 actual-source clip UI checks. The production webpack
+build passes with network access denied, dotenv loading bypassed and font
+responses mocked; this does not verify browser font rendering. Targeted lint has
+zero errors and the existing clip-page effect warning. See
+`backend/docs/clip-association.md` and `aim-app/CLIP_PLAYBACK_RECOVERY.md`.
+
 ## Main priority and remaining work
 
 1. Confirm the intended deployment and database independently, then have the

@@ -21,6 +21,21 @@ rewrite its source range. Position is local to the mounted team/clip workspace,
 not a cross-reload or cross-device resume guarantee. Switching team/clip creates
 a new workspace and clears its playback state.
 
+## Recorded context and corrections
+
+The context panel labels linked rows as recorded events, not ball touches or
+full-game statistics. A pending row with the optional `review_status` field is
+shown as Unreviewed; older responses without that field remain readable without
+an invented status. Review remains optional. The backend excludes explicitly
+rejected manual/CSV events from current context and counts; reconfirmed events
+return on refresh. Metadata refresh is still required to see changes elsewhere.
+
+The existing `touches` and `total_possessions` API fields remain backward-compatible.
+No player, game, playback or retry state changes are introduced by the label
+update. The actual-source clip harness now passes 25 checks, including pending,
+confirmed and legacy context controls. Targeted lint has zero errors and the
+existing state-in-effect warning.
+
 ## Offline verification
 
 ```sh
