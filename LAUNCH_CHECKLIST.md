@@ -6,6 +6,11 @@ or accurate basketball statistics. Review remains optional for coaches.
 
 ## Latest local verification
 
+- December 26 evaluation follow-up: unresolved two/three-point predictions no
+  longer earn correct-two credit. Reports distinguish all-label correctness,
+  resolved-only accuracy and prediction coverage. All 873 ML/worker tests pass
+  offline; no new real-game accuracy claim. Historical scores need re-evaluation.
+  See `ml/docs/three_point_evaluation_coverage.md`.
 - December 26 clip-correction follow-up: explicit rejections no longer count in
   clip context; reconfirmed events return on refresh. Pending rows stay available
   with Unreviewed labels, and UI counts are recorded events, not ball touches.

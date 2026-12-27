@@ -4,8 +4,8 @@ Usage:
     ml/.venv/bin/python ml/tools/three_point_eval.py [--games mitty,riordan]
     ml/.venv/bin/python ml/tools/three_point_eval.py --games mitty --zoom 312.4,1290.1   # check sheets
 
-Prints 3PA and 3PM per team next to Hudl, then scores every field goal that has a hand label
-(a field goal with no takeoff found counts as a 2, as on the site). Hudl gives only totals, so the
+Prints resolved 3PA and 3PM per team next to Hudl, prediction coverage, then scores every
+field goal that has a hand label. Unknown values never earn credit as twos. Hudl gives only totals, so the
 per-shot truth is made from the film: for made shots, how much the score bug went up; for misses,
 by eye on zoomed crops of the shooter's feet at takeoff with the arc drawn in, from --zoom. Labels live in
 ml/data/labels/three_point_truth.json as {game: {shot time: 2 | 3 | "?"}} ("?" means the film
@@ -64,30 +64,47 @@ def run(game):
 
 
 def report(game, shots, labels):
+    """Return (correct, not correct) over labeled shots, including unknowns in not correct."""
     fg = [s for s in shots if s.get("kind") == "FG"]
     hudl = hudl_threes(GAMES[game][0])
     print(f"== {game}")
+    resolved = sum(s.get("points") in (2, 3) for s in fg)
+    print(f"  FG value coverage: {resolved}/{len(fg)} resolved; {len(fg) - resolved} unknown")
     for team in ("Valley", "Opponent"):
         th = [s for s in fg if s.get("team") == team and s.get("points") == 3]
         hm, ha = hudl[team]
-        print(f"  {team:9} 3PT AIM {sum(s['made'] for s in th):2}/{len(th):2}   Hudl {hm:2}/{ha:2}")
+        unknown = sum(s.get("team") == team and s.get("points") not in (2, 3) for s in fg)
+        print(f"  {team:9} 3PT AIM {sum(s['made'] for s in th):2}/{len(th):2}   Hudl {hm:2}/{ha:2}"
+              f"   unknown FG values: {unknown}")
     lab = labels.get(game, {})
-    right = wrong = 0
+    right = wrong = unknown = 0
     misses = []
+    unknowns = []
     for s in fg:
         truth = lab.get(key(s))
-        call = 3 if s.get("points") == 3 else 2   # no takeoff found stays a 2, as on the site
+        call = s.get("points")
         if truth in (2, 3):
-            if truth == call:
+            if call not in (2, 3):
+                unknown += 1
+                unknowns.append(f"{key(s)} {s['team'][0]} truth {truth} call unknown")
+            elif truth == call:
                 right += 1
             else:
                 wrong += 1
                 misses.append(f"{key(s)} {s['team'][0]} truth {truth} call {call} m={s.get('margin')}")
-    if right + wrong:
-        print(f"  hand labels: {right}/{right + wrong} right")
+    labeled = right + wrong + unknown
+    if labeled:
+        print(f"  hand labels: {right}/{labeled} right across all labeled shots")
+        print(f"  labeled value coverage: {right + wrong}/{labeled} resolved; {unknown} unknown")
+        if right + wrong:
+            print(f"  resolved accuracy: {right}/{right + wrong} right")
+        else:
+            print("  resolved accuracy: unavailable (no resolved labeled predictions)")
         for m in misses:
             print("   wrong:", m)
-    return right, wrong
+        for entry in unknowns:
+            print("   unknown:", entry)
+    return right, wrong + unknown
 
 
 def zoom_sheet(game, times, out):

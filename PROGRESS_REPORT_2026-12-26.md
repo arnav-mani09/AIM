@@ -137,6 +137,14 @@ zero errors and the existing clip-page effect warning. See
 
 ## Main priority and remaining work
 
+Latest model-evaluation follow-up: `three_point_eval` no longer converts unknown
+point values into correct twos. Synthetic regression controls reproduce the old
+inflation; reports now expose overall/labeled prediction coverage and explicitly
+separate resolved-only accuracy from all-label correctness. All 873 ML/worker
+tests pass network-denied. This changes evaluation honesty, not model predictions;
+historical accuracy claims require re-evaluation. No cache/label or classifier
+changes were made. See `ml/docs/three_point_evaluation_coverage.md`.
+
 1. Confirm the intended deployment and database independently, then have the
    authorized operator review backups, migration costs and rollout through
    `0023`. Local configuration is not evidence of the production target.
