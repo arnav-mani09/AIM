@@ -22,6 +22,8 @@ IDs before resolving protected requests. See
 [session boundaries and offline coverage](docs/auth-session-boundaries.md).
 Email application logs omit recipients and account-action links, including
 unconfigured delivery; see [email-log privacy](docs/email-log-privacy.md).
+New manual/CSV game events retain explicit team ownership, including playerless
+events; see [ownership and revision 0023 rollout](docs/manual-possession-ownership.md).
 
 ## Deploying
 

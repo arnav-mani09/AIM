@@ -83,6 +83,7 @@ class PossessionUpdate(BaseModel):
 class PossessionRead(BaseModel):
     id: int
     game_id: int
+    team_id: int | None = None
     player_id: int | None = None
     player_name: str | None = None
     label: str

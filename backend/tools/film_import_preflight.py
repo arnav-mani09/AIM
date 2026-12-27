@@ -77,6 +77,7 @@ def migration_heads(root):
     game_replay_columns = set()
     segment_replay_columns = set()
     event_replay_columns = set()
+    possession_columns = set()
     for path in sorted((root / "backend/alembic/versions").glob("*.py")):
         tree = read_tree(path)
         values = literals(tree)
@@ -120,6 +121,15 @@ def migration_heads(root):
                             and isinstance(column, ast.Call) and column.args
                             and isinstance(column.args[0], ast.Constant)):
                         value_columns.add(column.args[0].value)
+        if revision == "0023":
+            for node in ast.walk(tree):
+                if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                        and node.func.attr == "add_column" and len(node.args) >= 2):
+                    table, column = node.args[:2]
+                    if (isinstance(table, ast.Constant) and table.value == "possession"
+                            and isinstance(column, ast.Call) and column.args
+                            and isinstance(column.args[0], ast.Constant)):
+                        possession_columns.add(column.args[0].value)
         if revision in {"0019", "0020", "0021", "0022"}:
             replay_table = {"0019": "team_creation_request", "0020": "game_creation_request", "0021": "film_segment_request", "0022": "manual_event_request"}[revision]
             creation_columns = {"0019": team_replay_columns, "0020": game_replay_columns, "0021": segment_replay_columns, "0022": event_replay_columns}[revision]
@@ -148,6 +158,8 @@ def migration_heads(root):
         raise ValueError("Missing durable segment request migration")
     if not {"created_by_id", "team_id", "resource_id", "operation", "client_request_id", "fingerprint", "possession_id", "event_id"} <= event_replay_columns:
         raise ValueError("Missing durable manual event request migration")
+    if "team_id" not in possession_columns:
+        raise ValueError("Missing possession team ownership migration")
     visited = set()
 
     def visit(revision, active):
@@ -288,9 +300,9 @@ def build_report(environment, root=ROOT, check_database=False):
     heads = []
     try:
         heads = migration_heads(root)
-        add("local_migrations", "verified", "Local migration graph has one head, import columns in revision 0016, upload replay columns in revision 0017, shot value provenance in revision 0018, team creation replay columns in revision 0019, game creation replay columns in revision 0020, segment replay columns in revision 0021 and manual event replay columns in revision 0022; nothing applied.")
+        add("local_migrations", "verified", "Local migration graph has one head, import columns in revision 0016, upload replay columns in revision 0017, shot value provenance in revision 0018, team creation replay columns in revision 0019, game creation replay columns in revision 0020, segment replay columns in revision 0021, manual event replay columns in revision 0022 and possession team ownership in revision 0023; nothing applied.")
     except (OSError, SyntaxError, ValueError, TypeError, RecursionError):
-        add("local_migrations", "invalid", "Restore a complete single-head migration chain including import columns in revision 0016, upload replay columns in revision 0017, shot value provenance in revision 0018, team creation replay columns in revision 0019, game creation replay columns in revision 0020, segment replay columns in revision 0021 and manual event replay columns in revision 0022.", True)
+        add("local_migrations", "invalid", "Restore a complete single-head migration chain including import columns in revision 0016, upload replay columns in revision 0017, shot value provenance in revision 0018, team creation replay columns in revision 0019, game creation replay columns in revision 0020, segment replay columns in revision 0021, manual event replay columns in revision 0022 and possession team ownership in revision 0023.", True)
     try:
         worker_contract(root, enabled, detection, value("MODAL_FILM_APP"))
         add("local_worker", "verified", "Required decorated worker entrypoints and app name match local configuration; static inspection only.")

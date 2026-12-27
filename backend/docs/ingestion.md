@@ -40,7 +40,10 @@ bounded CSV payload and decodes it in memory; it does not write a named temporar
 file. Framework multipart parsing/spooling can occur before this handler, so
 this is not a proxy-level request-body or network-transfer limit.
 
-The game belongs to the requested team. Players are reused only within that
+The game and newly imported possessions belong to the requested team; possession
+ownership is stored explicitly by revision `0023`, not inferred from CSV cells.
+See `manual-possession-ownership.md` for rollout and legacy attribution limits.
+Players are reused only within that
 team by exact trimmed name and jersey; identical players on other teams are
 never reused. A different player already using a jersey, or an ambiguous legacy
 duplicate jersey, returns `409`. Roster conflicts and invalid rows leave no

@@ -11,11 +11,12 @@ document. Record results for the exact release being tested.
 - Use film you are authorized to upload, a coach account, a second invited team
   member, and an outsider account with no access to that team.
 - Obtain operator confirmation of the intended database and reviewed migration
-  rollout through `0022`. Never infer the production target from a local DSN.
+  rollout through `0023`. Never infer the production target from a local DSN.
   Revisions `0019` and `0020` are required for keyed team and game creation;
   revision `0021` is required for keyed segment saves and publication, and `0022`
-  for keyed manual/review additions and team swaps. A film-only
-  `/ready` pass does not validate these ledgers or certify the full release.
+  for keyed manual/review additions and team swaps. Revision `0023` adds explicit
+  manual/CSV possession ownership. `/ready` resolves mapped ledger/possession
+  columns, but does not verify constraints, migration history or the full release.
 - Confirm compatible frontend, backend and worker releases, working verification
   email, R2 upload CORS and playback signing, and worker secrets/codecs/capacity.
 - Choose an operator who can diagnose failed jobs and roll back the release.

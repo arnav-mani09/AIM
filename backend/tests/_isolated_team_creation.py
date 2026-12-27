@@ -209,7 +209,7 @@ class TeamCreationMigrationTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         config = Config()
         config.set_main_option("script_location", str(root / "alembic"))
-        self.assertEqual(ScriptDirectory.from_config(config).get_heads(), ["0022"])
+        self.assertEqual(ScriptDirectory.from_config(config).get_heads(), ["0023"])
         spec = importlib.util.spec_from_file_location("team_creation_migration", root / "alembic/versions/0019_team_creation_requests.py")
         migration = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(migration)

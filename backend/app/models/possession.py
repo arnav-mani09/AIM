@@ -8,6 +8,7 @@ from app.db.base_class import Base
 class Possession(Base):
     id = Column(Integer, primary_key=True, index=True)
     game_id = Column(Integer, ForeignKey("game.id"), nullable=False)
+    team_id = Column(Integer, ForeignKey("team.id", name="fk_possession_team_id_team"), nullable=True)
     player_id = Column(Integer, ForeignKey("player.id"), nullable=True)
     label = Column(String, nullable=False)
     outcome = Column(String, nullable=True)

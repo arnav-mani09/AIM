@@ -82,6 +82,7 @@ class IngestionTest(unittest.TestCase):
         self.assertEqual(player.team_id, self.team.id)
         self.assertEqual(player.jersey_number, "01")
         event = self.db.query(Possession).one()
+        self.assertEqual(event.team_id, self.team.id)
         self.assertEqual(event.created_by_id, self.users["coach"].id)
         self.assertEqual(event.source, "csv")
         self.assertEqual((event.video_start_second, event.video_end_second), (12, 16))

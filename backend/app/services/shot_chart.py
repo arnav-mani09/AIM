@@ -4,6 +4,7 @@ from app.models.player import Player
 from app.models.possession import Possession
 from app.schemas.shot_chart import ShotChart, ZoneStats
 from app.services.shot_zones import ZONE_LABELS
+from app.services.possession_scope import team_possession_scope
 
 
 class ShotChartService:
@@ -16,7 +17,7 @@ class ShotChartService:
             .join(Player, Possession.player_id == Player.id)
             .filter(
                 Possession.game_id == game_id,
-                Player.team_id == team_id,
+                team_possession_scope(team_id),
                 Possession.shot_made.is_not(None),
                 Possession.review_status == "confirmed",
             )

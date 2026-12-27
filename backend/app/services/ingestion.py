@@ -38,7 +38,7 @@ class StatsIngestionService:
             for row in rows:
                 player = self._get_or_create_player(row.pop("name"), row.pop("jersey_number"), team_id)
                 self.db.add(Possession(
-                    game_id=game.id, player_id=player.id, source="csv", review_status="confirmed",
+                    game_id=game.id, team_id=team_id, player_id=player.id, source="csv", review_status="confirmed",
                     created_by_id=user_id, **row,
                 ))
             self.db.flush()

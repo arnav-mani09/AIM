@@ -1,0 +1,57 @@
+# AIM progress report — December 26, 2026
+
+## Current milestone
+
+Completed the pending manual-event ownership integration. New manual and CSV
+possessions retain their authorized team, so playerless non-shot events remain
+visible, editable, deletable and countable in the correct team workspace.
+Clients cannot supply a different owner. Legacy unassigned rows are not guessed
+from their creator or the home side; contradictory owner/player records are
+excluded from team queries. Automatic film-level statistics remain separate.
+
+Authored migration `0023` adds nullable ownership without a backfill. Readiness
+and release preflight require the new column. Independent review also reproduced
+a SQLite batch-migration hazard that deleted clip references and nulled durable
+replay targets. Upgrade and downgrade now reject foreign-key-enabled SQLite
+recreation before schema changes. Isolated fixtures verify preserved references,
+integrity checks and restored foreign-key enforcement. PostgreSQL DDL remains
+additive; no live migration has been run.
+
+## Verification
+
+- The combined offline checkpoint passes all four checks: 711 backend tests,
+  frontend reliability, TypeScript and 862 ML/worker tests.
+- All four migration-specific tests pass after the SQLite safety fix. The
+  final backend integration rerun also passes all 713 tests.
+- The network-denied production frontend webpack build passes.
+- Offline PostgreSQL SQL for `0015 -> 0023` renders with private dotenv loading
+  and network access disabled. No database connection or SQL application occurs.
+
+These are local correctness and integration checks, not measured basketball
+accuracy, live PostgreSQL concurrency or coach/browser acceptance.
+
+## Main priority and remaining work
+
+1. Confirm the intended deployment and database independently, then have the
+   authorized operator review backups, migration costs and rollout through
+   `0023`. Local configuration is not evidence of the production target.
+2. Verify compatible frontend/backend/worker versions, email delivery, storage
+   CORS/lifecycle, worker credentials and signed playback on that target.
+3. Complete one authorized full-game coach walkthrough: sign in, choose the
+   correct team/game, upload, leave and return, process, play, inspect statistics,
+   optionally correct, and recover from failures. Check member/outsider boundaries
+   and mobile behavior. Review must remain optional.
+4. Establish a usable authorized Hudl transfer path. Direct-download MP4/MOV
+   import is not ordinary Hudl watch-page import; team access alone has not been
+   shown here to remove the coach's download/export burden.
+5. Evaluate independently labeled unseen film, complete event recall and coach
+   correction burden before claiming reliable automatic full box scores. More
+   synthetic tests do not establish model accuracy; assists/steals stay hidden.
+
+## Publication boundaries
+
+Verified source checkpoints may be pushed to GitHub as authorized. Backend
+pushes to `main` can trigger the existing Render deployment workflow; a push is
+not proof that deployment succeeded. That workflow does not apply migrations.
+No live migration, paid inference/training, private-film upload or manual
+deployment was performed in this pass. Live acceptance remains outstanding.

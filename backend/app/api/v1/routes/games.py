@@ -18,6 +18,7 @@ from app.schemas.shot_chart import ShotChart
 from app.services.game_matching import link_uploads_to_game
 from app.services.film_ranges import valid_optional_film_range
 from app.services.shot_chart import ShotChartService
+from app.services.possession_scope import team_possession_scope
 from app.services import manual_event_requests
 
 router = APIRouter(prefix="/teams/{team_id}/games", tags=["games"])
@@ -146,8 +147,8 @@ def list_possessions(
     game = _get_team_game(db, team_id, game_id)
     query = (
         db.query(Possession)
-        .join(Player, Possession.player_id == Player.id)
-        .filter(Possession.game_id == game.id, Player.team_id == team_id)
+        .outerjoin(Player, Possession.player_id == Player.id)
+        .filter(Possession.game_id == game.id, team_possession_scope(team_id))
     )
     if review_status:
         query = query.filter(Possession.review_status == review_status)
@@ -183,6 +184,7 @@ def create_possession(
         return replay
     possession = Possession(
         game_id=game.id,
+        team_id=team_id,
         player_id=payload.player_id,
         label=_default_label(payload),
         outcome=payload.outcome,
@@ -214,11 +216,11 @@ def update_possession(
     game = _get_team_game(db, team_id, game_id)
     possession = (
         db.query(Possession)
-        .join(Player, Possession.player_id == Player.id)
+        .outerjoin(Player, Possession.player_id == Player.id)
         .filter(
             Possession.id == possession_id,
             Possession.game_id == game.id,
-            Player.team_id == team_id,
+            team_possession_scope(team_id),
         )
         .first()
     )
@@ -246,6 +248,11 @@ def update_possession(
         player = db.query(Player).filter(Player.id == data["player_id"], Player.team_id == team_id).first()
         if not player:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Player is not on this team")
+    if data.get("shot_made", possession.shot_made) is not None and data.get("player_id", possession.player_id) is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="player_id is required when logging a shot attempt",
+        )
     review_status = data.pop("review_status", None)
     if review_status is not None and membership.role not in {"coach", "admin"}:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only coaches can confirm/reject shots")
@@ -274,8 +281,8 @@ def delete_possession(
     game = _get_team_game(db, team_id, game_id)
     possession = (
         db.query(Possession)
-        .join(Player, Possession.player_id == Player.id)
-        .filter(Possession.id == possession_id, Possession.game_id == game.id, Player.team_id == team_id)
+        .outerjoin(Player, Possession.player_id == Player.id)
+        .filter(Possession.id == possession_id, Possession.game_id == game.id, team_possession_scope(team_id))
         .first()
     )
     if not possession:

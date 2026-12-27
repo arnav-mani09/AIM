@@ -145,7 +145,7 @@ class PreflightTest(unittest.TestCase):
 
     def test_local_head_and_missing_import_migration(self):
         root = self.fixture_root()
-        self.assertEqual(preflight.migration_heads(root), ["0022"])
+        self.assertEqual(preflight.migration_heads(root), ["0023"])
         (root / "backend/alembic/versions/0016_film_import.py").unlink()
         report = self.report(root=root)
         self.assertEqual(self.check(report, "local_migrations")["status"], "invalid")
@@ -275,13 +275,30 @@ class PreflightTest(unittest.TestCase):
         self.assertEqual(self.report(root=root)["exit_code"], 1)
 
     def test_explicit_database_flag_only_and_head_comparison(self):
-        for actual, expected in ((["0022"], 0), (["0021"], 1), (["0020"], 1), (["0019"], 1), (["0018"], 1), (["0017"], 1), (["0016"], 1), (["0015"], 1), ([], 1), (["0022", "extra"], 1)):
+        for actual, expected in ((["0023"], 0), (["0022"], 1), (["0021"], 1), (["0020"], 1), (["0019"], 1), (["0018"], 1), (["0017"], 1), (["0016"], 1), (["0015"], 1), ([], 1), (["0023", "extra"], 1)):
             with self.subTest(actual=actual), patch.object(preflight, "database_heads", return_value=actual) as query:
                 report = self.report(check_database=True)
                 self.assertEqual(report["exit_code"], expected)
                 query.assert_called_once_with(self.environment["DATABASE_URL"])
                 self.assertFalse(report["release_ready"])
                 self.assertEqual(self.check(report, "production_schema")["status"], "not_checked")
+
+    def test_missing_possession_ownership_migration_blocks_both_scopes(self):
+        for enabled in ("true", "false"):
+            for missing in (True, False):
+                with self.subTest(enabled=enabled, missing=missing):
+                    root = self.fixture_root()
+                    path = root / "backend/alembic/versions/0023_possession_team_ownership.py"
+                    if missing:
+                        path.unlink()
+                    else:
+                        path.write_text(path.read_text().replace('"team_id"', '"missing_team_id"'))
+                    self.environment.update(FILM_IMPORT_ENABLED=enabled, FILM_IMPORT_ALLOWED_HOSTS="cdn.example.com")
+                    with patch.object(preflight, "database_heads") as query:
+                        report = self.report(root=root, check_database=True)
+                    self.assertEqual(self.check(report, "local_migrations")["status"], "invalid")
+                    self.assertEqual(report["exit_code"], 1)
+                    query.assert_not_called()
 
     def test_failed_database_check_is_unchecked_and_redacted(self):
         with patch.object(preflight, "database_heads", side_effect=RuntimeError(self.environment["DATABASE_URL"])):

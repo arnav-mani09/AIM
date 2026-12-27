@@ -52,21 +52,29 @@ constraints, indexes, migration history or runtime concurrency.
   connected or changed; this does not identify the intended live starting head
   or establish migration lock/cost safety.
 
-## Next concrete local defect
+## Ownership follow-up (completed locally December 26)
 
 An offline API reproduction confirmed that a playerless, non-shot manual game
 event can return HTTP 201, yet be absent from its team-scoped possession list
-and return HTTP 404 on team-scoped deletion. Current reads derive team ownership
-from the player, so a new explicit team-ownership policy/schema is needed for
-these events. Do not infer ownership for legacy unassigned rows from the creator
-or guess the home team: a creator may belong to multiple teams and a game may
-have two participating teams. Automatic film-level team plays use a separate
-path and are not evidence that this manual-game path works.
+and return HTTP 404 on team-scoped deletion. The follow-up now stores ownership
+from authorized manual/CSV team context, scopes CRUD/aggregates consistently,
+and labels owned playerless clip context without inventing players. It passes
+127 focused tests. Authored migration `0023` adds nullable possession ownership
+without backfilling; readiness and preflight require its column. The complete
+integration checkpoint subsequently passed on December 26. Independent review
+also found a SQLite migration hazard, now guarded and covered by dependent-record
+tests. Current evidence and remaining live gates are recorded in
+`PROGRESS_REPORT_2026-12-26.md`.
+
+Legacy unassigned rows are not attributed from the creator or guessed home team:
+a creator may belong to multiple teams and a game may have two participating
+teams. Contradictory owner/player records are excluded from team views rather
+than silently relabeled. Automatic film-level team plays remain a separate path.
 
 ## Unchanged live gates
 
 The operator still needs to independently confirm the intended pilot deployment
-and database, authorize the reviewed migration rollout through `0022`, and verify
+and database, authorize the reviewed migration rollout through `0023`, and verify
 the expected frontend/backend/worker releases together. Storage, email delivery,
 worker access, signed playback, permissions, mobile/browser behavior and one
 authorized full game need live acceptance. Independent unseen-game labels and

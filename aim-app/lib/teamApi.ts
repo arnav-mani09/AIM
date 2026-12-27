@@ -481,6 +481,7 @@ export type ReviewStatus = "pending" | "confirmed" | "rejected";
 export type PossessionRecord = {
   id: number;
   game_id: number;
+  team_id?: number | null;
   player_id?: number | null;
   player_name?: string | null;
   label: string;

@@ -47,6 +47,7 @@ class ReadinessTest(unittest.TestCase):
         self.assertIn("LIMIT", self.statements[0])
         self.assertIn("film_upload_request", self.statements[0])
         self.assertIn("shot_event.point_value_source", self.statements[0])
+        self.assertIn("possession.team_id", self.statements[0])
         for table_name in ("team_creation_request", "game_creation_request", "film_segment_request", "manual_event_request"):
             for column in Base.metadata.tables[table_name].columns:
                 self.assertIn(f"{table_name}.{column.name}", self.statements[0])
@@ -87,6 +88,15 @@ class ReadinessTest(unittest.TestCase):
         response = self.client.get("/ready")
         self.assertEqual(response.status_code, 503)
         self.assertNotIn("film_upload_request", response.text)
+        self.assertFalse(self.db.in_transaction())
+
+    def test_missing_possession_owner_column_is_not_ready(self):
+        with self.engine.begin() as connection:
+            connection.execute(text("ALTER TABLE possession RENAME COLUMN team_id TO missing_team_id"))
+        response = self.client.get("/ready")
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertNotIn("team_id", response.text)
         self.assertFalse(self.db.in_transaction())
 
     def test_missing_replay_column_is_not_ready(self):

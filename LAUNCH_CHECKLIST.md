@@ -6,6 +6,20 @@ or accurate basketball statistics. Review remains optional for coaches.
 
 ## Latest local verification
 
+- December 26 ownership integration: the complete offline checkpoint passes
+  all four checks, with a final 713-test backend rerun after the SQLite fix;
+  frontend reliability, TypeScript and 862 ML/worker tests pass. The production
+  frontend build and offline PostgreSQL `0015 -> 0023` SQL rendering also pass.
+  Independent review found and fixed unsafe SQLite batch recreation with
+  incoming clip/replay references. Migration `0023` remains unapplied live. See
+  `PROGRESS_REPORT_2026-12-26.md` for current evidence and prioritized live gates.
+- December 24 manual-ownership follow-up: new manual/CSV possessions retain the
+  authorized team explicitly, fixing invisible playerless non-shot events.
+  Legacy unattributed rows are not guessed; contradictory owner/player data is
+  excluded from team queries. CRUD, counts, charts, clips, replay/tombstone and
+  authorization regressions pass in 127 focused checks. Authored revision `0023`
+  is required by readiness/preflight but has not been applied live; see
+  `backend/docs/manual-possession-ownership.md`.
 - December 24 complete local checkpoint: `python3 tools/check_coach_demo.py`
   passes all four checks on the completed reliability milestones: 696 backend
   tests, frontend reliability, TypeScript and 862 ML/worker tests. The production
@@ -239,13 +253,13 @@ production target. The evidence is consistent with the failed readiness gate,
 but does not by itself prove that deployment's exact failure cause.
 
 The next operational action is to confirm the intended target and authorize its
-reviewed migration rollout through `0022`, not to keep changing statistical
+reviewed migration rollout through `0023`, not to keep changing statistical
 thresholds or bypass readiness. Migration SQL was only generated offline; it
 has not been executed against either the configured or production database.
 
 ## Required before inviting pilot coaches
 
-1. **Compatible release:** verify migrations through `0022` in the actual target
+1. **Compatible release:** verify migrations through `0023` in the actual target
    database through the reviewed migration procedure. Drain incompatible old
    writers. Serve compatible readers before publishing version-5 worker events.
    Confirm the deployed frontend, backend, and Modal worker versions together.

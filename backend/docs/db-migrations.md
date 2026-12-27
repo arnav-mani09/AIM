@@ -1,6 +1,17 @@
 # Database setup & migrations
 
-## Current authored head: 0022 manual event requests
+## Current authored head: 0023 possession team ownership
+
+Revision `0023` follows `0022` and adds nullable `possession.team_id` plus its
+named foreign key to `team.id`, without backfilling or guessing legacy ownership.
+New manual/CSV writes set ownership from the authorized team context. See
+`manual-possession-ownership.md` for scoped reads, legacy compatibility, tests
+and rollback/data-retention rules. This migration is authored only, not applied
+live. Confirm the target and review/apply the chain through `0023` before serving
+this backend; `/ready` now resolves mapped possession columns as well. It still
+does not certify constraints, indexes, migration history or concurrency.
+
+## Authored release: 0022 manual event requests
 
 Revision `0022` follows `0021` and adds `manual_event_request` for atomic,
 actor/team/resource/operation-scoped manual possession and review shot/play

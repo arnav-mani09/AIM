@@ -9,6 +9,7 @@ from app.models.game import Game
 from app.models.player import Player
 from app.models.possession import Possession
 from app.schemas.stats import GameStats, GameSummary, PlayerInsight
+from app.services.possession_scope import team_possession_scope
 
 
 class StatsService:
@@ -27,10 +28,10 @@ class StatsService:
 
         possessions = (
             self.db.query(Possession)
-            .join(Player, Possession.player_id == Player.id)
+            .outerjoin(Player, Possession.player_id == Player.id)
             .filter(
                 Possession.game_id == game.id,
-                Player.team_id == team_id,
+                team_possession_scope(team_id),
                 Possession.review_status == "confirmed",
             )
             .all()
