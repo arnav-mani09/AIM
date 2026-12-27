@@ -6,6 +6,11 @@ or accurate basketball statistics. Review remains optional for coaches.
 
 ## Latest local verification
 
+- December 26 made-event evaluation follow-up: unresolved made field goals no
+  longer become two points in scoreboard-comparison totals. Exact scoring is
+  nullable with known subtotals and unknown counts; event precision/recall is
+  unchanged. Synthetic CLI/JSON controls cover the reporting paths. See
+  `ml/docs/three_point_evaluation_coverage.md`.
 - December 26 evaluation follow-up: unresolved two/three-point predictions no
   longer earn correct-two credit. Reports distinguish all-label correctness,
   resolved-only accuracy and prediction coverage. All 873 ML/worker tests pass

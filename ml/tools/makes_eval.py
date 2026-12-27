@@ -173,14 +173,22 @@ def run_pipeline(game, film=True):
 
 
 def box(shots):
+    """Known event counts plus nullable exact scoring when made FG values are unresolved."""
     out = {}
     for team in ("Valley", "Opponent"):
         fg = [s for s in shots if s.get("team") == team and s["kind"] == "FG"]
         ft = [s for s in shots if s.get("team") == team and s["kind"] == "FT"]
         fgm, ftm = sum(s["made"] for s in fg), sum(s["made"] for s in ft)
         fg3m = sum(s["made"] for s in fg if s.get("points") == 3)
+        unknown = [s for s in fg if s.get("points") not in (2, 3)]
+        unknown_makes = sum(s["made"] for s in unknown)
+        known_points = sum(s["points"] for s in fg if s["made"] and s.get("points") in (2, 3)) + ftm
         out[team] = {"FGM": fgm, "FGA": len(fg), "FTM": ftm, "FTA": len(ft), "3PM": fg3m,
-                     "PTS": 2 * fgm + fg3m + ftm}
+                     "PTS": known_points if not unknown_makes else None,
+                     "PTS_known": known_points, "3PM_known": fg3m,
+                     "FGM_unknown": unknown_makes, "FGA_unknown": len(unknown)}
+        if unknown_makes:
+            out[team]["3PM"] = None
     return out
 
 
@@ -290,7 +298,7 @@ def event_report(truth, predictions):
             "recall": found / len(truth) if truth else None,
             "events": [{"bucket": bucket, "truth": change, "prediction": shot, "note": note}
                        for bucket, change, shot, note in buckets],
-            "false_makes": false, "predictions": predictions}
+            "false_makes": false, "predictions": predictions, "box_score": box(predictions)}
 
 
 def fingerprint(path):
@@ -385,11 +393,15 @@ def main():
             bug = {"FGM": sum(c["delta"] in (2, 3) for c in tr), "FTM": sum(c["delta"] == 1 for c in tr),
                    "3PM": sum(c["delta"] == 3 for c in tr), "PTS": sum(c["delta"] for c in tr)}
             a, h = aim[team], hd[team]
-            predicted_points = "3PM n/a PTS n/a" if args.no_film else f"3PM {a['3PM']:2} PTS {a['PTS']:3}"
-            difference = "n/a" if args.no_film else f"{a['PTS'] - h['PTS']:+d}"
+            predicted_points = ("3PM n/a PTS n/a" if args.no_film or a["PTS"] is None
+                                else f"3PM {a['3PM']:2} PTS {a['PTS']:3}")
+            difference = "n/a" if args.no_film or a["PTS"] is None else f"{a['PTS'] - h['PTS']:+d}"
             print(f"  {team:8} AIM  FG {a['FGM']:2}/{a['FGA']:2} FT {a['FTM']:2}/{a['FTA']:2} {predicted_points}"
                   f"   bug FGM {bug['FGM']:2} 3PM {bug['3PM']:2} FTM {bug['FTM']:2} PTS {bug['PTS']:3}"
                   f"   Hudl FG {h['FGM']:2}/{h['FGA']:2} FT {h['FTM']:2}/{h['FTA']:2} PTS {h['PTS']:3}   diff {difference}")
+            print(f"    FG values: {a['FGA'] - a['FGA_unknown']}/{a['FGA']} resolved; "
+                  f"{a['FGA_unknown']} unknown attempts, {a['FGM_unknown']} unknown makes; "
+                  f"known subtotal PTS {a['PTS_known']}, 3PM {a['3PM_known']}")
         buckets, false = match(truth, shots)
         counts = {}
         for b, c, _s, note in buckets:

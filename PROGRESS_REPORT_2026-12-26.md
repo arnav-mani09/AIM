@@ -137,6 +137,12 @@ zero errors and the existing clip-page effect warning. See
 
 ## Main priority and remaining work
 
+The separate made-event evaluation now also preserves unresolved scoring:
+exact totals are unavailable instead of silently assigning two points to an
+unknown made basket. CLI/JSON report known subtotals and coverage without
+changing event detection metrics. This is another measurement-integrity fix,
+not evidence of better model accuracy or new game labels.
+
 Latest model-evaluation follow-up: `three_point_eval` no longer converts unknown
 point values into correct twos. Synthetic regression controls reproduce the old
 inflation; reports now expose overall/labeled prediction coverage and explicitly

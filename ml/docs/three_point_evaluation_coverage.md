@@ -39,3 +39,22 @@ python3 tools/check_coach_demo.py --suite pipeline
 The pipeline passes 873 ML/worker tests. No film decoding, inference, tuning,
 new labels or real-game accuracy measurement occurred. Correct reporting does
 not itself improve basketball classification accuracy.
+
+## Made-event evaluator follow-up
+
+The separate `makes_eval.box` also converted every unresolved made FG to two
+points. A synthetic single unknown make returned `PTS: 2` and `3PM: 0` despite
+having no resolved value. Five new test methods reproduced two failures and two
+missing-field errors before the fix; a sixth covers the actual CLI output.
+
+Exact `PTS` and `3PM` are now null when made FG values are unresolved. Additive
+`PTS_known`, `3PM_known`, `FGA_unknown` and `FGM_unknown` fields preserve available
+information without pretending it is complete. An unknown miss alone does not
+hide an otherwise known scoring total. Known FG/FT counts and fully resolved
+totals remain unchanged. `event_report` includes this availability-aware
+`box_score`; event matching and precision/recall do not depend on shot value.
+
+Both film-enabled and no-film CLI paths show unknown counts and known subtotals.
+Unavailable exact totals never produce a numerical difference against Hudl.
+No-film mode continues to explicitly suppress value totals. Reports remain
+development diagnostics, not independent full-game accuracy certification.

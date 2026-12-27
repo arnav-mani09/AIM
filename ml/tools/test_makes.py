@@ -150,6 +150,65 @@ class MakeRuleTest(unittest.TestCase):
         self.assertIsNone(shots.camera_leaves(doc, shot, 0, 1))
 
 
+class EvaluationBoxAvailabilityTest(unittest.TestCase):
+    def test_unknown_make_never_becomes_two_points(self):
+        result = makes_eval.box([prediction(10)])["Valley"]
+        self.assertIsNone(result["PTS"])
+        self.assertIsNone(result["3PM"])
+        self.assertEqual((result["FGM"], result["FGA"]), (1, 1))
+        self.assertEqual((result["PTS_known"], result["3PM_known"]), (0, 0))
+        self.assertEqual((result["FGM_unknown"], result["FGA_unknown"]), (1, 1))
+
+    def test_unknown_miss_does_not_hide_known_scoring(self):
+        result = makes_eval.box([prediction(10, made=False), prediction(20, points=3),
+                                 prediction(30, kind="FT")])["Valley"]
+        self.assertEqual((result["PTS"], result["3PM"]), (4, 1))
+        self.assertEqual((result["FGM_unknown"], result["FGA_unknown"]), (0, 1))
+
+    def test_mixed_values_preserve_known_subtotal_and_input(self):
+        shots = [prediction(10, points=2), prediction(20, points=3),
+                 prediction(30, points=None), prediction(40, kind="FT")]
+        original = copy.deepcopy(shots)
+        result = makes_eval.box(shots)["Valley"]
+        self.assertIsNone(result["PTS"])
+        self.assertEqual((result["PTS_known"], result["3PM_known"]), (6, 1))
+        self.assertEqual(shots, original)
+
+    def test_known_empty_and_other_team_controls(self):
+        result = makes_eval.box([prediction(10, team="Opponent")])["Valley"]
+        self.assertEqual((result["PTS"], result["3PM"]), (0, 0))
+        result = makes_eval.box([prediction(10, points=2), prediction(20, points=3)])["Valley"]
+        self.assertEqual((result["PTS"], result["3PM"]), (5, 1))
+
+    def test_serializable_event_report_carries_value_availability(self):
+        result = makes_eval.event_report([change(12)], [prediction(10)])
+        self.assertEqual((result["precision"], result["recall"]), (1, 1))
+        self.assertIsNone(result["box_score"]["Valley"]["PTS"])
+        json.dumps(result, allow_nan=False)
+
+    def test_film_cli_does_not_print_invented_total_or_difference(self):
+        totals = {"Valley": {"FGM": 1, "FGA": 1, "FTM": 0, "FTA": 0, "3PM": 1, "PTS": 3},
+                  "Opponent": {"FGM": 0, "FGA": 0, "FTM": 0, "FTA": 0, "3PM": 0, "PTS": 0}}
+        with tempfile.TemporaryDirectory() as directory:
+            truth_path = Path(directory) / "truth.json"
+            report_path = Path(directory) / "report.json"
+            truth_path.write_text(json.dumps({"mitty": [change(12, delta=3)]}))
+            output = io.StringIO()
+            with patch.object(makes_eval, "TRUTH", truth_path), \
+                    patch.object(makes_eval, "hudl", return_value=totals), \
+                    patch.object(makes_eval, "fingerprint", return_value="0" * 64), \
+                    patch.object(makes_eval, "run_pipeline", return_value=({}, [prediction(10)])), \
+                    patch.object(sys, "argv", ["makes_eval.py", "--report-json", str(report_path)]), \
+                    contextlib.redirect_stdout(output):
+                makes_eval.main()
+            report = json.loads(report_path.read_text())["games"]["mitty"]
+            self.assertIsNone(report["box_score"]["Valley"]["PTS"])
+            self.assertIn("3PM n/a PTS n/a", output.getvalue())
+            self.assertIn("diff n/a", output.getvalue())
+            self.assertIn("1 unknown attempts, 1 unknown makes", output.getvalue())
+            self.assertIn("event precision 100.0%, recall 100.0%", output.getvalue())
+
+
 class ScoreMatchingTest(unittest.TestCase):
     def test_event_report_preserves_event_predictions_and_undefined_metrics(self):
         truth, predictions = [change(12)], [prediction(10), prediction(30)]
