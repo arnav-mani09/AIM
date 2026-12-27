@@ -23,11 +23,13 @@ ranges, and strict overlap with a valid clip range (`end > clip.start` and
 existing links for this clip, including clearing them when there is no safe game,
 valid range, or overlap; it retains the service's existing commit behavior.
 
-Hydration independently revalidates game/team/source consistency and filters
-stored links to the exact authorized game. Thus historical cross-game links cannot
-populate list/detail stats. It resets stale in-memory context and summaries when
-no safe stats exist. Reads do not delete or repair historical database links, and
-independently filter their timestamp overlap as well.
+Hydration independently revalidates game/team/source consistency and queries
+current overlapping possessions in that exact authorized game. Publication-time
+`ClipPossessionLink` rows remain a derived snapshot, not the source of truth for
+list/detail context. Historical cross-game links cannot populate stats, and an
+absent link cannot hide a newly logged or retimed event. Reads reset stale
+in-memory context and summaries when no safe stats exist; they do not commit,
+insert, delete or repair database links.
 
 The game is the event authorization boundary. Opposing-player and playerless
 possessions within that game remain included. Player/team labels are hydrated
@@ -105,3 +107,22 @@ socket connections:
 cd backend
 .venv/bin/python -m unittest tests.test_clip_boundaries -v
 ```
+
+## Late event and game-association recovery
+
+Publishing a segment before logging its events previously left the clip's
+context permanently empty, even after refresh. Moving an event into a published
+clip or associating the source film with a game later had the same failure.
+The publication-only link table never received those new overlaps.
+
+Read-time overlap derivation fixes all three paths without coupling every manual
+or CSV writer to clip maintenance and without adding writes to GET requests.
+New route-level regressions reproduce four failures against `47c2672`; after the
+fix, all 93 focused clip, ownership, game-matching, manual-event and segment-request
+tests pass. Controls cover edits out of range, touching endpoints, deletion,
+foreign-game exclusion, unchanged stored links and a read-time commit guard.
+Current context still requires a refresh; no live update channel is introduced.
+
+No migration, backfill, automatic film-to-possession attribution or performance
+guarantee is included. The overlap query reads current events for each clip;
+large-cohort database performance and live PostgreSQL behavior remain unverified.

@@ -87,6 +87,21 @@ and ML/worker files are unchanged from the prior passing checkpoint. This is
 failure containment, not new model-accuracy evidence. See
 `backend/docs/worker-json-publication.md`.
 
+## Published clip context follow-up
+
+Clip context previously depended on links captured only at publication. A coach
+logging an event afterward, moving an event into the clip's range, or associating
+the source with a game later could refresh indefinitely without seeing it.
+Hydration now reads current overlaps in the authorized source-consistent game.
+It preserves existing range, team and player-label safeguards and does not write
+or commit during GET requests. Publication-time link rows are not rewritten.
+
+Three new route-level regressions reproduce four prior failures. All 93 focused
+clip/ownership/association/replay tests and the final 734-test backend suite pass
+offline. There is no API schema change, migration, backfill or new attribution
+claim. Large-cohort performance and live acceptance remain unverified. See
+`backend/docs/clip-association.md`.
+
 ## Main priority and remaining work
 
 1. Confirm the intended deployment and database independently, then have the

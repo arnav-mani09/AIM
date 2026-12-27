@@ -17,7 +17,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.api import deps
-from app.api.v1.routes import clips, film
+from app.api.v1.routes import clips, film, games
 from app.models import Base, Clip, ClipPossessionLink, FilmSegment, Game, GameUpload, Player, Possession, Team
 from app.services.clip_stats import hydrate_clip_stats, link_clip_to_possessions
 from app.services.film_ranges import MAX_FILM_SECOND, valid_film_range
@@ -40,6 +40,7 @@ class ClipBoundariesTest(unittest.TestCase):
         app = FastAPI()
         app.include_router(clips.router, prefix="/api/v1")
         app.include_router(film.router, prefix="/api/v1")
+        app.include_router(games.router, prefix="/api/v1")
         app.dependency_overrides[deps.get_db_session] = lambda: self.db
         app.dependency_overrides[deps.require_team_membership] = lambda: True
         app.dependency_overrides[deps.get_current_user] = lambda: SimpleNamespace(id=None)
@@ -346,6 +347,61 @@ class ClipBoundariesTest(unittest.TestCase):
         self.assertEqual(data["game_id"], self.game.id)
         self.assertEqual(data["source_upload_id"], source.id)
         self.assertEqual([row["possession_id"] for row in data["possession_context"]], [expected.id])
+
+    def test_published_clip_includes_possessions_logged_later_without_read_writes(self):
+        source = self.make_source(duration_seconds=60)
+        segment = self.save(FilmSegment(upload_id=source.id, start_second=10, end_second=20))
+        published = self.client.post(
+            f"/api/v1/teams/{self.team.id}/film/{source.id}/segments/{segment.id}/publish")
+        self.assertEqual(published.status_code, 201, published.text)
+        clip_id = published.json()["id"]
+        created = self.client.post(f"/api/v1/teams/{self.team.id}/games/{self.game.id}/possessions",
+                                   json={"label": "Late rebound", "video_start_second": 12, "video_end_second": 15})
+        self.assertEqual(created.status_code, 201, created.text)
+        possession_id = created.json()["id"]
+        self.possession(game_id=self.other_game.id, label="Other game")
+        with patch.object(self.db, "commit", side_effect=AssertionError("GET must not commit")):
+            for url in (self.url, f"{self.url}/{clip_id}"):
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, 200, response.text)
+                data = response.json()[0] if url == self.url else response.json()
+                self.assertEqual([row["possession_id"] for row in data["possession_context"]], [possession_id])
+                self.assertEqual(data["stats_summary"]["total_possessions"], 1)
+        self.assertEqual(self.db.query(ClipPossessionLink).filter_by(clip_id=clip_id).count(), 0)
+
+    def test_clip_context_follows_possession_timing_edits_and_deletion(self):
+        source = self.make_source()
+        clip = self.make_clip(source_upload_id=source.id)
+        possession = self.possession(team_id=self.team.id, video_start_second=30, video_end_second=35)
+        link_clip_to_possessions(self.db, clip)
+        event_url = f"/api/v1/teams/{self.team.id}/games/{self.game.id}/possessions/{possession.id}"
+        for start, end, expected in ((12, 15, [possession.id]), (20, 25, []), (19, 21, [possession.id])):
+            with self.subTest(start=start, end=end):
+                changed = self.client.patch(event_url, json={"video_start_second": start, "video_end_second": end})
+                self.assertEqual(changed.status_code, 200, changed.text)
+                response = self.client.get(f"{self.url}/{clip.id}")
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual([row["possession_id"] for row in response.json()["possession_context"]], expected)
+        deleted = self.client.delete(event_url)
+        self.assertEqual(deleted.status_code, 204, deleted.text)
+        response = self.client.get(f"{self.url}/{clip.id}")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["possession_context"], [])
+        self.assertIsNone(response.json()["stats_summary"])
+
+    def test_clip_context_uses_late_authorized_source_association(self):
+        source = self.make_source(game_id=None)
+        clip = self.make_clip(game_id=None, source_upload_id=source.id)
+        expected = self.possession()
+        self.possession(game_id=self.other_game.id)
+        link_clip_to_possessions(self.db, clip)
+        self.assertEqual(self.linked_ids(clip), set())
+        source.game_id = self.game.id
+        self.db.commit()
+        response = self.client.get(f"{self.url}/{clip.id}")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([row["possession_id"] for row in response.json()["possession_context"]], [expected.id])
+        self.assertEqual(response.json()["stats_summary"]["total_possessions"], 1)
 
     def test_segment_creation_rejects_invalid_and_out_of_film_ranges(self):
         source = self.make_source(duration_seconds=30)

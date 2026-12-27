@@ -95,7 +95,7 @@ def link_clip_to_possessions(db: Session, clip: Clip) -> None:
 
 
 def hydrate_clip_stats(db: Session, clip: Clip) -> Clip:
-    """Populate lightweight stats context on a clip ORM object."""
+    """Read current authorized overlaps, independent of publication-time links."""
     clip.possession_context = []
     clip.stats_summary = None
     game_id = _stats_game_id(db, clip)
@@ -103,7 +103,7 @@ def hydrate_clip_stats(db: Session, clip: Clip) -> Clip:
         return clip
     rows = (
         db.query(
-            ClipPossessionLink.possession_id,
+            Possession.id.label("possession_id"),
             Possession.label,
             Possession.outcome,
             Possession.video_start_second,
@@ -114,7 +114,7 @@ def hydrate_clip_stats(db: Session, clip: Clip) -> Clip:
             Player.jersey_number,
             Team.name.label("team_name"),
         )
-        .join(Possession, ClipPossessionLink.possession_id == Possession.id)
+        .select_from(Possession)
         .join(Game, Possession.game_id == Game.id)
         .outerjoin(Player, and_(
             Possession.player_id == Player.id,
@@ -125,7 +125,6 @@ def hydrate_clip_stats(db: Session, clip: Clip) -> Clip:
             Team.id == case((Possession.player_id.is_(None), Possession.team_id), else_=Player.team_id),
             or_(Team.id == Game.home_team_id, Team.id == Game.away_team_id),
         ))
-        .filter(ClipPossessionLink.clip_id == clip.id)
         .filter(Possession.game_id == game_id)
         .filter(Possession.video_start_second >= 0)
         .filter(Possession.video_end_second > Possession.video_start_second)

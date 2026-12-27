@@ -6,6 +6,12 @@ or accurate basketball statistics. Review remains optional for coaches.
 
 ## Latest local verification
 
+- December 26 clip-context follow-up: current authorized overlaps are read on
+  refresh, so events logged/retimed after publication and late source-game links
+  no longer leave clip context empty. GET requests make no database writes;
+  historical link rows stay unchanged. All 93 focused tests and 734 backend tests
+  pass offline. No migration or live performance claim; see
+  `backend/docs/clip-association.md`.
 - December 26 raw-result follow-up: full worker dictionaries must be serializable
   to finite JSON before event replacement. Unsupported metadata/evidence and
   cyclic containers now produce a recoverable error instead of repeatedly
