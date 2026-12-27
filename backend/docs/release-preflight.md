@@ -28,6 +28,13 @@ operator checks below.
 
 ## Standalone deployed release probe (explicit network opt-in)
 
+The GitHub deployment hook sends one HTTPS POST with a five-second connection
+timeout and 30-second total curl timeout. Only a 2xx response reports a requested
+deployment; redirects, transport failures and other statuses fail without an
+automatic retry or raw provider output. A timed-out POST may already have reached
+Render: inspect provider state before manually retrying. The shell tests use a
+fake curl executable and do not establish actual delivery or provider behavior.
+
 From the repository root, with an operator-selected HTTPS origin and expected Git SHA:
 
 ```bash

@@ -25,7 +25,17 @@ jobs:
           if [ -z "$HOOK" ]; then
             echo "::error::RENDER_DEPLOY_HOOK secret is not set"; exit 1
           fi
-          curl -fsS -X POST "$HOOK" > /dev/null
+          if ! http_code=$(curl -fsS --connect-timeout 5 --max-time 30 --proto '=https' -o /dev/null -w '%{http_code}' -X POST "$HOOK" 2>/dev/null); then
+            echo "::error::Render deploy request failed or timed out; no automatic retry was attempted. Check the provider before retrying."
+            exit 1
+          fi
+          case "$http_code" in
+            2[0-9][0-9]) ;;
+            *)
+              echo "::error::Render deploy request did not return a successful HTTP status; no automatic retry was attempted."
+              exit 1
+              ;;
+          esac
           echo "Deploy requested for ${GITHUB_SHA::7}"
 
       - name: Wait for the new commit and film database readiness

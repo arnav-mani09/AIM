@@ -30,6 +30,17 @@ additive; no live migration has been run.
 These are local correctness and integration checks, not measured basketball
 accuracy, live PostgreSQL concurrency or coach/browser acceptance.
 
+## Release-workflow follow-up
+
+The Render deploy-hook POST previously had no curl deadline, treated redirect
+responses as success and printed raw curl/provider errors. It now makes one
+HTTPS-only request with five-second connection and 30-second total timeouts,
+accepts only 2xx, and emits sanitized failures without automatically retrying an
+ambiguous mutation. Inspect provider state before manually retrying a timeout.
+Five regression checks fail against the prior workflow; all 12 hook/readiness
+workflow tests pass after the change, using fake HTTP commands with network
+access denied. No actual deploy hook was invoked by those tests.
+
 ## Main priority and remaining work
 
 1. Confirm the intended deployment and database independently, then have the

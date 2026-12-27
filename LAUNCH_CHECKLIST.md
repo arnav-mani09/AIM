@@ -6,6 +6,10 @@ or accurate basketball statistics. Review remains optional for coaches.
 
 ## Latest local verification
 
+- December 26 deployment-request follow-up: Render hook requests are HTTPS-only,
+  bounded, 2xx-only and never automatically replayed. Timeout/failure output is
+  sanitized; all 12 fake-HTTP hook/readiness tests pass. This is not evidence that
+  a deployment was delivered or that the live database is ready.
 - December 26 ownership integration: the complete offline checkpoint passes
   all four checks, with a final 713-test backend rerun after the SQLite fix;
   frontend reliability, TypeScript and 862 ML/worker tests pass. The production
