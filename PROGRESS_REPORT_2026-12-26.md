@@ -41,6 +41,17 @@ Five regression checks fail against the prior workflow; all 12 hook/readiness
 workflow tests pass after the change, using fake HTTP commands with network
 access denied. No actual deploy hook was invoked by those tests.
 
+## Manual correction follow-up
+
+Removing a player from a non-shot event previously returned an erroneous
+"Player is not on this team" response, even though unassigned team events are
+supported. Explicit corrections now retain existing ownership, or record the
+authorized team before clearing a legacy event's player. The event remains
+visible and deletable without inventing a player. Shots still require a shooter;
+rejected corrections save none of the submitted fields. All 33 focused ownership
+and game-boundary tests and the final 719-test backend integration run pass. This replaces
+the old blanket rejection guard with retained ownership, not guessed attribution.
+
 ## Main priority and remaining work
 
 1. Confirm the intended deployment and database independently, then have the

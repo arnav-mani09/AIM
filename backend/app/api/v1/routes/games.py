@@ -244,7 +244,7 @@ def update_possession(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="shot_zone is required when logging a shot attempt",
             )
-    if "player_id" in data:
+    if "player_id" in data and data["player_id"] is not None:
         player = db.query(Player).filter(Player.id == data["player_id"], Player.team_id == team_id).first()
         if not player:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Player is not on this team")
@@ -257,6 +257,8 @@ def update_possession(
     if review_status is not None and membership.role not in {"coach", "admin"}:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only coaches can confirm/reject shots")
 
+    if "player_id" in data and data["player_id"] is None and possession.team_id is None:
+        possession.team_id = team_id
     for field, value in data.items():
         setattr(possession, field, value)
 

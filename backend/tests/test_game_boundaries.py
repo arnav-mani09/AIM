@@ -85,13 +85,17 @@ class GameBoundariesTest(unittest.TestCase):
                 self.assertEqual(possession.player_id, self.player.id)
                 self.assertEqual(possession.label, "Original")
 
-    def test_patch_rejects_clearing_player_without_losing_stat(self):
+    def test_patch_clears_nonshot_player_without_losing_owned_event(self):
         possession = self.possession(self.player.id)
         response = self.client.patch(f"{self.base}/{self.game.id}/possessions/{possession.id}",
                                      json={"player_id": None})
-        self.assertEqual(response.status_code, 400, response.text)
+        self.assertEqual(response.status_code, 200, response.text)
         self.db.refresh(possession)
-        self.assertEqual(possession.player_id, self.player.id)
+        self.assertIsNone(possession.player_id)
+        self.assertEqual(possession.team_id, self.team.id)
+        listed = self.client.get(f"{self.base}/{self.game.id}/possessions")
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.assertEqual([row["id"] for row in listed.json()], [possession.id])
 
     def test_patch_can_reassign_own_player_and_edit_without_reassignment(self):
         second = Player(name="Second home player", jersey_number="3", team_id=self.team.id)

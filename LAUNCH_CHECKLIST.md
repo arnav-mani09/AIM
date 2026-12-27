@@ -6,6 +6,11 @@ or accurate basketball statistics. Review remains optional for coaches.
 
 ## Latest local verification
 
+- December 26 correction follow-up: removing a player from a non-shot manual
+  event preserves authorized team scope instead of rejecting the correction or
+  hiding the event. Shots still require a shooter; all 33 focused ownership and
+  game-boundary tests and the final 719-test backend integration run pass. This
+  is separate from automatic film attribution.
 - December 26 deployment-request follow-up: Render hook requests are HTTPS-only,
   bounded, 2xx-only and never automatically replayed. Timeout/failure output is
   sanitized; all 12 fake-HTTP hook/readiness tests pass. This is not evidence that

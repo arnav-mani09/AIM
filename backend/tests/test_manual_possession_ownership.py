@@ -121,6 +121,45 @@ class ManualPossessionOwnershipTest(unittest.TestCase):
         created = response.json()
         self.assertEqual(self.db.get(Possession, created["id"]).team_id, self.home.id)
 
+    def test_clearing_nonshot_player_preserves_explicit_team_and_visibility(self):
+        created = self.create(player_id=self.home_player.id)
+        target = f"{self.url()}/{created['id']}"
+        for unused in range(2):
+            response = self.client.patch(target, headers=self.headers, json={"player_id": None})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertIsNone(response.json()["player_id"])
+            self.assertIsNone(response.json()["player_name"])
+            self.assertEqual(response.json()["team_id"], self.home.id)
+        self.assertEqual([event["id"] for event in self.listed()], [created["id"]])
+        self.assertEqual(self.listed(self.away.id), [])
+        result = self.team_stats(self.home.id)
+        self.assertEqual(result["recorded_event_count"], 1)
+        self.assertEqual(result["insights"], [])
+        self.assertEqual(self.client.delete(target, headers=self.headers).status_code, 204)
+
+    def test_explicit_legacy_player_correction_retains_authorized_team(self):
+        event = Possession(game_id=self.game.id, player_id=self.home_player.id,
+                           label="Legacy player event", source="manual")
+        self.db.add(event)
+        self.db.commit()
+        response = self.client.patch(f"{self.url()}/{event.id}", headers=self.headers, json={"player_id": None})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["team_id"], self.home.id)
+        self.assertIsNone(response.json()["player_id"])
+        self.assertIsNone(response.json()["player_name"])
+        self.assertEqual([row["id"] for row in self.listed()], [event.id])
+        self.assertEqual(self.listed(self.away.id), [])
+
+    def test_shot_cannot_lose_its_player_or_partially_save_other_changes(self):
+        created = self.create(player_id=self.home_player.id, shot_made=True, shot_zone="paint", shot_value=2)
+        response = self.client.patch(f"{self.url()}/{created['id']}", headers=self.headers,
+                                     json={"player_id": None, "label": "Must not persist"})
+        self.assertEqual(response.status_code, 422, response.text)
+        self.db.expire_all()
+        event = self.db.get(Possession, created["id"])
+        self.assertEqual((event.player_id, event.label, event.team_id),
+                         (self.home_player.id, "Team turnover", self.home.id))
+
     def test_playerless_event_cannot_become_a_shot_without_a_shooter(self):
         created = self.create()
         target = f"{self.url()}/{created['id']}"

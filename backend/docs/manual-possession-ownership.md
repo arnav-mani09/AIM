@@ -21,6 +21,10 @@ the same game: creator identity and the home side are not ownership substitutes.
   team CRUD/aggregate/chart queries rather than relabeled as the other team.
 - Turning a playerless event into a shot requires an authorized same-team
   shooter and the existing shot fields. A failed conversion changes nothing.
+- Explicitly removing a player from a non-shot event preserves team ownership
+  and visibility. For a legacy assigned event, this authorized correction records
+  the team before removing the player; ordinary reads still do not backfill it.
+  Shots cannot lose their shooter, and rejected corrections change no fields.
 - Clip context may show both participating teams' game events as before, but
   now labels explicitly owned playerless events by team without adding a player.
   Legacy unassigned and contradictory ownership stay unlabeled.
