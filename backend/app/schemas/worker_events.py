@@ -1,3 +1,4 @@
+import json
 from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationInfo, model_validator
@@ -35,6 +36,16 @@ class WorkerEvent(BaseModel):
 class WorkerEventsPayload(BaseModel):
     version: int | None = Field(default=None, strict=True)
     events: list[WorkerEvent] = Field(strict=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def json_payload(cls, data):
+        if isinstance(data, dict):
+            try:
+                json.dumps(data, allow_nan=False)
+            except (TypeError, ValueError, RecursionError):
+                raise ValueError("Worker payload must contain finite JSON data") from None
+        return data
 
     @model_validator(mode="after")
     def value_provenance(self):

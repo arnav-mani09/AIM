@@ -71,6 +71,22 @@ Verification passes: 727 backend tests, frontend reliability, TypeScript and
 ML/worker suite; that suite was rerun successfully on its own. All execution
 was offline and synthetic. See `backend/docs/stat-identity-boundaries.md`.
 
+## Raw worker JSON follow-up
+
+A separate synthetic collector reproduction found that unsupported raw metadata
+could still pass event validation, fail JSON persistence and leave the completed
+job running across repeated polls. Worker payload validation now checks finite
+JSON representability for the full raw result before replacing drafts. Invalid
+metadata, event evidence and cyclic containers take the existing sanitized error
+path; prior results remain intact. Valid nested JSON is preserved unchanged.
+
+All 111 focused tests and the final 731-test backend suite pass with network
+access denied. The previous schema reproduces six failing checks and three
+serialization errors in the new tests; the valid-data control passes. Frontend
+and ML/worker files are unchanged from the prior passing checkpoint. This is
+failure containment, not new model-accuracy evidence. See
+`backend/docs/worker-json-publication.md`.
+
 ## Main priority and remaining work
 
 1. Confirm the intended deployment and database independently, then have the

@@ -41,6 +41,67 @@ class WorkerEventResultTest(ProcessingFixture):
     def test_missing_events_does_not_erase_existing_drafts(self):
         self.assert_rejected({"events_key": "game.tracks.events.json"})
 
+    def test_unserializable_metadata_terminates_invalid_completed_job(self):
+        for field, value in (("window", {"bad": {1, 2}}), ("votes", object()),
+                             ("possession", {"bad": float("nan")})):
+            with self.subTest(field=field):
+                self.db.rollback()
+                upload = self.db.get(GameUpload, self.upload_id)
+                upload.events_status = "running"
+                upload.events_job_id = "current-call"
+                self.db.commit()
+                self.assert_rejected({"events_key": "game.tracks.events.json", "events": [self.event],
+                                      field: value})
+                with patch("app.services.film_processing.modal.FunctionCall.from_id") as from_id:
+                    self.service().refresh_events(self.upload_id)
+                from_id.assert_not_called()
+
+    def test_unserializable_event_evidence_does_not_replace_prior_results(self):
+        for field, value in (("parts", {"trajectory": object()}), ("rim", [float("inf"), 2, 3, 4]),
+                             ("detail", {"court_x": 1, "unused": {1, 2}})):
+            with self.subTest(field=field):
+                self.db.rollback()
+                upload = self.db.get(GameUpload, self.upload_id)
+                upload.events_status = "running"
+                upload.events_job_id = "current-call"
+                self.db.commit()
+                self.assert_rejected({"events_key": "game.tracks.events.json",
+                                      "events": [{**self.event, field: value}]})
+
+    def test_direct_loader_rejects_invalid_json_before_mutations(self):
+        circular = {}
+        circular["self"] = circular
+        upload = self.db.get(GameUpload, self.upload_id)
+        previous_info = copy.deepcopy(upload.events_info)
+        for value in ({"bad": float("-inf")}, {"bad": object()}, circular):
+            with self.subTest(value_type=type(value).__name__):
+                self.db.rollback()
+                upload = self.db.get(GameUpload, self.upload_id)
+                with self.assertRaises(ValueError):
+                    shot_events.load_events(self.db, upload, {"events": [self.event], "window": value})
+                self.assertEqual(list(self.db.deleted), [])
+                self.assertEqual(list(self.db.new), [])
+                self.assertEqual(upload.events_info, previous_info)
+                self.assertEqual(self.db.query(ShotEvent).one().id, self.previous_id)
+
+    def test_valid_json_metadata_and_evidence_are_preserved(self):
+        upload = self.db.get(GameUpload, self.upload_id)
+        upload.events_info = {}
+        self.db.commit()
+        detail = {"court_x": 1, "court_y": 2, "extra": [True, None, "synthetic"]}
+        parts = {"trajectory": 0.8}
+        rim = [1, 2, 3, 4]
+        window = {"start": 0, "end": 20, "extra": [False, None]}
+        upload = self.collect({"version": 5, "events_key": "game.tracks.events.json", "window": window,
+                               "events": [{**self.event, "point_value_source": "model", "parts": parts,
+                                           "rim": rim, "detail": detail}]})
+        self.assertEqual(upload.events_status, "done")
+        self.assertEqual(upload.events_info["window"], window)
+        event = self.db.query(ShotEvent).one()
+        self.assertEqual(event.original["parts"], parts)
+        self.assertEqual(event.original["detail"], detail)
+        self.assertEqual(event.rim, rim)
+
     def test_oversized_player_number_terminates_invalid_completed_job(self):
         for number in (2 ** 63, -(2 ** 63) - 1, 2 ** 31, -(2 ** 31) - 1):
             with self.subTest(player_number=number):

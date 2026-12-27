@@ -6,6 +6,12 @@ or accurate basketball statistics. Review remains optional for coaches.
 
 ## Latest local verification
 
+- December 26 raw-result follow-up: full worker dictionaries must be serializable
+  to finite JSON before event replacement. Unsupported metadata/evidence and
+  cyclic containers now produce a recoverable error instead of repeatedly
+  failing persistence. Prior results are preserved; all 111 focused tests and
+  the final 731-test backend suite pass offline. Frontend/model code is unchanged
+  from the prior passing checkpoint. See `backend/docs/worker-json-publication.md`.
 - December 26 publication follow-up: same-name roster players remain separate
   in recorded-event insights. Out-of-storage-range worker/manual player numbers
   are rejected before writes; invalid completed jobs become recoverable errors
