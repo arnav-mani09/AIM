@@ -6,6 +6,12 @@ or accurate basketball statistics. Review remains optional for coaches.
 
 ## Latest local verification
 
+- December 26 model-color follow-up: off-screen floor patches no longer borrow
+  the last image row and suppress jersey-color votes. Valid torso and visible
+  floor evidence remain intact; thresholds are unchanged. All 47 focused checks
+  and 866 ML/worker tests pass offline. The two-game cached census found no
+  instances of this specific defect, so no game-accuracy gain is claimed. See
+  `ml/docs/holder_floor_visibility.md`.
 - December 26 clip-context follow-up: current authorized overlaps are read on
   refresh, so events logged/retimed after publication and late source-game links
   no longer leave clip context empty. GET requests make no database writes;

@@ -551,8 +551,10 @@ def _read_holder_colors(doc, runs, video, cap):
                 # pixel vote (pixel_votes), so it can be recomputed without the film.
                 step = max(1, len(lab) // PIX_SAMPLE)
                 r["pix"] = lab[::step][:PIX_SAMPLE].astype(int).tolist()
-                floor = img[int(min(y1 + 0.02 * h, img.shape[0] - 1)):int(min(y1 + 0.12 * h, img.shape[0])),
-                            int(max(x0, 0)):int(min(x1, img.shape[1]))]
+                r.pop("floor", None)
+                floor_top, floor_bottom = (min(image_h, max(0, int(value))) for value in (y1 + 0.02 * h, y1 + 0.12 * h))
+                floor_left, floor_right = (min(image_w, max(0, int(value))) for value in (x0, x1))
+                floor = img[floor_top:floor_bottom, floor_left:floor_right]
                 if floor.size:
                     r["floor"] = np.median(cv2.cvtColor(floor, cv2.COLOR_BGR2LAB).reshape(-1, 3), axis=0).astype(int).tolist()
 

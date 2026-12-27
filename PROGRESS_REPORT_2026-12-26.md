@@ -102,6 +102,21 @@ offline. There is no API schema change, migration, backfill or new attribution
 claim. Large-cohort performance and live acceptance remain unverified. See
 `backend/docs/clip-association.md`.
 
+## Visible holder-color evidence follow-up
+
+The possession reader could label the last image row as floor when the player's
+feet were at or beyond the frame boundary. A synthetic control shows that this
+fabricated floor sample can erase a clear jersey pixel vote. Floor crops now
+stay within visible bounds; empty floor evidence remains absent without losing
+valid torso evidence. In-frame crops, thresholds and event rules are unchanged.
+
+Four new tests reproduce five prior failing checks; all 47 focused checks and
+866 ML/worker tests pass offline. A read-only census of 1,322 Mitty and 1,622
+Riordan cached holds found zero empty visible floor regions, with all four
+tracks/cache input hashes unchanged. This improves boundary correctness but
+establishes no accuracy gain on those games. No inference, real-film decoding,
+cache rewrite or training was performed. See `ml/docs/holder_floor_visibility.md`.
+
 ## Main priority and remaining work
 
 1. Confirm the intended deployment and database independently, then have the
