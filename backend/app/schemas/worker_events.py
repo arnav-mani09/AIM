@@ -2,6 +2,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationInfo, model_validator
 
+from app.schemas.player_number import StoredPlayerNumber
+
 
 class WorkerEventDetail(BaseModel):
     court_x: float | None = Field(default=None, strict=True, allow_inf_nan=False)
@@ -17,7 +19,7 @@ class WorkerEvent(BaseModel):
     point_value_source: Literal["model"] | None = None
     made: bool | None = Field(default=None, strict=True)
     confidence: float = Field(strict=True, ge=0, le=1, allow_inf_nan=False)
-    player_number: int | None = Field(default=None, strict=True)
+    player_number: StoredPlayerNumber | None = Field(default=None, strict=True)
     detail: WorkerEventDetail | None = None
 
     @model_validator(mode="after")

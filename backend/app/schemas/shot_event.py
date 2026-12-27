@@ -2,6 +2,7 @@ from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from app.schemas.player_number import StoredPlayerNumber
 from app.services.point_value_provenance import resolve_point_value
 
 Team = Literal["valley", "opponent"]
@@ -81,7 +82,7 @@ class ShotEventPatch(BaseModel):
     made: bool | None = None
     team: Team | None = None
     shot_type: ShotType | None = None
-    player_number: int | None = None
+    player_number: StoredPlayerNumber | None = None
     status: Status | None = None
     t: float | None = Field(default=None, ge=0, allow_inf_nan=False)
 
@@ -99,7 +100,7 @@ class ShotEventCreate(BaseModel):
     team: Team
     shot_type: ShotType
     made: bool
-    player_number: int | None = None
+    player_number: StoredPlayerNumber | None = None
 
 
 class TeamLine(BaseModel):

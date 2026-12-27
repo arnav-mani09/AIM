@@ -134,6 +134,22 @@ class ShotEventsTest(unittest.TestCase):
         self.assertEqual((r.json()["status"], r.json()["confidence"]), ("fixed", 1.0))
         self.assertEqual(self.client.get(self.base).json()["box_score"]["opponent"]["pts"], 2)
 
+    def test_unstorable_manual_player_numbers_fail_before_any_changes(self):
+        before = self.client.get(self.base).json()
+        event_id = before["events"][0]["id"]
+        for number in (2 ** 31, -(2 ** 31) - 1, 2 ** 63):
+            with self.subTest(player_number=number):
+                response = self.client.post(self.base, json={
+                    "t": 50, "team": "opponent", "shot_type": "ft", "made": True,
+                    "player_number": number,
+                })
+                self.assertEqual(response.status_code, 422, response.text)
+                response = self.client.patch(f"{self.base}/{event_id}", json={
+                    "made": False, "player_number": number,
+                })
+                self.assertEqual(response.status_code, 422, response.text)
+                self.assertEqual(self.client.get(self.base).json(), before)
+
     def test_out_of_film_manual_shot_is_rejected_without_changing_stats(self):
         with self.Session() as db:
             db.get(GameUpload, self.upload_id).duration_seconds = 60

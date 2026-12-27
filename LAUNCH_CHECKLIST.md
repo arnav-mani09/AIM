@@ -6,6 +6,13 @@ or accurate basketball statistics. Review remains optional for coaches.
 
 ## Latest local verification
 
+- December 26 publication follow-up: same-name roster players remain separate
+  in recorded-event insights. Out-of-storage-range worker/manual player numbers
+  are rejected before writes; invalid completed jobs become recoverable errors
+  without replacing previous results. All 727 backend tests, frontend reliability,
+  TypeScript and 862 ML/worker tests pass offline. The interrupted pipeline check
+  was rerun separately. No migration or live accuracy claim; see
+  `backend/docs/stat-identity-boundaries.md`.
 - December 26 correction follow-up: removing a player from a non-shot manual
   event preserves authorized team scope instead of rejecting the correction or
   hiding the event. Shots still require a shooter; all 33 focused ownership and

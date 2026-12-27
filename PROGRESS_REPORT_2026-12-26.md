@@ -52,6 +52,25 @@ rejected corrections save none of the submitted fields. All 33 focused ownership
 and game-boundary tests and the final 719-test backend integration run pass. This replaces
 the old blanket rejection guard with retained ownership, not guessed attribution.
 
+## Player identity and publication follow-up
+
+Recorded-event player insights now count by roster ID instead of name, so
+same-name teammates no longer have their involvement counts merged. Additive
+player ID and jersey fields distinguish those records without changing team
+totals or claiming automatic video attribution.
+
+Worker and manual-shot inputs now reject player numbers outside signed 32-bit
+storage bounds before persistence. A completed malformed worker result previously
+raised an SQLite integer overflow and remained running across repeated polls.
+It now becomes a recoverable event error, clears the completed job ID and retains
+prior results. Null and normal numbers remain supported; this is a storage limit,
+not a basketball jersey rule. No migration is needed.
+
+Verification passes: 727 backend tests, frontend reliability, TypeScript and
+862 ML/worker tests. The first combined process was interrupted during the
+ML/worker suite; that suite was rerun successfully on its own. All execution
+was offline and synthetic. See `backend/docs/stat-identity-boundaries.md`.
+
 ## Main priority and remaining work
 
 1. Confirm the intended deployment and database independently, then have the

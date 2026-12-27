@@ -41,6 +41,41 @@ class WorkerEventResultTest(ProcessingFixture):
     def test_missing_events_does_not_erase_existing_drafts(self):
         self.assert_rejected({"events_key": "game.tracks.events.json"})
 
+    def test_oversized_player_number_terminates_invalid_completed_job(self):
+        for number in (2 ** 63, -(2 ** 63) - 1, 2 ** 31, -(2 ** 31) - 1):
+            with self.subTest(player_number=number):
+                self.db.rollback()
+                upload = self.db.get(GameUpload, self.upload_id)
+                upload.events_status = "running"
+                upload.events_job_id = "current-call"
+                self.db.commit()
+                self.assert_rejected({"version": 5, "events_key": "game.tracks.events.json", "events": [
+                    {**self.event, "point_value_source": "model", "player_number": number},
+                ]})
+                with patch("app.services.film_processing.modal.FunctionCall.from_id") as from_id:
+                    self.service().refresh_events(self.upload_id)
+                from_id.assert_not_called()
+
+    def test_normal_player_number_publishes_completed_job(self):
+        upload = self.collect({"version": 5, "events_key": "game.tracks.events.json", "events": [
+            {**self.event, "point_value_source": "model", "player_number": 23},
+        ]})
+        self.assertEqual(upload.events_status, "done")
+        self.assertIsNone(upload.events_job_id)
+        self.assertEqual(self.db.query(ShotEvent).one().player_number, 23)
+
+    def test_direct_loader_rejects_unstorable_number_before_replacing_drafts(self):
+        upload = self.db.get(GameUpload, self.upload_id)
+        previous_info = copy.deepcopy(upload.events_info)
+        with self.assertRaises(ValueError):
+            shot_events.load_events(self.db, upload, {"events": [
+                self.event, {**self.event, "t": 20, "player_number": 2 ** 63},
+            ]})
+        self.assertEqual(list(self.db.deleted), [])
+        self.assertEqual(list(self.db.new), [])
+        self.assertEqual(upload.events_info, previous_info)
+        self.assertEqual(self.db.query(ShotEvent).one().id, self.previous_id)
+
     def test_event_artifact_must_match_current_tracks(self):
         for key in ("foreign.tracks.events.json", "game.tracks-other-model.events.json",
                     "game.tracks.json"):

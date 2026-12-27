@@ -111,6 +111,27 @@ class LegacyStatsTest(unittest.TestCase):
         self.event(shot_made=False, shot_value=2)
         self.assertEqual(self.get().json()["summary"]["effective_fg"], 0.0)
 
+    def test_same_name_players_keep_separate_recorded_event_insights(self):
+        teammate = Player(name=self.player.name, jersey_number="12", team_id=self.team.id)
+        self.db.add(teammate)
+        self.db.commit()
+        self.foreign_player.name = self.player.name
+        self.db.commit()
+        self.event()
+        self.event()
+        self.event(player_id=teammate.id)
+        self.event(player_id=self.foreign_player.id)
+        self.event(player_id=teammate.id, review_status="rejected")
+        data = self.get().json()
+        self.assertEqual(data["recorded_event_count"], 3)
+        self.assertEqual(len(data["insights"]), 2)
+        first, second = data["insights"]
+        self.assertEqual((first["player_id"], second["player_id"]), (self.player.id, teammate.id))
+        self.assertEqual((first["jersey_number"], second["jersey_number"]), ("1", "12"))
+        self.assertEqual((first["player"], second["player"]), (self.player.name, self.player.name))
+        self.assertIn("2 recorded confirmed events", first["detail"])
+        self.assertIn("1 recorded confirmed events", second["detail"])
+
     def test_unknown_point_value_prevents_partial_efg(self):
         self.event(shot_made=True, shot_value=None)
         self.event(shot_made=False, shot_value=2)

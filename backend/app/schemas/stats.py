@@ -10,6 +10,8 @@ class PossessionSplit(BaseModel):
 
 class PlayerInsight(BaseModel):
     player: str
+    player_id: int | None = None
+    jersey_number: str | None = None
     label: str
     detail: str
 

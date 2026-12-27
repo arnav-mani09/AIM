@@ -37,18 +37,22 @@ class StatsService:
             .all()
         )
 
-        player_counts: Counter[str] = Counter()
+        player_counts: Counter[int] = Counter()
+        players = {}
         for poss in possessions:
             if poss.player:
-                player_counts[poss.player.name] += 1
+                player_counts[poss.player.id] += 1
+                players[poss.player.id] = poss.player
 
         insights = [
             PlayerInsight(
-                player=name,
+                player=players[player_id].name,
+                player_id=player_id,
+                jersey_number=players[player_id].jersey_number,
                 label="Recorded events",
                 detail=f"Involved in {count} recorded confirmed events; not a full-game usage estimate",
             )
-            for name, count in player_counts.most_common(4)
+            for player_id, count in player_counts.most_common(4)
         ]
 
         shots = [possession for possession in possessions if possession.shot_made is not None]
