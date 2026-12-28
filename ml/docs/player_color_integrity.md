@@ -132,3 +132,32 @@ The full combined ML/worker run passes **571 tests**, with the existing seven
 rescan-safety tests run separately for their import-isolation requirement.
 Combined log: `/tmp/aim-model-suite-player-color.log`. No real-film accuracy or
 output-parity evaluation is implied by these synthetic regressions.
+
+## December 28: finite references and degenerate ties
+
+The offline `ColorCheck` accepted non-finite color references and selected group
+1 when comparisons against NaN could not establish either group as nearer. It
+also selected group 1 when the observed torso exactly matched two identical
+references: both distances were zero, so the previous ratio test did not mark
+the evidence ambiguous. These are synthetic numerical correctness failures,
+not evidence that current game caches contain those references.
+
+References now require two three-channel, finite Lab vectors in `[0, 255]`
+before acquiring a video capture. Malformed shape/type/range errors raise
+`ValueError` rather than leaking into distance comparisons or relying on an
+incidental indexing/unpacking exception. Exact equal distances abstain,
+including the zero/zero case. The existing 1.2 distance-ratio threshold remains
+unchanged, as do valid clear-color, uncertain-color, crop, clock and cleanup
+controls. An abstention does not manufacture a replacement player identity.
+
+Three added test methods cover degenerate ties, malformed/non-finite reference
+vectors and ordering controls. The existing malformed-reference lifetime test
+now expects the explicit validation error. Against the parent source the
+expanded 19-method suite has 11 failures and four errors; these arise from
+synthetic reference fixtures and the strengthened error contract, not missing
+dependencies. No real video capture is opened by the tests.
+
+The final pipeline passes all 892 ML/worker tests with OS network denial.
+The backend/frontend source is unchanged from the preceding full passing
+checkpoint (741 backend tests, frontend reliability and TypeScript). No current
+game cache or film was regenerated for this reference-validation follow-up.

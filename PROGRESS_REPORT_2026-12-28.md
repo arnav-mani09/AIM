@@ -2,6 +2,14 @@
 
 ## Verified local work
 
+Offline jersey-color checks now reject malformed/non-finite Lab references
+before capture acquisition and abstain on exact distance ties, including two
+identical references matching the torso. Previously these cases could select
+group 1 without evidence. The existing uncertainty threshold is unchanged;
+synthetic controls cover clear/uncertain colors and capture cleanup. See
+`ml/docs/player_color_integrity.md`. No real-film accuracy gain is claimed.
+All 892 ML/worker tests pass with OS network denial after this follow-up.
+
 Offline shooter attribution now preserves valid gather evidence at timestamp
 zero instead of using a later shot-relative window and potentially selecting
 another player. Six synthetic methods reproduce three earlier failing checks;

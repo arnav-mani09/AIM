@@ -133,8 +133,15 @@ class ColorCheck:
                 or any(type(dimension) is not int or dimension <= 0 for dimension in frame_size)):
             raise ValueError("Tracks frame_size must contain positive integer width and height")
         self.frame_size = tuple(frame_size)
+        centers = doc.get("group_centers_lab")
+        if (not isinstance(centers, (list, tuple)) or len(centers) != 2
+                or any(not isinstance(center, (list, tuple)) or len(center) != 3
+                       or any(type(value) not in (int, float) or not math.isfinite(value)
+                              or not 0 <= value <= 255 for value in center)
+                       for center in centers)):
+            raise ValueError("Color references must contain two finite Lab triplets in [0, 255]")
         # Same feature as shot_split.jersey_groups: brightness counts for half.
-        self.centers = [np.array([0.5 * c[0], c[1], c[2]]) for c in doc["group_centers_lab"]]
+        self.centers = [np.array([0.5 * c[0], c[1], c[2]]) for c in centers]
         self.cap = cv2.VideoCapture(str(video))
 
     def group(self, t, box):
@@ -159,7 +166,7 @@ class ColorCheck:
         m = np.median(lab, axis=0)
         f = np.array([0.5 * m[0], m[1], m[2]])
         d0, d1 = (np.linalg.norm(f - c) for c in self.centers)
-        if min(d0, d1) * 1.2 > max(d0, d1):
+        if d0 == d1 or min(d0, d1) * 1.2 > max(d0, d1):
             return None  # too close to call (shadow, two players in one box)
         return 0 if d0 < d1 else 1
 

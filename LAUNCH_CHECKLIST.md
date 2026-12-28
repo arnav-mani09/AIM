@@ -6,6 +6,10 @@ or accurate basketball statistics. Review remains optional for coaches.
 
 ## Latest local verification
 
+- December 28 offline color follow-up: malformed/non-finite references reject
+  before capture acquisition, and exact equal-distance evidence abstains instead
+  of favoring group 1. The uncertainty ratio is unchanged; synthetic controls
+  preserve valid crop/clock/cleanup behavior. See `ml/docs/player_color_integrity.md`.
 - December 28 offline attribution follow-up: timestamp-zero gather evidence is
   preserved in candidate windows and color-box lookup. Positive/missing gather
   and free-throw timing retain existing behavior. Synthetic tests reproduce

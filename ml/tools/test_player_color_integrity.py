@@ -76,6 +76,33 @@ class PlayerColorIntegrityTests(unittest.TestCase):
                 self.image[:] = brightness
                 self.assertEqual(self.check().group(1, [1, 0, 0, 20, 20, 0.9, 7]), expected)
 
+    def test_identical_exact_color_references_abstain_in_both_orders(self):
+        color = cv2.cvtColor(self.image, cv2.COLOR_BGR2LAB)[0, 0].tolist()
+        for centers in ([color, color], list(reversed([color, color]))):
+            with self.subTest(centers=centers):
+                self.doc["group_centers_lab"] = centers
+                self.assertIsNone(self.check().group(1, [1, 0, 0, 20, 20, 0.9, 7]))
+
+    def test_invalid_color_references_reject_before_capture(self):
+        valid = [0, 128, 128]
+        for centers in (None, [], [valid], [valid] * 3, [valid, [0]],
+                        [valid, [float("nan"), 128, 128]],
+                        [valid, [float("inf"), 128, 128]],
+                        [valid, [float("-inf"), 128, 128]],
+                        [valid, [True, 128, 128]], [valid, ["0", 128, 128]],
+                        [valid, [-1, 128, 128]], [valid, [256, 128, 128]]):
+            with self.subTest(centers=centers):
+                self.doc["group_centers_lab"] = centers
+                self.capture.reset_mock()
+                with self.assertRaises(ValueError):
+                    self.check()
+                self.capture.assert_not_called()
+
+    def test_reference_order_swaps_clear_group_without_changing_uncertainty(self):
+        self.assertEqual(self.check().group(1, [1, 0, 0, 20, 20, 0.9, 7]), 0)
+        self.doc["group_centers_lab"].reverse()
+        self.assertEqual(self.check().group(1, [1, 0, 0, 20, 20, 0.9, 7]), 1)
+
     def test_failed_read_remains_unknown(self):
         self.cap.read.return_value = (False, None)
         self.assertIsNone(self.check().group(1, [1, 0, 0, 20, 20, 0.9, 7]))
@@ -175,7 +202,7 @@ class PlayerColorIntegrityTests(unittest.TestCase):
 
     def test_invalid_centers_do_not_leave_acquired_capture(self):
         self.doc["group_centers_lab"] = [[0]]
-        with self.assertRaises(IndexError):
+        with self.assertRaises(ValueError):
             self.check()
         self.assertEqual(self.capture.call_count, self.cap.release.call_count)
 
