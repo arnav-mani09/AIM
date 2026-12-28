@@ -6,6 +6,11 @@ or accurate basketball statistics. Review remains optional for coaches.
 
 ## Latest local verification
 
+- December 28 offline attribution follow-up: timestamp-zero gather evidence is
+  preserved in candidate windows and color-box lookup. Positive/missing gather
+  and free-throw timing retain existing behavior. Synthetic tests reproduce
+  wrong-player/wrong-box selection before the fix; see
+  `ml/docs/player_gather_time.md`. No production jersey-attribution claim.
 - December 28 publication follow-up: backend validation now rejects duplicate
   worker event identities before replacing drafts. Prior results survive invalid
   completed jobs; distinct coincident types/teams remain supported. All 97

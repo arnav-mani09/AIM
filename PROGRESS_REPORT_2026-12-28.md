@@ -2,6 +2,18 @@
 
 ## Verified local work
 
+Offline shooter attribution now preserves valid gather evidence at timestamp
+zero instead of using a later shot-relative window and potentially selecting
+another player. Six synthetic methods reproduce three earlier failing checks;
+positive/missing gather and free-throw controls remain unchanged. See
+`ml/docs/player_gather_time.md`. This is not a production jersey-recognition or
+measured accuracy claim.
+
+The updated pipeline passes all 889 ML/worker tests. Track-only comparison of
+the two existing development games preserves every attribution output and all
+nine bound input hashes; no film is read. Backend/frontend verification remains
+the full passing checkpoint listed next.
+
 Backend publication now enforces the worker's existing exact event-identity
 uniqueness rule. Duplicate shot/rebound payloads are rejected before replacing
 prior results, rather than being counted twice. Five synthetic regressions

@@ -171,6 +171,7 @@ def find_shooter(g: Game, shot, three, team_group, check=None):
     clearly the other team's at that moment is skipped."""
     cands = []
     tid = three.get("shooter_track") if three else None
+    take = three.get("take") if three else None
     if tid is not None and three.get("shooter_from") == "ball at the gather":
         grp = g.tracks.get(str(tid), {}).get("group")
         if grp == team_group or grp == "unsure" or check is not None:
@@ -181,12 +182,11 @@ def find_shooter(g: Game, shot, three, team_group, check=None):
         # later windows pick up players in the lane under the ball's flight.
         t0, t1 = shot["t"] - 3.5, shot["t"] - 0.8
     else:
-        take = three.get("take") if three else None
-        t0, t1 = (take - 0.5, take + 0.2) if take else (shot["t"] - 1.8, shot["t"] - 0.6)
+        t0, t1 = (take - 0.5, take + 0.2) if take is not None else (shot["t"] - 1.8, shot["t"] - 0.6)
     for t in nearest_to_ball(g, t0, t1, team_group):
         if all(t != c for c, _ in cands):
             cands.append((t, "nearest to ball"))
-    when = (three.get("take") or shot["t"] - 1.0) if shot["kind"] == "FG" else shot["t"] - 1.6
+    when = (take if take is not None else shot["t"] - 1.0) if shot["kind"] == "FG" else shot["t"] - 1.6
     for tid, how in cands:
         box_t, box = track_box_near(g, tid, when)
         if check is not None and box is not None:
