@@ -3,6 +3,7 @@ import contextlib
 import io
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -66,6 +67,37 @@ class ThreePointEvaluationTest(unittest.TestCase):
         result, output = self.report([], [])
         self.assertEqual(result, (0, 0))
         self.assertIn("FG value coverage: 0/0 resolved; 0 unknown", output)
+
+
+class HudlGameScopeTest(unittest.TestCase):
+    def read(self, content, game):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "scores.yaml"
+            path.write_text(content)
+            with patch.object(evaluation, "HUDL", path):
+                return evaluation.hudl_threes(game)
+
+    def test_missing_team_cannot_read_next_game_totals(self):
+        content = ("games:\n  - id: first\n    valley: {fg3: 1/2}\n"
+                   "  - id: second\n    valley: {fg3: 3/4}\n    opponent: {fg3: 5/6}\n")
+        with self.assertRaises(ValueError):
+            self.read(content, "first")
+
+    def test_prefix_game_id_cannot_match_different_game(self):
+        content = ("games:\n  - id: first-extra\n    valley: {fg3: 1/2}\n"
+                   "    opponent: {fg3: 3/4}\n")
+        with self.assertRaises(ValueError):
+            self.read(content, "first")
+
+    def test_exact_game_and_teams_are_preserved(self):
+        content = ("games:\n  - id: first-extra\n    valley: {fg3: 1/2}\n"
+                   "    opponent: {fg3: 3/4}\n  - id: first\n"
+                   "    valley: {fg3: 5/6}\n    opponent: {fg3: 7/8}\n")
+        self.assertEqual(self.read(content, "first"), {"Valley": (5, 6), "Opponent": (7, 8)})
+
+    def test_missing_game_has_explicit_rejection(self):
+        with self.assertRaises(ValueError):
+            self.read("games:\n  - id: other\n    valley: {fg3: 1/2}\n", "missing")
 
 
 if __name__ == "__main__":

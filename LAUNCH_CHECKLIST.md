@@ -6,6 +6,10 @@ or accurate basketball statistics. Review remains optional for coaches.
 
 ## Latest local verification
 
+- December 28 evaluation follow-up: comparison three-point totals are scoped to
+  exact game blocks. Missing team totals and game-ID prefixes cannot silently
+  borrow another matchup's data. Synthetic controls cover both rejections and
+  valid counts; see `ml/docs/three_point_evaluation_coverage.md`.
 - December 26 made-event evaluation follow-up: unresolved made field goals no
   longer become two points in scoreboard-comparison totals. Exact scoring is
   nullable with known subtotals and unknown counts; event precision/recall is

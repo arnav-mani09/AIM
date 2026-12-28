@@ -1,0 +1,24 @@
+# AIM progress report — December 28, 2026
+
+## Verified local work
+
+The three-point evaluator now reads comparison totals only from the exact game
+block. Missing team data and prefix-match IDs can no longer silently substitute
+another game's totals. Four synthetic tests reproduce the previous failures;
+valid exact-game controls remain unchanged. This follows the pushed abstention
+and unresolved-total fixes in `c998a10` and `7e21854`.
+
+## Remaining priorities
+
+- Continue checking production model/event boundaries with synthetic repros;
+  fixes to measurement do not establish better basketball predictions.
+- Confirm the authorized deployment/database target, backups and migration
+  rollout through `0023`, then verify compatible backend, frontend and worker.
+- Verify storage, email, signed playback and a full authorized coach walkthrough,
+  including mobile behavior and recovery. No live deployment is certified here.
+- Obtain independent unseen-film labels and measure event recall, point-value
+  coverage, attribution and correction burden. Existing games are development
+  data, not independent holdouts. Review remains optional; assists/steals hidden.
+
+No inference, training, real-film decoding, live migration or manual deployment
+was performed. Source pushes are not proof of successful deployment.

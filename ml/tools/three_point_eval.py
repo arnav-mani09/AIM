@@ -39,10 +39,14 @@ GAMES = {
 def hudl_threes(name):
     """{team: (made, attempts)} from the Hudl box score file, found by the game id."""
     text = HUDL.read_text()
-    i = text.find("id: " + name)
+    game = re.search(r"(?m)^  - id: " + re.escape(name) + r"\s*$([\s\S]*?)(?=^  - id: |\Z)", text)
+    if game is None:
+        raise ValueError(f"No Hudl totals for {name}")
     out = {}
     for team in ("valley", "opponent"):
-        m = re.search(team + r":\s*\{[^}]*?fg3:\s*(\d+)/(\d+)", text[i:])
+        m = re.search(r"(?m)^\s+" + team + r":\s*\{[^}]*?fg3:\s*(\d+)/(\d+)", game.group(1))
+        if m is None:
+            raise ValueError(f"No Hudl {team} three-point totals for {name}")
         out[team.capitalize()] = (int(m.group(1)), int(m.group(2)))
     return out
 

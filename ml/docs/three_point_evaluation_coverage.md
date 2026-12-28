@@ -58,3 +58,14 @@ Both film-enabled and no-film CLI paths show unknown counts and known subtotals.
 Unavailable exact totals never produce a numerical difference against Hudl.
 No-film mode continues to explicitly suppress value totals. Reports remain
 development diagnostics, not independent full-game accuracy certification.
+
+## December 28: game-scoped comparison totals
+
+The three-point evaluator previously searched from a game-ID substring through
+the rest of the box-score file. Missing opponent totals could therefore silently
+come from the next game; a prefix ID could select a different matchup. Four
+synthetic regressions reproduced three assertion failures and one unstructured
+missing-game error before the fix. The parser now requires the exact game block
+and both teams' three-point totals within it, raising `ValueError` otherwise.
+Exact-game controls preserve valid counts. No real labels, films or score files
+were modified, and no new accuracy measurement was made.
