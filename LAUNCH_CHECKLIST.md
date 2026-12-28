@@ -6,6 +6,15 @@ or accurate basketball statistics. Review remains optional for coaches.
 
 ## Latest local verification
 
+- December 28 bounded experiment: a two-epoch L4 smoke completed on existing
+  labeled images, with isolated snapshot, fixed resources and no GPU fallback.
+  Original annotations are preserved. 65 focused training controls and all 919
+  ML/worker tests pass offline. Detector AP 0.611514 on 44 reused development
+  frames is not box-score accuracy or an independent improvement result. No
+  production-model promotion. See `ml/docs/budget_training_smoke_20261228.md`.
+- Six proposed online game/statistics pairs are split into training, development
+  and reserved tests. File access, permission and complete usable coverage are
+  still gates. See `ml/docs/online_game_shortlist_20261228.md`.
 - December 28 event-time follow-up: worker adapters retain supplied observation
   times and validate original window bounds. Distinct identities no longer
   merge through centisecond rounding; exact duplicates still reject. All 900

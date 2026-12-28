@@ -226,15 +226,19 @@ class Exp(BaseExp):
 
 # Any of these works; Modal takes whichever is free first (L4 is cheapest).
 @app.function(image=image, gpu=["L4", "A10G", "L40S"], volumes={VOL: volume}, timeout=3 * 60 * 60)
-def train(name: str, epochs: int, batch: int) -> dict:
+def train(name: str, epochs: int, batch: int, dataset_directory: str = "dataset") -> dict:
     validate_launch_arguments(name, epochs, batch)
+    if dataset_directory != "dataset":
+        if not isinstance(dataset_directory, str) or not dataset_directory.startswith("datasets/"):
+            raise ValueError("Invalid training dataset directory")
+        validate_run_name(dataset_directory[len("datasets/"):])
     import shutil
     import sys
 
     runs = VOL / "runs"
     with TemporaryDirectory(prefix="aim-dataset-") as directory:
         data = Path(directory) / "dataset"
-        shutil.copytree(VOL / "dataset", data)
+        shutil.copytree(VOL / dataset_directory, data)
         training_inputs = validate_training_dataset(data)
         out = runs / name
         if out.exists():

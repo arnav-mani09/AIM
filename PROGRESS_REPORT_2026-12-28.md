@@ -2,6 +2,24 @@
 
 ## Verified local work
 
+The first user-authorized bounded L4 training smoke completed using an
+isolated copy of existing labels: two epochs, batch four, 900-second function
+timeout, fixed CPU/RAM limits, no function retries or GPU fallback. Two tiny
+negative box-coordinate roundoff values are normalized only in the copy and
+logged; original annotations remain unchanged. Both epochs, validation and
+artifact download completed; safe weights loading confirms four classes and
+input size 960. Detector COCO AP is 0.611514 on 44 reused development images,
+not box-score accuracy or evidence of improvement over v4. Billing remains
+unverified; no production promotion occurred.
+65 focused tests and all 919 ML/worker tests pass offline. See
+`ml/docs/budget_training_smoke_20261228.md`.
+
+Six official-channel broadcast/official-statistics pairs are sourced, with three
+proposed training games, one development game and two reserved end-to-end tests.
+Usable-file access, training permission and continuous court coverage remain
+unverified. No online footage was downloaded or used. See
+`ml/docs/online_game_shortlist_20261228.md`.
+
 Worker shot/play adapters now preserve supplied event timestamps instead of
 rounding to centiseconds. This prevents distinct synthetic identities from
 merging and rejects outside-window plays previously admitted by rounded bounds.
@@ -67,5 +85,6 @@ and unresolved-total fixes in `c998a10` and `7e21854`.
   coverage, attribution and correction burden. Existing games are development
   data, not independent holdouts. Review remains optional; assists/steals hidden.
 
-No inference, training, real-film decoding, live migration or manual deployment
-was performed. Source pushes are not proof of successful deployment.
+The newly authorized smoke uses existing labeled frames, not real-film decoding
+or the online shortlist. No live migration or manual deployment was performed.
+Source pushes are not proof of successful deployment or improved model accuracy.
