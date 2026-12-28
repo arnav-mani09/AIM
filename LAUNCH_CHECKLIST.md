@@ -6,6 +6,12 @@ or accurate basketball statistics. Review remains optional for coaches.
 
 ## Latest local verification
 
+- December 28 upload recovery follow-up: storage 403 can refresh that part's
+  signed URL within the existing retry bound. Cancellation prevents late PUTs;
+  failed renewal/control POSTs are not automatically replayed. All 32 upload
+  checks, full frontend reliability, TypeScript and targeted lint pass offline.
+  Live R2/browser acceptance remains outstanding. See
+  `aim-app/UPLOAD_CONTROL_RELIABILITY.md`.
 - December 28 offline color follow-up: malformed/non-finite references reject
   before capture acquisition, and exact equal-distance evidence abstains instead
   of favoring group 1. The uncertainty ratio is unchanged; synthetic controls

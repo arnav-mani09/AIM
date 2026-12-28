@@ -211,6 +211,84 @@ test("part PUT retries do not replay signing POST", async () => {
   assert.equal(current.calls.sign.length, 2);
 });
 
+test("storage 403 refreshes only the rejected part URL before retry", async () => {
+  let generation = 0;
+  const current = harness({
+    list: () => [{ part_number: 2, size: 4 }],
+    sign: () => [{ part_number: 1, url: `https://synthetic.invalid/generation/${++generation}` }],
+    put: (xhr) => queueMicrotask(() => xhr.finish(xhr.url.endsWith("/1") ? 403 : 200)),
+  });
+  const result = await current.uploadFilm(current.options);
+  assert.equal(result.status, "processing");
+  assert.equal(current.calls.sign.length, 2);
+  assert.equal(current.calls.put.length, 2);
+  assert.notEqual(current.calls.put[0].url, current.calls.put[1].url);
+  assert.deepEqual(current.calls.sign.map((call) => Array.from(call[3])), [[1], [1]]);
+  assert.equal(current.calls.complete.length, 1);
+});
+
+test("storage 403 recovery retains the four-attempt bound", async () => {
+  const current = harness({
+    list: () => [{ part_number: 2, size: 4 }],
+    put: (xhr) => queueMicrotask(() => xhr.finish(403)),
+  });
+  await assert.rejects(current.uploadFilm(current.options), (error) => {
+    assert.equal(error.session.uploadId, 7);
+    return /Part upload failed \(403\)/.test(error.message);
+  });
+  assert.equal(current.calls.put.length, 4);
+  assert.equal(current.calls.sign.length, 4);
+  assert.equal(current.calls.complete.length, 0);
+});
+
+test("failed signature renewal is not automatically replayed", async () => {
+  let generation = 0;
+  const current = harness({
+    list: () => [{ part_number: 2, size: 4 }],
+    sign: () => {
+      if (++generation > 1) throw new TeamApiError("Renewal rejected", 403);
+      return [{ part_number: 1, url: "https://synthetic.invalid/rejected" }];
+    },
+    put: (xhr) => queueMicrotask(() => xhr.finish(403)),
+  });
+  await assert.rejects(current.uploadFilm(current.options), (error) => {
+    assert.equal(error.session.uploadId, 7);
+    return error.message === "Renewal rejected";
+  });
+  assert.equal(current.calls.sign.length, 2);
+  assert.equal(current.calls.put.length, 1);
+  assert.equal(current.calls.complete.length, 0);
+});
+
+test("abort after rejected PUT cannot request another signature", async () => {
+  const controller = new AbortController();
+  const current = harness({
+    list: () => [{ part_number: 2, size: 4 }],
+    put: (xhr) => queueMicrotask(() => { xhr.finish(403); controller.abort(); }),
+  });
+  await assert.rejects(current.uploadFilm({ ...current.options, signal: controller.signal }), /Upload paused/);
+  assert.equal(current.calls.sign.length, 1);
+  assert.equal(current.calls.put.length, 1);
+  assert.equal(current.calls.complete.length, 0);
+});
+
+test("abort during signature renewal cannot issue a late PUT", async () => {
+  const controller = new AbortController();
+  let generation = 0;
+  const current = harness({
+    list: () => [{ part_number: 2, size: 4 }],
+    sign: () => {
+      if (++generation > 1) controller.abort();
+      return [{ part_number: 1, url: `https://synthetic.invalid/generation/${generation}` }];
+    },
+    put: (xhr) => queueMicrotask(() => xhr.finish(403)),
+  });
+  await assert.rejects(current.uploadFilm({ ...current.options, signal: controller.signal }), /Upload paused/);
+  assert.equal(current.calls.sign.length, 2);
+  assert.equal(current.calls.put.length, 1);
+  assert.equal(current.calls.complete.length, 0);
+});
+
 test("abort after signing does not issue a late PUT", async () => {
   const controller = new AbortController();
   const current = harness({ sign: () => {

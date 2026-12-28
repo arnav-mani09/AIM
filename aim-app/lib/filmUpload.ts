@@ -230,12 +230,16 @@ export async function uploadFilm(options: FilmUploadOptions): Promise<GameUpload
       for (let n = remaining.shift(); n !== undefined && !stop.signal.aborted; n = remaining.shift()) {
         const partNumber = n;
         const body = file.slice((partNumber - 1) * active.partSize, partNumber * active.partSize);
-        const [signed] = await signFilmUploadParts(token, teamId, active.uploadId, [partNumber], stop.signal);
+        let [signed] = await signFilmUploadParts(token, teamId, active.uploadId, [partNumber], stop.signal);
         await withRetries(stop.signal, async () => {
           await putPart(signed.url, body, stop.signal, (bytes) => {
             loaded.set(partNumber, bytes);
             reportProgress();
           });
+        }, undefined, async (error) => {
+          if (error instanceof PartUploadError && error.status === 403) {
+            [signed] = await signFilmUploadParts(token, teamId, active.uploadId, [partNumber], stop.signal);
+          }
         });
         confirmed.add(partNumber);
         loaded.set(partNumber, body.size);
@@ -278,7 +282,8 @@ function throwIfAborted(signal: AbortSignal | undefined) {
 async function withRetries<Result>(
   signal: AbortSignal | undefined,
   attempt: () => Promise<Result>,
-  shouldRetry: (error: unknown) => boolean = () => true
+  shouldRetry: (error: unknown) => boolean = () => true,
+  beforeRetry?: (error: unknown) => Promise<void>
 ): Promise<Result> {
   for (let i = 0; ; i += 1) {
     throwIfAborted(signal);
@@ -297,7 +302,16 @@ async function withRetries<Result>(
         }, RETRY_DELAYS_MS[i]);
         signal?.addEventListener("abort", abort, { once: true });
       });
+      throwIfAborted(signal);
+      await beforeRetry?.(error);
     }
+  }
+}
+
+class PartUploadError extends Error {
+  constructor(public readonly status: number) {
+    super(`Part upload failed (${status})`);
+    this.name = "PartUploadError";
   }
 }
 
@@ -345,7 +359,7 @@ function putPart(
     };
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) finish();
-      else finish(new Error(`Part upload failed (${xhr.status})`));
+      else finish(new PartUploadError(xhr.status));
     };
     xhr.onerror = () => finish(new Error("Network error while uploading"));
     xhr.onabort = () => finish(new Error("Upload paused."));

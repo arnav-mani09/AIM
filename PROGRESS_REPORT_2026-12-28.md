@@ -2,6 +2,13 @@
 
 ## Verified local work
 
+Browser multipart uploads now obtain a fresh signature for a part rejected with
+storage HTTP 403 before its next bounded retry. Other failures keep their URL,
+failed renewal POSTs are not replayed, and cancellation/four-attempt limits are
+preserved. All 32 upload checks, full frontend reliability, TypeScript and
+targeted lint pass offline. No live/browser/R2 verification is claimed. See
+`aim-app/UPLOAD_CONTROL_RELIABILITY.md`.
+
 Offline jersey-color checks now reject malformed/non-finite Lab references
 before capture acquisition and abstain on exact distance ties, including two
 identical references matching the torso. Previously these cases could select
