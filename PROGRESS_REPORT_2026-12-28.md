@@ -2,6 +2,15 @@
 
 ## Verified local work
 
+Worker shot/play adapters now preserve supplied event timestamps instead of
+rounding to centiseconds. This prevents distinct synthetic identities from
+merging and rejects outside-window plays previously admitted by rounded bounds.
+Eight regression methods reproduce six failures and one error before the fix;
+all 900 ML/worker tests pass afterward. A synthetic actual-worker-JSON to backend
+collector probe preserves exact times, unknown scoring and category coverage.
+No source-PTS or accuracy improvement is claimed. See
+`ml/docs/event_time_integrity.md`.
+
 Browser multipart uploads now obtain a fresh signature for a part rejected with
 storage HTTP 403 before its next bounded retry. Other failures keep their URL,
 failed renewal POSTs are not replayed, and cancellation/four-attempt limits are

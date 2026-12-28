@@ -278,7 +278,7 @@ class TracksAndSplitContractTest(unittest.TestCase):
                 "found": True, "start": 10.0, "end": 50.0, "halftime": [20.0, 30.0]}), \
                 patch.object(shot_events.shot_rules, "find_shots", return_value=found):
             result = shot_events.build_events(doc, possession=False)
-        self.assertEqual([event["t"] for event in result["events"]], [10.13, 40.0])
+        self.assertEqual([event["t"] for event in result["events"]], [10.126, 40.0])
         self.assertEqual([event["team"] for event in result["events"]], ["valley", "opponent"])
         self.assertEqual(result["dropped"]["warmup"], 1)
         self.assertIs(shot_events.shot_split.jersey_groups, original)

@@ -6,6 +6,12 @@ or accurate basketball statistics. Review remains optional for coaches.
 
 ## Latest local verification
 
+- December 28 event-time follow-up: worker adapters retain supplied observation
+  times and validate original window bounds. Distinct identities no longer
+  merge through centisecond rounding; exact duplicates still reject. All 900
+  ML/worker tests and a synthetic two-runtime backend-ingestion probe pass.
+  Source PTS/alignment and basketball accuracy remain unverified. See
+  `ml/docs/event_time_integrity.md`.
 - December 28 upload recovery follow-up: storage 403 can refresh that part's
   signed URL within the existing retry bound. Cancellation prevents late PUTs;
   failed renewal/control POSTs are not automatically replayed. All 32 upload

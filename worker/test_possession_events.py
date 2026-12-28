@@ -114,7 +114,7 @@ class SiteEventsTest(unittest.TestCase):
         self.assertEqual([(e["type"], e["team"], e["hidden"]) for e in out],
                          [("oreb", "valley", False), ("dreb", "opponent", False),
                           ("stl", "opponent", True), ("ast", "valley", True)])
-        self.assertEqual((out[0]["t"], out[0]["confidence"], out[1]["confidence"]), (10.12, 0.8, 0.5))
+        self.assertEqual((out[0]["t"], out[0]["confidence"], out[1]["confidence"]), (10.123, 0.8, 0.5))
         self.assertEqual(out[1]["detail"]["track"], 4)
         self.assertEqual(PE.site_events(raw[:1], film_read=False)[0]["confidence"], 0.56)
 

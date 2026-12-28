@@ -73,7 +73,7 @@ def _validate_events(events: list[dict], span: tuple, allowed_types: tuple) -> N
         if event.get("team") not in ("valley", "opponent"):
             raise ValueError("Invalid extracted event team")
         timestamp, confidence = event.get("t"), event.get("confidence")
-        if not _finite_number(timestamp) or not round(span[0], 2) <= timestamp <= round(span[1], 2):
+        if not _finite_number(timestamp) or not span[0] <= timestamp <= span[1]:
             raise ValueError("Invalid extracted event time")
         if not _finite_number(confidence) or not 0 <= confidence <= 1:
             raise ValueError("Invalid extracted event confidence")
@@ -265,7 +265,7 @@ def build_events(doc: dict, valley_jersey: str | None = None, opponent_jersey: s
                 parts["shot_type"] = type_sure   # counts toward the call's confidence
         events.append({
             "type": "shot",
-            "t": round(float(s["t"]), 2),
+            "t": float(s["t"]),
             "team": s["team"].lower(),
             "shot_type": shot_type,
             "point_value_source": "model",

@@ -64,7 +64,7 @@ def site_events(events: list[dict], film_read: bool) -> list[dict]:
         detail["film_read"] = film_read
         out.append({
             "type": e["type"],
-            "t": round(float(e["t"]), 2),
+            "t": float(e["t"]),
             "team": e["team"].lower(),
             "shot_type": "none",
             "made": False,
