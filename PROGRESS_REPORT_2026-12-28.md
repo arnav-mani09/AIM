@@ -2,6 +2,17 @@
 
 ## Verified local work
 
+Backend publication now enforces the worker's existing exact event-identity
+uniqueness rule. Duplicate shot/rebound payloads are rejected before replacing
+prior results, rather than being counted twice. Five synthetic regressions
+reproduce four previous failures; all 97 focused tests pass. Distinct teams,
+types and exact timestamps remain valid. See
+`backend/docs/worker-event-uniqueness.md`.
+
+The complete offline checkpoint passes all four checks: 741 backend tests,
+frontend reliability, TypeScript and 883 ML/worker tests, with OS network denial
+and isolated test configuration. This does not verify a live release.
+
 The three-point evaluator now reads comparison totals only from the exact game
 block. Missing team data and prefix-match IDs can no longer silently substitute
 another game's totals. Four synthetic tests reproduce the previous failures;

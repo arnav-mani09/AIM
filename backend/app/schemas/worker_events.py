@@ -60,6 +60,16 @@ class WorkerEventsPayload(BaseModel):
                 raise ValueError("Legacy workers cannot assert explicit value provenance")
         return self
 
+    @model_validator(mode="after")
+    def unique_events(self):
+        identities = set()
+        for event in self.events:
+            identity = (event.type, event.t, event.team)
+            if identity in identities:
+                raise ValueError("Duplicate worker event")
+            identities.add(identity)
+        return self
+
 
 class WorkerEventsResult(WorkerEventsPayload):
     events_key: str = Field(strict=True, min_length=1)

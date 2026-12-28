@@ -41,6 +41,36 @@ class WorkerEventResultTest(ProcessingFixture):
     def test_missing_events_does_not_erase_existing_drafts(self):
         self.assert_rejected({"events_key": "game.tracks.events.json"})
 
+    def test_duplicate_shots_do_not_replace_prior_results_with_double_points(self):
+        self.assert_rejected({"events_key": "game.tracks.events.json",
+                              "events": [self.event, copy.deepcopy(self.event)]})
+
+    def test_duplicate_plays_are_rejected_before_publication(self):
+        play = {"type": "oreb", "t": 20, "team": "valley", "confidence": 0.8}
+        self.assert_rejected({"events_key": "game.tracks.events.json", "events": [play, dict(play)]})
+
+    def test_legacy_implicit_shot_type_cannot_bypass_duplicate_check(self):
+        implicit = {key: value for key, value in self.event.items() if key != "type"}
+        self.assert_rejected({"events_key": "game.tracks.events.json", "events": [self.event, implicit]})
+
+    def test_direct_loader_rejects_duplicate_identity_before_mutations(self):
+        upload = self.db.get(GameUpload, self.upload_id)
+        previous_info = copy.deepcopy(upload.events_info)
+        with self.assertRaises(ValueError):
+            shot_events.load_events(self.db, upload, {"events": [self.event, dict(self.event, made=False)]})
+        self.assertEqual(list(self.db.deleted), [])
+        self.assertEqual(list(self.db.new), [])
+        self.assertEqual(upload.events_info, previous_info)
+        self.assertEqual(self.db.query(ShotEvent).one().id, self.previous_id)
+
+    def test_coincident_events_with_distinct_type_team_or_time_remain_valid(self):
+        events = [self.event, dict(self.event, team="opponent"), dict(self.event, t=12.01),
+                  {"type": "oreb", "t": 12, "team": "valley", "confidence": 0.8},
+                  {"type": "to", "t": 12, "team": "valley", "confidence": 0.8}]
+        upload = self.collect({"events_key": "game.tracks.events.json", "events": events})
+        self.assertEqual(upload.events_status, "done")
+        self.assertEqual(self.db.query(ShotEvent).count(), len(events))
+
     def test_unserializable_metadata_terminates_invalid_completed_job(self):
         for field, value in (("window", {"bad": {1, 2}}), ("votes", object()),
                              ("possession", {"bad": float("nan")})):

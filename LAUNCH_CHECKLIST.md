@@ -6,6 +6,12 @@ or accurate basketball statistics. Review remains optional for coaches.
 
 ## Latest local verification
 
+- December 28 publication follow-up: backend validation now rejects duplicate
+  worker event identities before replacing drafts. Prior results survive invalid
+  completed jobs; distinct coincident types/teams remain supported. All 97
+  focused tests pass offline. The full checkpoint also passes: 741 backend tests,
+  frontend reliability, TypeScript and 883 ML/worker tests. See
+  `backend/docs/worker-event-uniqueness.md`.
 - December 28 evaluation follow-up: comparison three-point totals are scoped to
   exact game blocks. Missing team totals and game-ID prefixes cannot silently
   borrow another matchup's data. Synthetic controls cover both rejections and
