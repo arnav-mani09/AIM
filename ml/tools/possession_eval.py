@@ -18,6 +18,7 @@ The set so far: seed 7 (30 a game) and seed 8 (20 a game), 61 clear moments over
 
 import argparse
 import json
+import math
 import random
 import sys
 from pathlib import Path
@@ -43,11 +44,22 @@ def tracks_path(game_id):
 
 def sample_moments(res, n=N_MOMENTS, seed=7):
     doc, (start, end), hb = res["doc"], res["window"], res["half_break"]
+    if type(n) is not int or n < 0:
+        raise ValueError("Moment count must be a nonnegative integer")
+    if (any(not isinstance(value, (int, float)) or isinstance(value, bool)
+            or not math.isfinite(value) for value in (start, end)) or start > end):
+        raise ValueError("Moment window must have finite ordered endpoints")
+    if n == 0:
+        return []
     shots = [s["t"] for s in res["split"]["shots"]]
     rng = random.Random(seed)
     out = []
-    while len(out) < n:
+    seen = set()
+    attempts = max(1000, n * 100)
+    for _ in range(attempts):
         t = round(rng.uniform(start, end), 1)
+        if not start <= t <= end or t in seen:
+            continue
         if hb and hb[0] - 5 <= t <= hb[1] + 5:
             continue
         if any(0 <= t - s <= 2.0 or 0 <= s - t <= 0.5 for s in shots):
@@ -55,10 +67,13 @@ def sample_moments(res, n=N_MOMENTS, seed=7):
         if P.players_around(doc, t - 1, t + 1) < P.MIN_PLAYERS:
             continue
         m = motion(doc, t - 2, t + 1, step=0.5)
-        if m is None or m < P.DEAD_MOTION:
+        if m is None or not math.isfinite(m) or m < P.DEAD_MOTION:
             continue
         out.append(t)
-    return sorted(out)
+        seen.add(t)
+        if len(out) == n:
+            return sorted(out)
+    raise ValueError(f"Found {len(out)} unique eligible moments of {n} requested after {attempts} attempts")
 
 
 def moment_sheets(res, video, moments, stem, tag=""):
