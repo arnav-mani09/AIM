@@ -55,6 +55,12 @@ synthetic tests. **No second real inference pass was run** for that code change.
 
 ## Concrete model-development target
 
+The first correction pass now covers all 32 ball candidates: 21 retained
+and 11 rejected with explicit reasons. See
+`ml/docs/calvin_hope_ball_review_20261228.md` for the source-bound private
+ledger and limitations. These are partial model-assisted decisions, not
+approved annotations, precision/recall or an improved checkpoint.
+
 Model-assisted inspection of ball/rim overlays at recording **1440 and 1920
 seconds** found clear ball detections on orange-uniform regions and the orange
 backboard/rim attachment padding. Examples include the large ball rectangle on

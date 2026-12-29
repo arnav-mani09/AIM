@@ -1,0 +1,139 @@
+import copy
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from recording_review import build_review, digest, main
+from recording_tasks import frame_task
+
+
+class RecordingReviewTest(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.package, self.drafts, self.frames = [self.root / name for name in ("package", "drafts", "frames")]
+        for directory in (self.package, self.drafts, self.frames / "game"):
+            directory.mkdir(parents=True)
+        (self.frames / "game" / "frame.jpg").write_bytes(b"synthetic-frame")
+        self.record = {"filename": "frame.jpg", "sha256": digest(b"synthetic-frame"), "recording_second": 1, "width": 100, "height": 50}
+        self.task = frame_task("game", "frame.jpg", 1, "source", self.record["sha256"])
+        self.write(self.package / "tasks.json", [self.task])
+        self.manifest = {"status": "ready_for_annotation_not_training", "role": "training_development", "source_sha256": "source", "game_id": "game", "frames": [self.record], "tasks_sha256": digest((self.package / "tasks.json").read_bytes())}
+        self.write(self.package / "manifest.json", self.manifest)
+        self.rectangle = {"id": "p1", "original_width": 100, "original_height": 50, "score": .8, "value": {"x": 1, "y": 2, "width": 3, "height": 4, "rectanglelabels": ["ball"]}}
+        self.predicted = [{**copy.deepcopy(self.task), "predictions": [{"result": [self.rectangle]}]}]
+        self.publish_drafts()
+        self.decision = {"filename": "frame.jpg", "rectangle_id": "p1", "decision": "reject", "reason": "Uniform rather than ball"}
+        self.decisions = {"review_type": "model_assisted_partial", "predictions_sha256": self.run["predictions_sha256"], "decisions": [self.decision]}
+        self.path = self.root / "decisions.json"
+
+    def write(self, path, value):
+        path.write_text(json.dumps(value))
+
+    def publish_drafts(self):
+        self.write(self.drafts / "tasks-with-draft-predictions.json", self.predicted)
+        self.run = {"status": "drafts_complete_not_ground_truth", "source_sha256": "source", "package_manifest_sha256": digest((self.package / "manifest.json").read_bytes()), "tasks_sha256": digest((self.package / "tasks.json").read_bytes()), "predictions_sha256": digest((self.drafts / "tasks-with-draft-predictions.json").read_bytes())}
+        self.write(self.drafts / "run.json", self.run)
+
+    def review(self):
+        self.write(self.path, self.decisions)
+        return build_review(self.package, self.drafts, self.path, self.frames)
+
+    def test_decisions_preserve_original_evidence_without_becoming_labels(self):
+        before = (self.drafts / "tasks-with-draft-predictions.json").read_bytes()
+        for decision in ("retain", "reject", "uncertain"):
+            self.decision["decision"] = decision
+            result = self.review()
+            self.assertFalse(result["human_completeness_review"])
+            self.assertFalse(result["all_classes_reviewed"])
+            self.assertNotIn("annotations", result)
+            self.assertEqual(result["decisions"][0]["rectangle"], self.rectangle)
+        self.assertEqual(before, (self.drafts / "tasks-with-draft-predictions.json").read_bytes())
+
+    def test_stale_frames_are_rejected(self):
+        (self.frames / "game" / "frame.jpg").write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            self.review()
+
+    def test_stale_prediction_bytes_are_rejected(self):
+        with (self.drafts / "tasks-with-draft-predictions.json").open("a") as stream:
+            stream.write(" ")
+        with self.assertRaises(ValueError):
+            self.review()
+
+    def test_invalid_decisions_are_rejected(self):
+        for key, value in (("rectangle_id", "missing"), ("filename", "other.jpg"), ("decision", "approve_training"), ("reason", " ")):
+            with self.subTest(key=key):
+                original = copy.deepcopy(self.decision)
+                self.decision[key] = value
+                with self.assertRaises(ValueError):
+                    self.review()
+                self.decision.clear()
+                self.decision.update(original)
+
+    def test_duplicate_decisions_are_rejected(self):
+        self.decisions["decisions"].append(copy.deepcopy(self.decision))
+        with self.assertRaises(ValueError):
+            self.review()
+
+    def test_ambiguous_rectangle_ids_are_rejected(self):
+        self.predicted[0]["predictions"][0]["result"].append(copy.deepcopy(self.rectangle))
+        self.publish_drafts()
+        self.decisions["predictions_sha256"] = self.run["predictions_sha256"]
+        with self.assertRaises(ValueError):
+            self.review()
+
+    def test_substituted_draft_context_is_rejected(self):
+        self.predicted[0]["data"]["source_recording_second"] = 100
+        self.publish_drafts()
+        self.decisions["predictions_sha256"] = self.run["predictions_sha256"]
+        with self.assertRaises(ValueError):
+            self.review()
+
+    def test_partial_review_cannot_claim_human_approval(self):
+        self.decisions["review_type"] = "human_complete"
+        with self.assertRaises(ValueError):
+            self.review()
+
+    def test_annotated_drafts_are_rejected(self):
+        self.predicted[0]["annotations"] = [{"result": []}]
+        self.publish_drafts()
+        self.decisions["predictions_sha256"] = self.run["predictions_sha256"]
+        with self.assertRaises(ValueError):
+            self.review()
+
+    def test_dimensions_must_match_prepared_frame(self):
+        self.rectangle["original_width"] = 200
+        self.publish_drafts()
+        self.decisions["predictions_sha256"] = self.run["predictions_sha256"]
+        with self.assertRaises(ValueError):
+            self.review()
+
+    def test_invalid_geometry_is_rejected_even_with_matching_hashes(self):
+        self.rectangle["value"]["width"] = -1
+        self.publish_drafts()
+        self.decisions["predictions_sha256"] = self.run["predictions_sha256"]
+        with self.assertRaises(ValueError):
+            self.review()
+
+    def test_stale_run_binding_is_rejected(self):
+        self.run["source_sha256"] = "other-source"
+        self.write(self.drafts / "run.json", self.run)
+        with self.assertRaises(ValueError):
+            self.review()
+
+    def test_cli_refuses_existing_output(self):
+        self.write(self.path, self.decisions)
+        output = self.root / "review.json"
+        output.write_bytes(b"existing-evidence")
+        arguments = ["recording_review", str(self.package), str(self.drafts), str(self.path), str(output), "--frames-root", str(self.frames)]
+        with patch("sys.argv", arguments), self.assertRaises(FileExistsError):
+            main()
+        self.assertEqual(output.read_bytes(), b"existing-evidence")
+
+
+if __name__ == "__main__":
+    unittest.main()
