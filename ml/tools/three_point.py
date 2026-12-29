@@ -247,7 +247,7 @@ def release_holder(doc, path, groups, other):
             w, h = x1 - x0, y1 - y0
             if x0 - 0.15 * w <= x <= x1 + 0.15 * w and y0 - 0.1 * h <= y <= y0 + 0.5 * h:
                 here.add(p[6])
-        if prev is not None:
+        if prev is not None and round(prev[0] * doc["fps"]) - round(tt * doc["fps"]) == 1:
             both = here & prev[1]
             if both:
                 return min(both), prev[0]
