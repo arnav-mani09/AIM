@@ -22,6 +22,24 @@ possible duplicates or mixed-person extents. They are not silently deleted.
 Frame 025 also needs full-frame inspection for a separate orange player that
 does not have an unambiguous individual box. No automatic missing box was added.
 
+### Follow-up context inspection
+
+Broader-context crops were subsequently saved privately as
+`unresolved-player-context-v1.jpg`, with each original candidate outlined.
+This does not resolve geometry approval, but narrows the required corrections:
+
+| Candidate | Visible issue to adjudicate |
+| --- | --- |
+| 010 p9 | Left-edge running orange player; rectangle includes a second orange player's head/body region. Preserve the real runner when redrawing. |
+| 013 p10 | Raised-arm orange defender with spectator and shooter overlap; compare the fuller p12 before deleting either box. |
+| 025 p10 | White defender and orange ball-handler overlap; create separate person extents only after checking the original image. |
+| 026 p9 | Narrow region through orange number 10's arm and a background spectator; compare existing fuller p3, rather than treating this as a new player. |
+| 027 p6 | Broad mixed-person rectangle across white number 2 and nearby players; compare individual boxes p7 and p8. |
+
+Keep these regions uncertain until individual extents and duplicate handling
+are explicitly adjudicated. A real person somewhere inside a rectangle is
+insufficient evidence that its box is a correct training target.
+
 ## Private evidence and edited drafts
 
 Under `ml/data/intake/calvin-hope-recording-20261228/`:
