@@ -122,6 +122,12 @@ VECLIB_MAXIMUM_THREADS=4 ml/.venv/bin/python ml/tools/recording_prelabels.py \
 
 ## Before another paid training run
 
+The subsequent dense visual pass is recorded in
+`ml/docs/calvin_hope_dense_event_review_20261228.md`: eight candidate basket
+intervals, evidence hashes, an earlier resample for event 2, and explicit
+non-ground-truth status. These remain separate from the original scoreboard
+brackets and do not silently promote the unreviewed task package into labels.
+
 - Complete/correct boxes rather than submitting the draft predictions as labels.
 - Keep all footage, crops and alternate encodes of this game in training/development.
 - Independently review label completeness and preserve annotation provenance.
