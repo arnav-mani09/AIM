@@ -193,6 +193,103 @@ class RecordingReviewTest(unittest.TestCase):
             main()
         self.assertFalse(output.exists())
 
+    def test_resize_preserves_original_evidence_and_class(self):
+        self.decision.update(decision="resize", bounds_pixels=[10, 5, 90, 45])
+        original = (self.drafts / "tasks-with-draft-predictions.json").read_bytes()
+        ledger = self.review()
+        tasks = corrected_drafts(self.drafts, ledger)
+        rectangle = tasks[0]["predictions"][0]["result"][0]
+        self.assertEqual(rectangle["value"], {"x": 10, "y": 10, "width": 80, "height": 80, "rotation": 0, "rectanglelabels": ["ball"]})
+        self.assertNotIn("score", rectangle)
+        self.assertEqual(ledger["decisions"][0]["rectangle"], self.rectangle)
+        self.assertEqual(tasks[0]["review_provenance"]["resized_ids"], {"p1": [10, 5, 90, 45]})
+        self.assertEqual(original, (self.drafts / "tasks-with-draft-predictions.json").read_bytes())
+
+    def test_invalid_resize_bounds_rejected_at_both_boundaries(self):
+        self.decision.update(decision="resize", bounds_pixels=[10, 5, 90, 45])
+        ledger = self.review()
+        for bounds in (None, [1, 2, 3], [0, 0, 101, 50], [-1, 0, 99, 50], [0, 0, 0, 50], [0, 0, 99, 51], [0, 0, float("nan"), 50], [False, 0, 99, 50], [0, 20, 99, 10]):
+            self.decision["bounds_pixels"] = bounds
+            with self.subTest(bounds=bounds), self.assertRaises(ValueError):
+                self.review()
+            changed = copy.deepcopy(ledger)
+            changed["decisions"][0]["bounds_pixels"] = bounds
+            with self.subTest(corrected=bounds), self.assertRaises(ValueError):
+                corrected_drafts(self.drafts, changed)
+
+    def test_non_resize_decision_cannot_change_geometry(self):
+        self.decision["bounds_pixels"] = [10, 5, 90, 45]
+        with self.assertRaises(ValueError):
+            self.review()
+
+    def addition(self):
+        return {"filename": "frame.jpg", "rectangle_id": "review-added-player-1", "decision": "add", "label": "player", "bounds_pixels": [10, 5, 90, 45], "reason": "Visible player missing from original predictions"}
+
+    def test_addition_is_separate_from_original_evidence_and_has_no_confidence(self):
+        self.decisions["additions"] = [self.addition()]
+        original = (self.drafts / "tasks-with-draft-predictions.json").read_bytes()
+        ledger = self.review()
+        tasks = corrected_drafts(self.drafts, ledger, self.package)
+        results = tasks[0]["predictions"][0]["result"]
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["value"]["rectanglelabels"], ["player"])
+        self.assertNotIn("score", results[0])
+        self.assertIsNone(ledger["decisions"][1]["rectangle"])
+        self.assertEqual(tasks[0]["review_provenance"]["added_ids"], ["review-added-player-1"])
+        self.assertEqual(original, (self.drafts / "tasks-with-draft-predictions.json").read_bytes())
+        self.assertNotIn("annotations", tasks[0])
+
+    def test_invalid_additions_are_rejected(self):
+        for field, value in (("rectangle_id", "p1"), ("rectangle_id", "review-added-"), ("filename", "other.jpg"), ("label", "coach"), ("bounds_pixels", [0, 0, 101, 50]), ("reason", ""), ("decision", "retain")):
+            addition = self.addition()
+            addition[field] = value
+            self.decisions["additions"] = [addition]
+            with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                self.review()
+
+    def test_addition_to_an_empty_prediction_frame_needs_no_fake_existing_decision(self):
+        self.predicted[0]["predictions"][0]["result"] = []
+        self.publish_drafts()
+        self.decisions.update(predictions_sha256=self.run["predictions_sha256"], decisions=[], additions=[self.addition()])
+        tasks = corrected_drafts(self.drafts, self.review(), self.package)
+        self.assertEqual(len(tasks[0]["predictions"][0]["result"]), 1)
+        self.assertFalse(tasks[0]["review_provenance"]["human_completeness_review"])
+
+    def test_duplicate_addition_is_rejected(self):
+        self.decisions["additions"] = [self.addition(), self.addition()]
+        with self.assertRaises(ValueError):
+            self.review()
+
+    def test_tampered_addition_geometry_and_dimensions_are_rejected(self):
+        self.decisions["additions"] = [self.addition()]
+        ledger = self.review()
+        for field, value in (("original_width", 200), ("score", .99), ("value", {})):
+            changed = copy.deepcopy(ledger)
+            changed["decisions"][1]["added_rectangle"][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                corrected_drafts(self.drafts, changed, self.package)
+
+    def test_empty_frame_addition_cannot_redefine_source_dimensions(self):
+        self.predicted[0]["predictions"][0]["result"] = []
+        self.publish_drafts()
+        self.decisions.update(predictions_sha256=self.run["predictions_sha256"], decisions=[], additions=[self.addition()])
+        ledger = self.review()
+        proposed = ledger["decisions"][0]["added_rectangle"]
+        proposed["original_width"] = 200
+        proposed["value"].update(x=5, width=40)
+        with self.assertRaises(ValueError):
+            corrected_drafts(self.drafts, ledger, self.package)
+
+    def test_additions_require_original_source_manifest(self):
+        self.decisions["additions"] = [self.addition()]
+        ledger = self.review()
+        with self.assertRaises(ValueError):
+            corrected_drafts(self.drafts, ledger)
+        self.manifest["frames"][0]["width"] = 200
+        self.write(self.package / "manifest.json", self.manifest)
+        with self.assertRaises(ValueError):
+            corrected_drafts(self.drafts, ledger, self.package)
+
 
 if __name__ == "__main__":
     unittest.main()

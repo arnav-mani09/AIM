@@ -1,5 +1,9 @@
 # Calvin–Hope editable candidate corrections — December 28, 2026
 
+Follow-up: `ml/docs/calvin_hope_geometry_corrections_20261228.md` records v5
+geometry edits, duplicate resolution and one missing-player addition. The v4
+artifacts and category-only counts below remain historical evidence.
+
 ## Scope and actual result
 
 Model-assisted category inspection now covers all **336 original candidates**
