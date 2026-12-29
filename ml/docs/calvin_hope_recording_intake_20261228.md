@@ -42,8 +42,37 @@ Clock and scoreboard readings were manually inspected from decoded stills.
 | 2810 | Second half 01.8, 62–59; different angle | Nonmonotonic end sequence: replay/coverage discontinuity; never count again as live scoring |
 
 The user-provided screenshots give Calvin 62, Hope 59. The sampled video agrees
-with that score and the home court/team colors. Exact game date remains a
-candidate match to the sourcing shortlist, not established from these frames alone.
+with that score and the home court/team colors. The retrieved official page
+identifies March 1, 2025 and matches the totals and early event sequence.
+This supports that game identity; the screen recording itself has no independently
+verified original YouTube video ID.
+
+## Official scoring reference and first confirmed discontinuity
+
+The official box-score/play-by-play HTML was retrieved successfully from
+`https://calvinknights.com/sports/mens-basketball/stats/2024-25/hope-college/boxscore/8172`
+and preserved locally. Its scoring rows were parsed once each, excluding the
+page's duplicate mobile descriptions. The local `official-scoring-reference.json`
+contains **66 scoring events**, with no model predictions involved:
+
+- Calvin: 32 first-half points + 30 second-half points = 62.
+- Hope: 41 first-half points + 18 second-half points = 59.
+- Totals and the 66 makes agree with the supplied screenshots: 20 + 17 Calvin
+  made field goals/free throws and 23 + 6 Hope made field goals/free throws.
+
+Ten-Hz clock crops narrow the first discontinuity to approximately recording
+21.3–21.4 seconds: first-half 19:24 at 0–0 changes to 18:50 at 2–0.
+Official play-by-play places Uchenna Egekeze's first made layup at 19:03.
+That live sequence is skipped in the observed jump. Whether a later replay
+contains usable visual evidence of the basket has not been reviewed.
+Do not train the model to invent the absent live make from the scoreboard.
+The exact source-frame cut boundary remains unmeasured; ten-Hz crops are not
+a frame-exhaustive audit.
+
+The remaining 65 scoring references retain `recording_visibility=not_reviewed`
+and no recording timestamp. They are alignment targets, not 65 verified visible
+baskets. The first event has an explicit skipped-live-sequence note, not an
+invented timestamp. The raw HTML hash is bound into the local JSON.
 
 ## Timing policy
 
@@ -78,12 +107,13 @@ not frame-level labels. Assists/steals remain outside current published claims.
 
 ## Remaining work, in order
 
-1. Audit first discontinuity, narrowed to 21–22 seconds, frame by frame; mark which events
-   are visible, partially visible, or absent without consulting predictions.
+1. Extend the first confirmed score-changing discontinuity audit to subsequent
+   official scoring events; mark visible, partial, skipped and replay-only
+   evidence without consulting model predictions.
 2. Delimit black, buffering, replay and non-game intervals. Sparse samples only
    locate problems; they do not give safe interval endpoints.
-3. Verify exact game identity and align official play-by-play with visible
-   scoring events. Preserve unmatched events as coverage unknown.
+3. Align the remaining official scoring references with visible scoring
+   events. Preserve unmatched events as coverage unknown.
 4. Annotate a small, diverse set of ball/player/rim boxes and negative examples
    from clean live-play intervals; keep all this game's frames in development.
 5. Run the frozen baseline on those same verified intervals before selecting
