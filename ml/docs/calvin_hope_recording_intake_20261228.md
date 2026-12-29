@@ -1,5 +1,8 @@
 # Calvin–Hope recording intake — December 28, 2026
 
+Follow-up: `ml/docs/calvin_hope_accuracy_data_progress_20261228.md` records the
+opening alignment pass, 28-frame annotation batch and bounded local v4 drafts.
+
 ## Status
 
 Training/development intake, not an untouched test or a measured model gain.
