@@ -55,6 +55,11 @@ synthetic tests. **No second real inference pass was run** for that code change.
 
 ## Concrete model-development target
 
+The subsequent all-candidate category pass and editable corrections are recorded
+in `ml/docs/calvin_hope_candidate_corrections_20261228.md`: 336 decisions,
+15 rejected candidates, two class corrections and five unresolved regions.
+These remain incomplete model-assisted drafts, not approved training labels.
+
 The first correction pass now covers all 32 ball candidates: 21 retained
 and 11 rejected with explicit reasons. See
 `ml/docs/calvin_hope_ball_review_20261228.md` for the source-bound private

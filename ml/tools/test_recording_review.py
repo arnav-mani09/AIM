@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from recording_review import build_review, digest, main
+from recording_review import build_review, corrected_drafts, digest, main
 from recording_tasks import frame_task
 
 
@@ -133,6 +133,65 @@ class RecordingReviewTest(unittest.TestCase):
         with patch("sys.argv", arguments), self.assertRaises(FileExistsError):
             main()
         self.assertEqual(output.read_bytes(), b"existing-evidence")
+
+    def test_corrected_drafts_only_remove_explicit_rejections(self):
+        for decision in ("retain", "uncertain", "reject"):
+            self.decision["decision"] = decision
+            ledger = self.review()
+            tasks = corrected_drafts(self.drafts, ledger)
+            self.assertNotIn("annotations", tasks[0])
+            self.assertEqual(tasks[0]["data"], self.task["data"])
+            self.assertFalse(tasks[0]["review_provenance"]["human_completeness_review"])
+            self.assertEqual(len(tasks[0]["predictions"][0]["result"]), 0 if decision == "reject" else 1)
+            self.assertEqual(tasks[0]["review_provenance"]["uncertain_ids"], ["p1"] if decision == "uncertain" else [])
+
+    def test_corrected_drafts_preserve_unreviewed_boxes(self):
+        unreviewed = copy.deepcopy(self.rectangle)
+        unreviewed["id"] = "p2"
+        self.predicted[0]["predictions"][0]["result"].append(unreviewed)
+        self.publish_drafts()
+        self.decisions["predictions_sha256"] = self.run["predictions_sha256"]
+        tasks = corrected_drafts(self.drafts, self.review())
+        self.assertEqual(tasks[0]["predictions"][0]["result"], [unreviewed])
+
+    def test_corrected_drafts_reject_tampered_decisions(self):
+        ledger = self.review()
+        for field, value in (("frame_sha256", "other"), ("source_recording_second", 50), ("rectangle", {}), ("decision", "approve")):
+            changed = copy.deepcopy(ledger)
+            changed["decisions"][0][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                corrected_drafts(self.drafts, changed)
+
+    def test_relabel_preserves_geometry_without_inventing_confidence(self):
+        self.decision.update(decision="relabel", target_label="referee")
+        original = (self.drafts / "tasks-with-draft-predictions.json").read_bytes()
+        tasks = corrected_drafts(self.drafts, self.review())
+        rectangle = tasks[0]["predictions"][0]["result"][0]
+        self.assertEqual(rectangle["value"]["rectanglelabels"], ["referee"])
+        self.assertNotIn("score", rectangle)
+        self.assertEqual(rectangle["value"]["width"], self.rectangle["value"]["width"])
+        self.assertEqual(tasks[0]["review_provenance"]["relabeled_ids"], {"p1": "referee"})
+        self.assertEqual(original, (self.drafts / "tasks-with-draft-predictions.json").read_bytes())
+
+    def test_relabel_rejects_missing_same_or_unknown_targets(self):
+        self.decision["decision"] = "relabel"
+        for target in (None, "ball", "coach", ["referee"]):
+            self.decision["target_label"] = target
+            with self.subTest(target=target), self.assertRaises(ValueError):
+                self.review()
+
+    def test_non_relabel_cannot_change_class(self):
+        self.decision["target_label"] = "referee"
+        with self.assertRaises(ValueError):
+            self.review()
+
+    def test_cli_refuses_same_output_paths_before_publication(self):
+        self.write(self.path, self.decisions)
+        output = self.root / "new.json"
+        arguments = ["recording_review", str(self.package), str(self.drafts), str(self.path), str(output), "--frames-root", str(self.frames), "--draft-output", str(output)]
+        with patch("sys.argv", arguments), self.assertRaises(FileExistsError):
+            main()
+        self.assertFalse(output.exists())
 
 
 if __name__ == "__main__":
