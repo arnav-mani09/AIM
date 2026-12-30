@@ -119,3 +119,13 @@ Keep ambiguous frame 006 excluded; retain every prior revision and raw source.
 Only after label-readiness gates pass should a bounded v4 warm-start training
 run proceed. Compare on fixed development data and keep untouched-game testing
 separate; do not claim box-score improvement from these detector controls.
+
+## December 30 continuation
+
+The next review rejected the empty-floor player candidate and preserved the
+other 26 candidate identities as unapproved draft geometry. A bounded
+three-frame check then exposed a net-transit ball candidate gap and two
+missing rim candidates at unchanged cutoffs. Source-bound evidence, exact
+limits and next gates are recorded in
+`ml/docs/calvin_trine_near_rim_diagnostic_20261230.md`. No paid training or
+production model change has occurred.
