@@ -19,6 +19,7 @@ This is its own app ("aim-train"), separate from the live aim-film app.
 """
 
 import hashlib
+import io
 import json
 import math
 import re
@@ -63,6 +64,50 @@ def validate_launch_arguments(name: str, epochs: int, batch: int) -> None:
     for field, value in (("epochs", epochs), ("batch", batch)):
         if type(value) is not int or value <= 0:
             raise ValueError(f"{field} must be a positive integer")
+
+
+def validate_initialization_reference(name, checkpoint, digest):
+    if checkpoint is None and digest is None:
+        return
+    if (not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None
+            or checkpoint != f"initializations/{name}/{digest}.pth"):
+        raise ValueError("Warm-start checkpoint must be run-scoped and bound to its SHA-256")
+
+
+def inspect_basketball_checkpoint(path: Path) -> dict:
+    """Inspect an AIM export on CPU, without unsafe pickle loading or inference."""
+    if not path.is_file() or not 0 < path.stat().st_size <= MAX_FILE_BYTES:
+        raise ValueError("Warm-start checkpoint is empty, not a file or exceeds the byte limit")
+    import torch
+    from yolox.exp import get_exp
+
+    with path.open("rb") as stream:
+        content = stream.read(MAX_FILE_BYTES + 1)
+    if not content or len(content) > MAX_FILE_BYTES:
+        raise ValueError("Warm-start checkpoint is empty or exceeds the byte limit")
+    checkpoint = torch.load(io.BytesIO(content), map_location="cpu", weights_only=True)
+    if (not isinstance(checkpoint, dict) or type(checkpoint.get("num_classes")) is not int
+            or checkpoint["num_classes"] != len(CLASS_NAMES)
+            or type(checkpoint.get("input_size")) is not int or checkpoint["input_size"] != INPUT_SIZE
+            or not isinstance(checkpoint.get("model"), dict)):
+        raise ValueError("Warm-start requires a four-class, 960-input AIM model export")
+    with torch.random.fork_rng(devices=[]):
+        experiment = get_exp(None, "yolox-m")
+        experiment.num_classes = len(CLASS_NAMES)
+        expected = experiment.get_model().state_dict()
+    actual = checkpoint["model"]
+    if set(actual) != set(expected):
+        raise ValueError("Warm-start state keys do not match the basketball YOLOX-M architecture")
+    for key, template in expected.items():
+        value = actual[key]
+        if (not isinstance(value, torch.Tensor) or value.shape != template.shape
+                or value.dtype != template.dtype or not torch.isfinite(value).all().item()):
+            raise ValueError("Warm-start tensor shape, dtype or finite-value check failed")
+    return {"sha256": hashlib.sha256(content).hexdigest(), "size_bytes": len(content),
+            "num_classes": len(CLASS_NAMES), "input_size": INPUT_SIZE,
+            "architecture": "yolox-m", "state_tensors": len(actual),
+            "validation": "exact_architecture_and_finite_weights",
+            "historical_label_provenance": "not_established_by_checkpoint_inspection"}
 
 
 def validate_training_dataset(dataset: Path) -> dict:
@@ -226,8 +271,11 @@ class Exp(BaseExp):
 
 # Any of these works; Modal takes whichever is free first (L4 is cheapest).
 @app.function(image=image, gpu=["L4", "A10G", "L40S"], volumes={VOL: volume}, timeout=3 * 60 * 60)
-def train(name: str, epochs: int, batch: int, dataset_directory: str = "dataset") -> dict:
+def train(name: str, epochs: int, batch: int, dataset_directory: str = "dataset",
+          initialization_checkpoint: str | None = None,
+          initialization_sha256: str | None = None) -> dict:
     validate_launch_arguments(name, epochs, batch)
+    validate_initialization_reference(name, initialization_checkpoint, initialization_sha256)
     if dataset_directory != "dataset":
         if not isinstance(dataset_directory, str) or not dataset_directory.startswith("datasets/"):
             raise ValueError("Invalid training dataset directory")
@@ -240,6 +288,22 @@ def train(name: str, epochs: int, batch: int, dataset_directory: str = "dataset"
         data = Path(directory) / "dataset"
         shutil.copytree(VOL / dataset_directory, data)
         training_inputs = validate_training_dataset(data)
+        initialization = {"mode": "coco_pretrained", "volume_path": "yolox_m.pth",
+                          "validation": "legacy_initialization_not_hash_bound"}
+        checkpoint_path = VOL / "yolox_m.pth"
+        if initialization_checkpoint is not None:
+            source = VOL / initialization_checkpoint
+            if not source.resolve(strict=True).is_relative_to(VOL.resolve(strict=True)):
+                raise ValueError("Warm-start checkpoint escapes the training volume")
+            if not source.is_file() or not 0 < source.stat().st_size <= MAX_FILE_BYTES:
+                raise ValueError("Warm-start checkpoint is empty, not a file or exceeds the byte limit")
+            checkpoint_path = Path(directory) / "initialization.pth"
+            shutil.copyfile(source, checkpoint_path)
+            initialization = inspect_basketball_checkpoint(checkpoint_path)
+            if initialization["sha256"] != initialization_sha256:
+                raise ValueError("Warm-start checkpoint hash mismatch")
+            initialization.update(mode="basketball_warm_start", volume_path=initialization_checkpoint,
+                                  optimizer_state="not_resumed")
         out = runs / name
         if out.exists():
             shutil.rmtree(out)  # a rerun with the same name starts fresh
@@ -248,7 +312,7 @@ def train(name: str, epochs: int, batch: int, dataset_directory: str = "dataset"
 
         log = []
         cmd = [sys.executable, "-m", "yolox.tools.train", "-f", str(exp_file), "-d", "1", "-b", str(batch),
-               "--fp16", "-c", str(VOL / "yolox_m.pth")]
+               "--fp16", "-c", str(checkpoint_path)]
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         for line in proc.stdout:
             print(line, end="")
@@ -262,7 +326,8 @@ def train(name: str, epochs: int, batch: int, dataset_directory: str = "dataset"
         (out / "train_log.txt").write_text("".join(log))
         (out / "val_predictions.json").write_text(json.dumps(best["predictions"], default=float))
         (out / "summary.json").write_text(json.dumps(
-            {"best_ap": best["best_ap"], "training_inputs": training_inputs}, default=float))
+            {"best_ap": best["best_ap"], "training_inputs": training_inputs,
+             "initialization": initialization}, default=float))
         volume.commit()
 
 

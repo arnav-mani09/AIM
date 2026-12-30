@@ -75,12 +75,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--name", required=True)
     parser.add_argument("--launch", action="store_true")
+    parser.add_argument("--init-checkpoint", type=Path,
+                        help="Optional four-class AIM export to fine-tune; requires the ML environment")
     args = parser.parse_args()
     trainer = load_trainer()
     trainer.validate_run_name(args.name)
+    initialization = (trainer.inspect_basketball_checkpoint(args.init_checkpoint)
+                      if args.init_checkpoint is not None else None)
     root = ML / "data" / "experiments" / args.name
     root.mkdir(parents=True, exist_ok=False)
     report = prepare_snapshot(ML / "data" / "dataset", root / "dataset", trainer.validate_training_dataset)
+    if initialization is not None:
+        checkpoint_snapshot = root / "initialization.pth"
+        shutil.copyfile(args.init_checkpoint, checkpoint_snapshot)
+        if sha256(checkpoint_snapshot) != initialization["sha256"]:
+            raise ValueError("Warm-start source changed during snapshot preparation")
+        report["initialization"] = {**initialization, "mode": "basketball_warm_start",
+                                    "snapshot": "initialization.pth", "optimizer_state": "not_resumed"}
     report.update({"name": args.name, "gpu": "L4", "epochs": EPOCHS, "batch": BATCH,
                    "timeout_seconds": TIMEOUT_SECONDS, "cpu": 2, "memory_mib": 8192,
                    "retries": 0, "status": "prepared", "paid_launch_requested": args.launch})
@@ -100,9 +111,18 @@ def main():
             directory = f"datasets/{args.name}"
             with trainer.volume.batch_upload(force=False) as upload:
                 upload.put_directory(str(root / "dataset"), f"/{directory}")
-                if not any(entry.path.lstrip("/") == "yolox_m.pth" for entry in trainer.volume.listdir("/")):
+                if initialization is not None:
+                    if sha256(checkpoint_snapshot) != initialization["sha256"]:
+                        raise ValueError("Warm-start snapshot changed before upload")
+                    checkpoint_directory = f"initializations/{args.name}/{initialization['sha256']}.pth"
+                    upload.put_file(str(checkpoint_snapshot), f"/{checkpoint_directory}")
+                elif not any(entry.path.lstrip("/") == "yolox_m.pth" for entry in trainer.volume.listdir("/")):
                     upload.put_file(str(ML / "data" / "weights" / "yolox_m.pth"), "/yolox_m.pth")
-            call = remote.spawn(args.name, EPOCHS, BATCH, directory)
+            if initialization is None:
+                call = remote.spawn(args.name, EPOCHS, BATCH, directory)
+            else:
+                call = remote.spawn(args.name, EPOCHS, BATCH, directory,
+                                    checkpoint_directory, initialization["sha256"])
             report.update(status="running", call_id=call.object_id)
             report_path.write_text(json.dumps(report, indent=2))
             print(f"Started one bounded smoke call: {call.object_id}", flush=True)

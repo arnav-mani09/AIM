@@ -98,3 +98,12 @@ measured improvement over the current v4 model is established. This short run
 starts from existing COCO weights; it is an engineering smoke test, not a
 production candidate. No model was promoted or deployed. Actual billing remains
 unverified; resource-price estimates are not invoice totals.
+
+## Subsequent warm-start support
+
+The completed run above remains a COCO-initialized engineering smoke; its
+weights and results are unchanged. The launcher now optionally accepts
+`--init-checkpoint` to start a new bounded experiment from a verified AIM
+basketball export. See `basketball_warm_start_20261229.md` for the preflight,
+cached class diagnostics, preparation-only command and remaining label/billing
+gates. No additional paid run or accuracy gain is implied by that support.
