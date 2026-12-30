@@ -73,6 +73,27 @@ This establishes checkpoint compatibility, not basketball accuracy, semantic
 class provenance, historical label approval or local/remote numerical parity.
 No checkpoint was promoted or deployed. Remote integration remains mocked.
 
+### Actual bounded synthetic CPU training step
+
+A separate process, with network denied, four Torch threads and a 60-second
+subprocess timeout, strictly loaded the same v4 state into YOLOX-M and ran
+one forward/backward/SGD update in memory. Inputs were two random 64×64 images
+with synthetic boxes for all four classes—not real footage, training images
+or approved annotations. All **312 gradient tensors** were finite, updated
+parameters remained finite, and a watched objectness bias actually changed.
+The training operations took approximately 0.58 seconds after imports.
+
+The original checkpoint hash remained unchanged. No trained checkpoint was
+saved, no source footage was decoded and no paid compute ran. Evidence and
+the exact create-only script are private beside the inspection report as
+`synthetic-training-step.json` and `synthetic-training-step.py`.
+
+This establishes a real CPU loss/backpropagation/optimizer smoke on existing
+weights. It is **not** the 960-input, mixed-precision GPU pipeline, convergence,
+useful new training, production promotion or an accuracy improvement. Its loss
+value is deliberately not treated as a basketball quality metric. A dependency
+deprecation warning was observed and left unchanged.
+
 ## Saved smoke-run training weaknesses
 
 Read-only diagnostics use the completed December 28 run's cached predictions,
@@ -111,6 +132,8 @@ worker preprocessing, GPU inference or tracking equivalence.
   referee labels. All 154 original candidates have decisions, but five remain
   uncertain, missed-object search is incomplete and no human-completeness
   approval exists. The editable drafts are not ready for training export.
+  A later source-bound review-05 adds two visibly missed rim drafts; the batch
+  now has 153 editable boxes, but all approval/completeness flags remain false.
 - Prioritize small airborne/partially occluded balls and visible missed rims;
   include true negative forearms, equipment, coaches and spectators. Do not
   use aggregate box-score agreement as a detector label.

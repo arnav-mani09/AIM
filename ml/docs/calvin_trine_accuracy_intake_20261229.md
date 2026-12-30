@@ -256,3 +256,30 @@ tag replays/freezes/camera changes, complete object boxes across selected frames
 and independently review label completeness before another training experiment.
 Use the large-ball miss and forearm false positive as training failure examples,
 not reasons to force aggregate predictions toward the official score.
+
+### Missed-rim additions and warm-start preparation
+
+The later solo `player-review-05/` revision inherits review-04 unchanged and
+adds two visibly missed rims, in frames 000 and 001. Original full-frame
+context and unscaled native crops were inspected; the new approximate
+source-pixel rectangles are `[369,114,449,138]`. Unscaled crop overlays were
+checked afterward. These are ring-localizing drafts, not independently
+approved exact metal boundaries; the lower hanging net/backboard/support
+are not the intended target. Consistency with all nine original rim drafts
+still requires boundary-policy review.
+
+The create-only `rim-evidence-v1.json` binds crop hashes and crop origins;
+`ledger-combined-v1.json` revalidates all original frame/task/prediction
+bindings. There are now **160 actions**: decisions for 154 original candidates
+plus six additions. The editable draft has **153 boxes** (13 ball, 110 player,
+19 referee, 11 rim). All five original uncertain cases remain uncertain;
+there are still no annotations or human-completeness/all-classes approval.
+This closes two known missed-object drafts, not full-frame completeness.
+No detector pass, source overwrite, training export or retraining ran.
+
+Separate preparation now supports verified v4 warm-start initialization for
+the next bounded training experiment; see `basketball_warm_start_20261229.md`.
+The actual v4 source passed local architecture/finite checks with 606 tensors
+and unchanged bytes. These compatibility checks and additional drafts are
+not a measured improvement in box-score accuracy. Label approval, actual
+billing verification and a genuinely independent evaluation remain gates.
