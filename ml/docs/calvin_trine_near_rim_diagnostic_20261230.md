@@ -82,6 +82,40 @@ frames of one exposed event cannot establish general detection accuracy.
 Do not lower production thresholds or substitute official totals for model
 predictions to make this example pass.
 
+## Subsequent native-still correction pass
+
+After the six-example legacy rim-convention audit documented in
+`calvin_trine_label_readiness_20261230.md`, all three full-frame draft overlays
+and native overlap/rim crops were inspected. A new immutable private revision,
+`near-rim-review-06/`, preserves the original predictions and adds these
+assistant-only corrections:
+
+| Frame | Draft change |
+| --- | --- |
+| 406.6 | Reject `p13`, a second box on the rear white-uniform player's head/upper torso already represented by `p9`. Preserve the separate overlapping players. |
+| 406.6 | Resize rim `p12` to source bounds `[455,158,555,195]`, representing the ring/attachment region rather than most hanging net. |
+| 406.7 | Add the independently visible rim region at `[455,158,555,195]`; retain revision 05's blurred-ball proposal unchanged. |
+| 406.8 | Add the independently visible rim region at `[455,158,555,195]`; preserve the emitted ball and all other candidates. |
+
+The new draft has **39 rectangles: 27 player, 6 referee, 3 ball and 3 rim**.
+The reduction from ten to nine player candidates in 406.6 removes a duplicate,
+not a distinct athlete. Nine visible proposed players is not a rule requiring
+any particular on-screen count. No missing tenth player is invented.
+
+Native source/proposed rim sheets and the corrected full-frame overlay were
+visually inspected after generation. Both revision inventories and actual
+ledger/editable-draft reconstructions verify; the raw prediction hash below
+remains unchanged. All other existing rectangle dictionaries remain equal,
+including both emitted balls and the previously added transit ball.
+
+These are approximate assistant proposals, **not** complete-frame or geometry
+approval. Rear-player occlusion boundaries and top-edge background fragments
+still require final review; unmodified person boxes are not certified exact.
+The existing 12-frame human packet is unchanged: these three additional frames
+are a separate diagnostic revision, not silently added to the delivered ZIP.
+No inference, video decoding, training, export, model promotion or threshold
+change occurred during this correction pass.
+
 ## Evidence and verification
 
 Checkpoint SHA-256 remains
