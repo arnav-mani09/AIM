@@ -129,3 +129,10 @@ missing rim candidates at unchanged cutoffs. Source-bound evidence, exact
 limits and next gates are recorded in
 `ml/docs/calvin_trine_near_rim_diagnostic_20261230.md`. No paid training or
 production model change has occurred.
+
+The subsequent rim/completeness pass supersedes the 15-frame selection above
+with a conservative 12-frame plan, preserving this historical correction
+record. Three proposed rim resizes and four missed-person additions remain
+unapproved. The new plain-image review ZIP, four excluded-frame reasons,
+verification results and exact remaining human action are documented in
+`ml/docs/calvin_trine_label_readiness_20261230.md`.

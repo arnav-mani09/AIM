@@ -50,6 +50,30 @@ class RecordingReviewDownloadTest(unittest.TestCase):
             actual = sheet.crop((520, header, 520 + expected.width, header + expected.height))
             self.assertEqual(actual.tobytes(), expected.tobytes())
 
+    def test_guide_uses_actual_frame_and_question_counts(self):
+        archive = build_download(self.packet, self.output)
+        with zipfile.ZipFile(archive) as bundle:
+            guide = bundle.read("AIM-Calvin-Trine-Frame-Review/START-HERE.txt").decode()
+        self.assertIn("Frames: 1. Unresolved boxes: 1.", guide)
+        self.assertNotIn("five numbered", guide)
+        self.assertNotIn("all 16 frames", guide)
+
+    def test_guide_without_questions_does_not_request_missing_folder(self):
+        template = json.loads((self.packet / "review-template.json").read_bytes())
+        template["questions"] = []
+        raw = json.dumps(template).encode()
+        (self.packet / "review-template.json").write_bytes(raw)
+        inventory = json.loads((self.packet / "inventory.json").read_bytes())
+        inventory["files"]["review-template.json"] = digest(raw)
+        (self.packet / "inventory.json").write_text(json.dumps(inventory))
+        archive = build_download(self.packet, self.output)
+        with zipfile.ZipFile(archive) as bundle:
+            guide = bundle.read("AIM-Calvin-Trine-Frame-Review/START-HERE.txt").decode()
+            self.assertFalse(any("/03-start-here/" in name for name in bundle.namelist()))
+        self.assertIn("Frames: 1. Unresolved boxes: 0.", guide)
+        self.assertNotIn("03-start-here", guide)
+        self.assertIn("No unresolved question crops", guide)
+
     def test_stale_asset_is_rejected_before_output_creation(self):
         (self.packet / "question-01.png").write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "hash changed"):

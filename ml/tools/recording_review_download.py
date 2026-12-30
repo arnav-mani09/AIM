@@ -72,18 +72,28 @@ def build_download(packet, output):
         name = f"03-start-here/question-{index:02d}.png"
         files[name] = encoded.getvalue()
         question_index.append(f"Question {index}: {question['filename']} / {question['rectangle_id']}")
+    question_instructions = (
+        "1. Open 03-start-here. Each numbered question image shows an unchanged crop beside its current draft box.\n"
+        if review["questions"] else
+        "1. Open 02-boxes alongside 01-originals. No unresolved question crops are included; every full frame still needs review.\n"
+    )
+    question_folder = (
+        "03-start-here contains easy-to-read question sheets; crop pixels are not enlarged.\n"
+        if review["questions"] else ""
+    )
     guide = ("AIM FRAME REVIEW - START HERE\n\n"
-             "1. Open 03-start-here. The five numbered question images show an unchanged crop beside its current draft box.\n"
+             f"Frames: {len(review['frames'])}. Unresolved boxes: {len(review['questions'])}.\n\n"
+             + question_instructions +
              "2. Open any image in Preview. Use Markup to draw a better box, cross out a false box, or circle a missed object.\n"
-             "3. Send the marked image back in chat. Plain text is also fine: 'Question 2: remove', or 'Frame 014: two players here'.\n"
+             "3. Send the marked image back in chat. Plain text is also fine: identify the frame filename and box ID, then describe the correction.\n"
              "4. If unsure, say so. No JSON editing or coordinate calculations are needed.\n\n"
              "01-originals contains unchanged full-resolution source JPEGs.\n"
              "02-boxes contains full-resolution JPEG viewing copies of the current overlays; zoom in for small box IDs.\n"
-             "03-start-here contains easy-to-read question sheets; crop pixels are not enlarged.\n"
+             + question_folder +
              "All files open independently. No HTML, server, account, or internet is needed.\n\n"
              "Yellow = uncertain; green = player; orange = ball; magenta = referee; cyan = rim.\n"
-             "All boxes remain model-assisted drafts. Reviewing five questions does NOT complete training approval.\n"
-             "Check all 16 frames for missed objects, duplicate people, wrong classes and boundaries before full approval.\n"
+             "All boxes remain model-assisted drafts. Reviewing only question crops does NOT complete training approval.\n"
+             "Check every included full frame for missed objects, duplicate people, wrong classes and boundaries before full approval.\n"
              "Full-frame overlay JPEGs are lossy viewing copies, not replacement source images or coordinates.\n"
              "No labels are approved or modified by opening or marking this download.\n\n" + "\n".join(question_index) + "\n")
     files["START-HERE.txt"] = guide.encode()
