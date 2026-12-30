@@ -125,6 +125,38 @@ human completeness approval or detector-accuracy percentage is asserted.
 
 ## Verification and next model work
 
+### Free-throw context checkpoint
+
+`opening-alignment-v3.json` preserves v2 and expands the visual-context inventory
+from seven to **12 of 68 official makes**; 56 remain unreviewed. The five added
+sequences contain 95 native-resolution half-second frames, with eight earlier
+frames added for Trine's release that preceded its scoreboard-change window.
+All 103 new frame hashes and reference/source bindings were checked. No new
+detector pass, paid run, training, or source modification was needed.
+
+Added first-half context brackets, in recording seconds:
+
+| Official reference | Context bracket | Observed context |
+| --- | --- | --- |
+| `table-8-row-26` | 404.5–407.5 | Jersey 3 FT gather/release, camera cut, inbound; score 5 to 6 |
+| `table-8-row-42` | 468.0–471.5 | Jersey 4 FT release/follow-through; rim outside close view; score 1 to 2 later |
+| `table-8-row-86` | 852.0–854.5 | Jersey 1 first FT context; score 15 to 16 later |
+| `table-8-row-87` | 865.0–867.5 | Jersey 1 second FT context; score 16 to 17 later |
+| `table-8-row-90` | 880.5–883.0 | Jersey 1 third FT context and transition; score 17 to 18 later |
+
+The last three are **separate attempts at the same official 13:45 clock**.
+The earlier Trine release illustrates why the scoreboard-change window cannot
+serve as the shot timestamp. These remain model-assisted candidate sequences,
+not exact net-crossing labels, independently verified player identities, or a
+complete-window benchmark. Camera cuts obscure portions of ball flight; one
+close shot never shows the rim. Reference outcomes and visible jersey text are
+recorded separately rather than silently calling official names visual truth.
+
+The create-only evidence manifests are under `free-throw-context-02/` and
+`free-throw-prefix-02/`. The five new v3 entries use intake-root-relative frame
+paths; the seven copied v2 entries preserve their earlier manifest convention.
+No old alignment revision or official reference was edited.
+
 ```sh
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=ml/tools ml/.venv/bin/python -m unittest \
   ml.tools.test_sidearm_reference ml.tools.test_recording_intake \
