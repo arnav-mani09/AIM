@@ -63,6 +63,30 @@ half-second samples and frame hashes, in `opening-alignment-v1.json`:
 The other 66 scoring makes remain unreviewed for recording visibility. Neither
 scoreboard matching nor official play-by-play alone proves a visible basket.
 
+### Subsequent alignment checkpoint
+
+The create-only `opening-alignment-v2.json` extends this to **seven** sampled
+candidate sequences, retaining v1 unchanged. Added first-half references:
+17:20 layup (377–379 recording seconds; release begins before dense window),
+16:51 jumper (488–491), 16:18 dunk (521.5–524.5), 15:11 jumper
+(719.5–723.5), and 14:26 three (763.5–768). These are model-assisted visual
+context brackets, not exact make times or independently adjudicated labels.
+All source-frame hashes were checked; 61 official makes remain without reviewed
+visual context.
+
+A separate `opening-scoreboard-brackets-v1.json` records the first **12** makes'
+score-change brackets, including three distinct same-clock free throws. Five
+of these have scoreboard-only evidence, not dense action inspection. Sixty
+additional 10-second samples cover recording 370–960 seconds. Score graphics
+can update after the physical basket: do not use the official game clock as an
+exact frame-level label or count an aftermath camera cut as another basket.
+
+Independent read-only review regenerated the reference byte-for-byte and
+confirmed the 507 events, 68 makes, all 147 non-scoring checks, legitimate
+same-clock free throws, screenshot hashes and string `00` preservation.
+Normalized name equality remains source-name matching, not independent player
+identity verification. No actionable intake discrepancy was found.
+
 ## Actual bounded detector pass and corrections
 
 Prepared 16 source-bound, original-resolution unlabeled frames across both
