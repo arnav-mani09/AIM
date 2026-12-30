@@ -1,0 +1,111 @@
+# Calvin–Trine accuracy development — December 29, 2026
+
+## Source and scope
+
+The user supplied a new recording plus ten box-score/play-by-play screenshots.
+Screenshots identify Calvin–Trine, February 22, 2025. User reports 720p broadcast
+quality, ad-only cuts, and buffering freezes without gameplay skips. These are
+user reports, not an independently verified completeness guarantee.
+
+Source is read-only at the supplied Desktop location. SHA-256:
+`677ec28570a54b0167fc9ac9b97a5604e5f72ee1a8ad9f01f4a1abc0ed404f1b`.
+ffprobe: 21,421,130,592 bytes, 6112.283333 seconds, H.264, 2088×1168 screen
+capture, nominal 60 FPS; one video stream and no audio. Capture dimensions do
+not establish 1080p source detail. No source transcode or modification occurred.
+
+Private evidence stays gitignored under
+`ml/data/intake/calvin-trine-recording-20261229/`. Original screenshots are
+copied with hashes into `supplied-evidence/`. `recording/intake.json` binds
+the full source hash and 18 sparse full-game samples. The intake speed argument
+of 1 is provisional, not a user-confirmed speed. No global speed is verified.
+This is exposed development material, never an untouched holdout.
+
+## Official reference, independent of model output
+
+`sidearm_reference.py` parses official HTML into 507 source-identified desktop
+events and 68 scoring makes. All 19 players' FG/3PT/FT makes and points reconcile
+to the supplied game and half totals. See `sidearm_reference.md` for the parser
+contract and its separate real-reference checks. Duplicate mobile descriptions
+are excluded; same-clock free throws remain separate. Jersey `00` stays a string.
+
+An additional private `non-scoring-crosscheck.json` compares exact action counts
+with the official team and player boxes: 147/147 checks match across offensive
+and defensive rebounds, fouls, turnovers, assists, blocks and steals. Deadball
+rebounds are excluded from counted rebound totals. These are checks of official
+reference consistency, not measured predictions or independently verified film
+attribution. They do not add fouls to the worker or expose hidden assists/steals.
+
+## First timing and visible-event work
+
+37 original-resolution inspection frames sample recording 0–360 seconds every
+10 seconds, separately from the 18 full-game samples. Opening observations:
+
+- At 80 seconds: first-half 19:17, score 0–0.
+- At 100, 110, 120, 130, 140 and 150 seconds: virtually unchanged close view,
+  first-half 19:08, score 0–0. These sparse observations indicate a freeze;
+  they do not establish its exact start/end or exhaustively decode that interval.
+- At 190–220 seconds: first-half 19:01, before Trine's first FT score.
+- At 229–230 seconds: Trine's first point is displayed.
+- At 320 seconds: first-half 18:08; at 330: 17:58. This short live interval
+  supports approximately 1×, not a complete-file speed conclusion.
+
+Two official makes have model-assisted visual context brackets, each with 19
+half-second samples and frame hashes, in `opening-alignment-v1.json`:
+
+- `table-8-row-5`: Cameron Awls FT, first-half 19:01. Release/flight and score
+  change bracket 225.5–228.5 recording seconds. Camera changes during flight;
+  no exact net-crossing time is claimed.
+- `table-8-row-15`: Owen Varnado three, first-half 18:01. Corner release,
+  airborne ball and rim/net aftermath bracket 324.5–327.0 seconds. A wide-to-close
+  camera cut occurs during flight, so a single continuous image trajectory is
+  not valid across that cut.
+
+The other 66 scoring makes remain unreviewed for recording visibility. Neither
+scoreboard matching nor official play-by-play alone proves a visible basket.
+
+## Actual bounded detector pass and corrections
+
+Prepared 16 source-bound, original-resolution unlabeled frames across both
+halves, then ran the existing v4 checkpoint once locally with network denied
+at the OS level and a 120-second wall limit. It completed in 27.691080 seconds.
+Checkpoint hash:
+`d009e6911b10ba08a027d870f7fee01d1deddbd4d8290b01a7f0ab85ce795660`.
+Torch reported four intra-op threads and one inter-op; OpenCV reported eight
+despite requesting one. No overall four-thread claim is made.
+
+The frozen pass returned 154 draft boxes: 13 ball, 116 player, 16 referee, nine
+rim. These are output counts, not precision/recall. CPU still-image preprocessing
+is not demonstrated production GPU/video equivalence.
+
+Concrete, visually inspected detector failures:
+
+1. Recording 325 seconds: a clearly visible airborne basketball in the close
+   broadcast angle, but the detector returns zero boxes. Added a separate
+   model-assisted ball draft at source-pixel bounds `[911,341,993,431]`.
+2. Recording 224 seconds: ball candidate `p6` is a forearm/wrist below the score
+   graphic, while candidate `p4` covers the real held basketball. Rejected `p6`
+   and retained `p4`; no confidence threshold was changed to hide the error.
+
+`ball-review-ledger-v1.json` binds these decisions to exact source frames and
+prediction bytes. `editable-drafts-v1.json` remains partial model-assisted
+predictions, not approved annotations. Other boxes are not silently certified.
+Neither this work nor reference reconciliation changes checkpoint weights or
+establishes a box-score accuracy gain. No paid training/cloud run occurred.
+
+## Verification and next model work
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=ml/tools ml/.venv/bin/python -m unittest \
+  ml.tools.test_sidearm_reference ml.tools.test_recording_intake \
+  ml.tools.test_recording_tasks ml.tools.test_recording_prelabels \
+  ml.tools.test_recording_review -q
+```
+
+58 offline tests pass. Source frames, original predictions and checkpoint remain
+unchanged. Private artifacts are separate from committed source/documentation.
+
+Next: align additional made/missed attempts and possession outcomes, explicitly
+tag replays/freezes/camera changes, complete object boxes across selected frames,
+and independently review label completeness before another training experiment.
+Use the large-ball miss and forearm false positive as training failure examples,
+not reasons to force aggregate predictions toward the official score.
