@@ -24,6 +24,38 @@ remain predictions, and both human-completeness/all-classes flags remain false.
 No detector inference, film decoding, training, cloud run, or model replacement
 was performed to build this packet.
 
+## Image-only download alternative
+
+The HTML file did not open usefully in the user's viewer. The replacement is:
+
+`ml/data/intake/calvin-trine-recording-20261229/review-download-01/AIM-Calvin-Trine-Frame-Review.zip`
+
+This archive contains 16 unchanged full-resolution original JPEGs, 16
+full-resolution JPEG viewing copies of the draft overlays, five numbered PNG
+question sheets, a plain-text guide, and a source/hash binding. Each question
+sheet places the unchanged source crop beside its draft-box crop at native
+pixel size, with larger explanatory text. No HTML, local image links, JSON
+editing, web server, account, or internet access is needed after downloading.
+JPEG overlays are lossy viewing copies, not replacements for source images or
+annotation coordinates. The packet remains unapproved and no labels change.
+
+`ml.tools.recording_review_download` verifies the original packet inventory,
+source hashes, review flags and crop dimensions before creating the archive.
+It refuses existing outputs. Six new synthetic tests cover independent image
+delivery, exact original bytes, output inventory, native crop preservation,
+stale assets, existing outputs, unsafe filenames and false approval flags.
+The actual delivered ZIP has 39 files; its CRCs and every bound content hash
+were checked. SHA-256:
+`bee844e38747425ccfcc02a8aaeace910a9ce611bb6351c7737b7e405cebb913`.
+
+Rebuild using a new directory:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 ml/.venv/bin/python -B -m ml.tools.recording_review_download \
+  --packet ml/data/intake/calvin-trine-recording-20261229/human-review-packet-01 \
+  --output ml/data/intake/calvin-trine-recording-20261229/review-download-NEW
+```
+
 ## Specific review requests
 
 1. Review questions 1–5, using the full-frame original to disambiguate context.
@@ -36,10 +68,14 @@ was performed to build this packet.
 3. Review the separate rim-boundary sheet and frame-014 overlap evidence below.
    No guessed hidden body extent or automatically inferred completeness is used.
 
-No more footage is required for these steps. Before another paid training run,
-verify actual spend against the previously authorized $5–$10 first-experiment
-budget. A billing screenshot or confirmed remaining dollar amount is sufficient;
-no credential sharing is necessary. Preparing data locally does not require it.
+No more footage is required for these steps. The user subsequently supplied a
+December 29 billing screenshot showing $0.10 usage, $0.10 credits applied, $0
+charged, a $29 usage limit and $29.90 credits. This resolves the requested
+billing-evidence check at that point in time, not future spend verification.
+The account limit does not expand the previously authorized $5–$10 first
+experiment budget. Label completeness remains outstanding before training
+this new batch. No credentials or additional billing screenshot are currently
+needed to continue local preparation.
 
 ## Additional visual audit
 
