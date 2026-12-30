@@ -81,3 +81,41 @@ Private reproducibility scripts and evidence crops are included in the immutable
 revision inventories. No inference, new film decoding, paid training, dataset
 export, checkpoint change, source-image rewrite or deployment occurred. Counts
 describe annotation work, not measured detector or box-score accuracy.
+
+## End-of-day handoff
+
+The user asked whether this is a good place to stop. The correction milestone
+is pushed in `0b171bc`; subsequent local work is preserved as follows.
+
+- `annotation-airborne-02/`: two assistant-localized, ball-only partial drafts
+  from existing cached frames at recording 406.0 and 406.5 seconds. Their
+  nominal equivalent area-side sizes at square 960 input are approximately
+  14.68 and 15.86 pixels. Other object classes remain deliberately incomplete;
+  these partial labels must not be exported as full detector training labels.
+- `annotation-airborne-03/`: canonical, untouched annotation tasks for those
+  same two frame copies, retaining the original development game ID and source
+  recording hash. No footage was decoded again.
+- `detector-drafts-02/`: one completed, network-denied CPU run on exactly those
+  two frames, using unchanged v4 checkpoint
+  `d009e6911b10ba08a027d870f7fee01d1deddbd4d8290b01a7f0ab85ce795660`.
+  The wall limit was 45 seconds; recorded elapsed time was 5.65 seconds.
+  Torch reported four intra-op and one inter-op threads; OpenCV reported eight
+  despite requesting one, so no overall four-thread guarantee is claimed.
+- Both selected airborne balls were detected at the unchanged 0.20 cutoff,
+  with scores 0.878 and 0.902. They are **positive controls, not demonstrated
+  misses or evidence of a measured accuracy gain**. The 27 resulting candidate
+  boxes across all classes still need visual review. No thresholds changed.
+  Prediction SHA-256 is
+  `30c3fa6bbf8448f09c3fb3912a362eede269f0a032778f155cab470ef13035da`.
+
+No paid training, GPU job, checkpoint update or deployment was launched in this
+session. The account screenshot resolved the billing-evidence question, but
+the first experiment remains bounded to the previously authorized $5–$10.
+
+Resume with native visual review of the two new detector drafts, complete
+object/boundary review of the 15-frame candidate batch, and targeted occluded
+or near-rim ball failure cases rather than assuming that all small balls fail.
+Keep ambiguous frame 006 excluded; retain every prior revision and raw source.
+Only after label-readiness gates pass should a bounded v4 warm-start training
+run proceed. Compare on fixed development data and keep untouched-game testing
+separate; do not claim box-score improvement from these detector controls.
