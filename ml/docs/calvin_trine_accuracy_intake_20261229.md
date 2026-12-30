@@ -116,6 +116,13 @@ predictions, not approved annotations. Other boxes are not silently certified.
 Neither this work nor reference reconciliation changes checkpoint weights or
 establishes a box-score accuracy gain. No paid training/cloud run occurred.
 
+The subsequent `ball-review-ledger-v2.json` preserves v1 and covers all 13
+original ball candidates: 12 retained, one rejected, plus the separately added
+missed ball. Candidate crops and full-frame overlays were inspected. The 13
+resulting ball drafts are not a recall denominator: frames with no prediction
+were not exhaustively adjudicated, other classes remain incomplete, and no
+human completeness approval or detector-accuracy percentage is asserted.
+
 ## Verification and next model work
 
 ```sh
