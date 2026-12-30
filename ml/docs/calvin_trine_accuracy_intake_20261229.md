@@ -157,6 +157,89 @@ The create-only evidence manifests are under `free-throw-context-02/` and
 paths; the seven copied v2 entries preserve their earlier manifest convention.
 No old alignment revision or official reference was edited.
 
+### Misses, rebounds and turnover context
+
+`opening-possession-alignment-v1.json` adds **seven non-scoring reference
+contexts** from three sampled sequences (63 unique native-resolution frames):
+
+| Official reference | Recording context | Candidate action |
+| --- | --- | --- |
+| `table-8-row-2` | 32.5–35.0 | Calvin opening missed jumper |
+| `table-8-row-3` | 35.0–36.5 | Trine defensive rebound and transition |
+| `table-8-row-6` | 252.0–254.5 | Trine missed second FT |
+| `table-8-row-7` | 254.5–256.0 | Calvin defensive rebound; white jersey 23 visible afterward |
+| `table-8-row-8` | 260.0–262.0 | Calvin transition layup miss, crowded left-basket action |
+| `table-8-row-9` | 261.5–263.5 | Trine defensive rebound and transition |
+| `table-8-row-10` | 283.5–285.0 | Trine loses control; Calvin transitions with ball |
+
+These are **model-assisted context candidates**, not certified event truth or
+an exhaustive reviewed interval. Half-second samples and camera cuts do not
+resolve every touch; especially the transition layup/rebound is crowded at the
+frame edge. Brackets may overlap rather than inventing separate exact times.
+Official player names and reference outcomes remain separate from visual
+identity evidence. No assist/steal UI exposure or foul-detector support is
+implied. Existing source frames, reference rows and earlier revisions remain
+unchanged. The separate `possession-context-01/manifest.json` binds every new
+frame to its source timestamp and hash.
+
+### Additional object-review checkpoint
+
+`player-review-02/` contains 28 non-ball decisions from frames 007, 012 and 015;
+see `calvin_trine_player_review_20261229.md`. A subsequent solo pass inspected
+full-frame all-box overlays for 006, 008, 009, 010, 011, 013 and 014, plus an
+unscaled native crop of the baseline person in frame 013. Frame 011 has no
+non-ball candidates; its previously added ball remains inherited evidence.
+
+`player-review-03/ledger-player-v1.json` binds **66 new non-ball decisions**:
+59 retain, four reject, three uncertain. Explicit rejections remove two views
+of a maroon-vested sideline coach (008/p14 and 009/p6), basket support/padding
+(013/p2), and a spectator wearing a number-44 hoodie (013/p7). A narrow left-edge
+fragment (006/p6), mixed foreground box (013/p6), and gray-clad baseline person
+(013/p8) remain uncertain. No unsupported referee relabel was invented.
+
+The create-only combined ledger inherits ball-v2 and the completed player-v1
+pass, then adds these decisions: **108 total actions** (96 retain, six reject,
+one resize, four uncertain, one added ball). This accounts for 107 of 154
+original candidates, plus the added ball. At that checkpoint, **47 original
+non-ball candidates in six other frames still lacked an explicit review**.
+The completed solo pass below supplies those decisions; earlier interrupted
+review derivatives were not silently treated as decisions.
+All resulting tasks remain partial model-assisted predictions, not approved
+annotations or a training-ready export. Retain means approximate visible-object
+support, not exhaustive missed-object review or pixel-perfect boundaries.
+
+The separate later-alignment report `calvin_trine_later_alignment_20261229.md`
+records nine further scoreboard brackets, bringing the inventory to 21 of 68.
+These nine are scoreboard-only, not additional independently visible baskets.
+The first twelve visual-context candidates and seven non-scoring contexts
+remain separate inventories; neither is a measured accuracy percentage.
+
+### Complete original-candidate inventory, not complete training labels
+
+The subsequent solo pass inspected all six remaining all-box frames (000–005)
+and native crops of the foreground arm and missed officials. New create-only
+`player-review-04/` artifacts inherit review-03 without changing it. All **154
+original candidates now have explicit decisions**: 140 retain, seven reject,
+two resize and five uncertain. Four additions (the earlier ball plus three
+missed officials) bring the ledger to 158 actions and the editable draft to
+151 boxes across 16 frames. This is candidate bookkeeping, not detector recall.
+
+The new rejection is frame 001/p9: the same far-side official is already
+labeled referee p10, not a second player. Frame 005/p3 now extends to the
+image bottom to include visible portions below the score graphic. The mixed
+white-player/dark-guard box 003/p9 remains uncertain. Approximate visible-only
+referee additions cover the near and left officials in 000 and far official
+in 003. No hidden anatomy is reconstructed. Missed rims in 000/001 and the
+occluded baseline official in 003 remain open completeness work; a rim-only
+versus rim-plus-net labeling convention has not been certified.
+
+Both new ledgers pass source/frame/prediction binding checks. All tasks remain
+model-assisted predictions with no annotations, human-completeness approval,
+or all-classes approval. **No training export or retraining is authorized by
+these counts.** The original frozen predictions and all older review revisions
+remain unchanged. Later-alignment `SHA256SUMS` also passes read-only verification;
+the recorded source stat still matches, without another full-film hash read.
+
 ```sh
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=ml/tools ml/.venv/bin/python -m unittest \
   ml.tools.test_sidearm_reference ml.tools.test_recording_intake \
@@ -164,7 +247,8 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=ml/tools ml/.venv/bin/python -m unittest \
   ml.tools.test_recording_review -q
 ```
 
-58 offline tests pass. Source frames, original predictions and checkpoint remain
+116 combined intake/event-evaluation tests pass with OS-level network denial.
+Source frames, original predictions and checkpoint remain
 unchanged. Private artifacts are separate from committed source/documentation.
 
 Next: align additional made/missed attempts and possession outcomes, explicitly

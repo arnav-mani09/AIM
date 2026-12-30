@@ -12,8 +12,13 @@ Both runs yield Valley 39, opponent 56, versus supplied official totals 36–66.
 Valley: 13/44 FG, 4/18 threes, 9/16 FT. Opponent: 19/49 FG,
 9/24 threes, 9/12 FT. These are predictions, not corrected truth.
 All 31 existing Mitty development FG-value labels match exactly one event
-under the labels' existing one-decimal timestamp convention: 30 correct,
-one incorrect (3784.9, labeled two, predicted three), zero unknown.
+under the labels' existing one-decimal timestamp convention: 30 agree,
+one disagrees (3784.9, labeled two, predicted three), zero unknown.
+Subsequent visual inspection found a corner attempt followed by a separate
+putback. Association of the stored two-point label to the physical attempt
+is unresolved; the disagreement is not a certified geometry error. See
+`mitty_point_error_3784_20261229.md`. Neither the original label nor predictions
+were rewritten to improve this comparison.
 This evaluates classification on those labeled detected attempts only—not
 shot recall, make detection, identity, complete box scores, or unseen accuracy.
 Earlier historical cache results are not a comparable current-pipeline baseline.
@@ -35,8 +40,9 @@ effects of the continuity change.
 
 ## Next accuracy work
 
-Review the known 3784.9 geometry error against visible release evidence, then
-build timestamped missed/extra-made-shot evidence rather than adjust thresholds
+Resolve the 3784.9 label/attempt association and the demonstrated missed putback
+described in the linked investigation. Build timestamped missed/extra-made-shot
+evidence rather than adjust thresholds
 to force aggregate agreement. Player numbers remain unavailable in published
 worker shots. Possessions were not recomputed here; no rebound/turnover gain is
 claimed. Mitty is exposed development data, not an untouched test game.
