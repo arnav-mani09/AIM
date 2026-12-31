@@ -1,8 +1,8 @@
 # Calvin–Trine label readiness: December 30
 
-**Later update:** The returned marked packet has now been inspected. Ten
-human-checkmarked frames have a validated private training-only export; two new
-object transcriptions await confirmation. See
+**Later update:** The returned marked packet has now been inspected, and the user
+confirmed both new-object transcriptions. All 12 reviewed packet frames now have
+a validated private training-only export containing 112 boxes. See
 `calvin_trine_returned_review_20261230.md` for the exact scope. The earlier
 unapproved counts below describe the packet before that returned human review.
 

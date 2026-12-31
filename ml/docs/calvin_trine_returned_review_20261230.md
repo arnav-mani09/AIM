@@ -1,5 +1,12 @@
 # Calvin–Trine returned frame review: December 30
 
+**Latest status:** The user answered **yes** to the two presented correction
+previews. Both transcriptions are now accepted. The final private export contains
+**12 reviewed training frames and 112 boxes: 79 players, 15 referees, 8 rims and
+10 balls**. Nothing remains pending in this 12-frame packet. The four separately
+excluded original frames remain excluded. This is label readiness, not evidence
+of a trained model or improved box-score accuracy.
+
 ## Human review received
 
 Inspected all 12 returned full-frame overlays and all six focus images from the
@@ -26,14 +33,15 @@ reason to ignore the user's explicit review.
 - Frame 011 circles missed foreground player arms. Added one source-pixel
   rectangle `[1461, 980, 1740, 1168]`, not one identity per arm.
 - Frame 014 contains a tiny mark beside the overlapping players, also marked
-  in its focus image. Proposed a ball rectangle `[913, 180, 940, 210]`.
-  The exact interpretation and placement remain pending; the freehand focus
-  loops were not converted into an explicit referee-class approval.
+  in its focus image. The user confirmed the proposed ball rectangle
+  `[913, 180, 940, 210]`. The freehand focus loops were not independently
+  converted into an explicit referee-class approval.
 
-The last two rectangles are assistant transcriptions from freehand marks, not
-human-approved exact coordinates. Both frames are withheld from this export
-until the user confirms the transcriptions. There is no need to review the ten
-accepted frames again. Frames 006, 007, 008 and 015 remain excluded for the
+The last two rectangles were initially assistant transcriptions from freehand
+marks, withheld until the user confirmed the displayed crops. That confirmation
+has now been received and recorded against the exact preview hashes, rectangle
+identities, class labels and source-pixel coordinates. The earlier ten-frame
+export is preserved unchanged. Frames 006, 007, 008 and 015 remain excluded for the
 previously documented ambiguity/obscuration reasons.
 
 ## Private outputs and checks
@@ -49,10 +57,17 @@ Under `ml/data/intake/calvin-trine-recording-20261229/`:
   **10 training frames and 96 boxes: 68 players, 13 referees, 7 rims, 8 balls**.
   Export task IDs are local to this snapshot; check identity collisions when
   merging with another dataset.
+- `player-review-14/confirmation-receipt-v1.json`: the subsequent affirmative
+  answer, question context, parent receipt/draft hashes and confirmed previews.
+- `player-review-14/human-reviewed-annotations-v1.json`: all 12 accepted frames;
+  the earlier ten annotations are preserved and the two confirmed frames added.
+- `player-review-14/reviewed-twelve-export/`: final COCO/YOLO export containing
+  the 12 frames and 112 boxes listed above, with zero evaluation frames.
 
 The existing partial-review functions still produce unapproved editable drafts.
-Approval exists only in the separate receipt/annotation snapshot for the ten
-reviewed frames. No generic review/export safety contract was relaxed.
+Approval exists only in the separate human receipt/annotation snapshots, now
+covering the 12 reviewed packet frames. No generic review/export safety contract
+was relaxed, and excluded frames or separate near-rim drafts were not approved.
 
 `verify_human_return_13.py` checks the delivered ZIP, packet-to-parent decision
 and plan bindings, every returned receipt hash, correction inventory, accepted /
@@ -60,6 +75,12 @@ pending / excluded separation, annotation source bytes, all export manifest
 hashes, exact counts and empty evaluation split. It passes with network denied.
 The review/download/prelabel/export and make-rule suites also pass:
 **115 tests**, with network denied and bytecode writes disabled.
+
+`confirm_human_return_14.py` first reruns that parent verification, then validates
+the confirmed rectangle coordinates against the preserved draft, disjointness
+from excluded frames, original source bytes, all new export manifest hashes,
+exact image/box/class counts, an empty evaluation split and its final inventory.
+It passes with network denied; the same 115 tests pass after confirmation.
 
 Private frames, labels, receipts, scripts and the exported dataset stay ignored;
 they are not pushed to GitHub. This export has **zero evaluation frames** and
