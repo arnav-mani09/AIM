@@ -74,7 +74,75 @@ PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 \
   --init-checkpoint ml/runs/v4/aim_yolox_m.pth --launch
 ```
 
-At this preparation checkpoint, the new paid call has not been launched.
-Successful preparation is not measured accuracy improvement. The resulting
-candidate must be evaluated before any promotion; matching team points alone
+The command above was subsequently executed once. Matching team points alone
 cannot validate shot values, player attribution, rebounds, fouls or turnovers.
+
+## Completed run and promotion decision
+
+The bounded call completed both epochs, validation and verified artifact
+download. Its checkpoint has 606 finite, architecture-compatible tensors and
+SHA-256 `5fc52db0d4f9be6aabf51dab1d85899901c31b6dacbf8130e5cb792b050f137f`.
+The summary binds the exact combined dataset and unchanged v4 initialization.
+GPU training validation COCO AP at IoU .50:.95 is **0.7866178684249588**.
+This is detector AP, not 78.7% box-score accuracy.
+
+Fresh v4 and candidate CPU evaluations each processed all 44 validation images
+with identical images, annotations, source code, dependencies, float32
+preprocessing, NMS and fixed confidence cutoffs. Input/source hashes were
+checked before and after each run. No historical prediction cache was reused.
+
+| Class | Cutoff | v4 matched / labels | Candidate matched / labels | v4 unmatched | Candidate unmatched |
+| --- | --- | --- | --- | --- | --- |
+| Ball | .20 | 21 / 27 | 21 / 27 | 0 | 2 |
+| Player | .10 | 382 / 408 | 382 / 408 | 32 | 40 |
+| Referee | .35 | 100 / 108 | 104 / 108 | 7 | 37 |
+| Rim | .50 | 42 / 42 | 42 / 42 | 0 | 0 |
+
+Equal totals do not imply equal detections: the candidate gains one labeled
+ball and loses another, and gains eight labeled players while losing eight.
+The referee change gains four annotations without losing any, but adds many
+unmatched predictions. Unmatched predictions alone are not proven errors if
+legacy annotations are incomplete. Native visual inspection does, however,
+confirm the three highest-confidence unmatched referee examples are actual
+maroon-uniform players. The two unmatched ball examples are real spare balls
+beside bench chairs, not nonexistent objects; detecting them does not establish
+correct association with the live ball. These are task-relevant regressions.
+
+**Do not promote this candidate.** Production weights and cutoffs are unchanged.
+The reused development labels and small sample do not establish generalization.
+No end-to-end game, jersey attribution or box-score improvement is claimed.
+
+## Training fit and next data work
+
+A separate identical-protocol comparison on the 12 approved training frames
+finds ball matches 8→9 of 10, player matches 74→76 of 79, referee matches 9→15
+of 15, and rim matches 6→5 of 8. These are training-fit diagnostics, potentially
+memorization, not independent validation or evidence that more epochs will help.
+
+The dataset coverage audit finds only five training ball labels with a short
+side below eight pixels at input size 960. Of the ten newly reviewed ball
+labels, none are below eight pixels and four are below sixteen pixels. The
+201 training images without ball annotations are not newly certified negatives.
+This identifies data-review priorities, not a proven explanation for every miss.
+
+Two existing cached Calvin–Trine stills at recording times 190 and 390 seconds
+were prepared as a separate targeted draft package, without new film decoding.
+A bounded two-image v4 pass produced drafts; assistant review removed an
+off-court coach false-player box and proposed a narrower rim box. The 390-second
+orange fragment beside an official remains unresolved rather than being guessed
+as a positive ball or approved as absent. The resulting **29 boxes on two frames
+are unapproved drafts**, excluded from all training exports. Neither those frames
+nor validation errors were silently added to training or used to alter cutoffs.
+
+Private evidence is under the combined experiment directory: paired validation
+results, `validation-comparison.json`, `validation-error-review/`,
+`training-fit-diagnostic/` and `coverage-audit.json`. The next private draft
+package is `annotation-ref-held-16/`, with predictions in `detector-ref-held-17/`
+and partial corrections in `ref-held-review-18/` under the intake directory.
+
+The post-run billing query reports approximately $0.72 metered and $0 billed;
+the workspace metered total increased by $0.17 between queries. This is a
+point-in-time workspace delta, not a finalized per-job invoice or a guarantee
+against delayed charges. No second paid call was launched in this milestone.
+**221 focused offline tests pass.** No deployment, threshold fitting, production
+checkpoint replacement, installs or new human approvals occurred.
