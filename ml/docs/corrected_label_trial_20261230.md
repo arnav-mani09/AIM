@@ -107,3 +107,20 @@ updates after scale 1 regressed. All other limits and evaluation cutoffs remain
 unchanged. This is a development experiment, not an untouched confirmation test.
 No additional LR search or threshold fitting is predeclared. Keep original
 production v4 unchanged unless independent evidence supports a later release.
+
+## Bounded worker-preprocessing diagnostic plan
+
+Separately check the actual worker CPU preprocessing on the predetermined eight
+lowest validation IDs (802, 803, 804, 805, 806, 807, 809, 810), using original v4
+and the corrected scale-0.1 checkpoint. Reuse each source-verified reference
+evaluation's predictions, run one additional worker-preprocessed inference per
+image/model, and apply the same fixed cutoffs, class-aware NMS .45 and IoU .5.
+Limit this new diagnostic to 16 CPU still-image inferences and 120 seconds,
+network-denied, requesting four Torch threads. Record actual OpenCV thread
+reporting rather than claiming a total four-thread cap.
+
+This is a newly scoped December 30 diagnostic, not a resumption or repetition
+claim about the unexecuted historical November parity budget. It makes no
+production preprocessing change. Decoder scaling, video timing, CUDA FP16,
+batching and tracking remain outside the experiment. The full source-bound
+reference evaluations must still verify before and after execution.
