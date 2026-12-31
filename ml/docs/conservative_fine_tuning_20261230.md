@@ -96,3 +96,109 @@ The control is `calvin-trine-v4-lr1-seed17-20261230-c`; its command differs from
 the preceding command only in run name and `--learning-rate-scale 1.0`. No
 additional paid variants are planned in this milestone. Each call remains
 bounded to 900 seconds, with no retries or concurrent GPU training calls.
+
+## Completed results and decision
+
+Both new calls completed two epochs, validation and artifact download. Each
+downloaded checkpoint has 606 finite, architecture-compatible tensors. Both
+summaries bind exactly the same consumed dataset hashes as the prepared snapshot.
+The generated experiment logs confirm seed 17 and the requested base learning
+rates. Production v4 and its thresholds are unchanged.
+
+| Run | Base LR scale | Seed | GPU training COCO AP | Checkpoint SHA-256 |
+| --- | --- | --- | --- | --- |
+| Gentle follow-up `...-b` | .1 | 17 | .8107454449267463 | `9ff6a3a78bc52517b664c15fe39be64ab97dc4aa7b8e72fde23755acf4dc99fe` |
+| Matched control `...-c` | 1 | 17 | .7940746576156246 | `9ea9096923021beb9dd89f12d4df30e3e0d98a8819baf212771bf6d2229186ff` |
+
+Fresh CPU float32 evaluations processed all 44 development-validation images
+for original v4 and each new checkpoint. All used identical source code,
+annotation/image bytes, dependencies, runtime and fixed thresholds. Complete
+provenance rechecks and recomputed-prediction comparison gates passed.
+
+| Class (cutoff) | Labels | v4 matches / unmatched | Gentle matches / unmatched | Control matches / unmatched |
+| --- | --- | --- | --- | --- |
+| Ball (.20) | 27 | 21 / 0 | 22 / 1 | 25 / 1 |
+| Player (.10) | 408 | 382 / 32 | 383 / 30 | 385 / 54 |
+| Referee (.35) | 108 | 100 / 7 | 101 / 15 | 102 / 28 |
+| Rim (.50) | 42 | 42 / 0 | 42 / 0 | 42 / 0 |
+
+The gentle candidate gains one ball, one player and one referee annotation
+without losing any previously matched annotations. The control gains four ball
+annotations without losses, gains five players while losing two, and gains three
+referees while losing one. All four newly matched control ball regions were
+visually inspected: two player-controlled balls and two official-held balls.
+Ball annotation recall rises from 21/27 (77.8%) to 25/27 (92.6%) in this small
+development sample. **This is not 92.6% game or box-score accuracy.**
+
+Unmatched does not mean nonexistent: the extra ball is a real spare ball beside
+bench chairs, and some unmatched referees are real striped officials omitted
+from the legacy annotations. However, native crop and contextual review also
+confirms genuine referee-class mistakes: the gentle candidate labels a maroon
+player as an official, and control examples include a nonuniformed sideline
+adult and a baseline camera operator. Not all unmatched predictions were
+adjudicated, so no actual-world precision estimate is claimed.
+
+**Neither candidate is promoted.** The control is worth retaining for its ball
+recall signal, but its extra player/referee predictions and training-fit rim
+regression require work. Aggregate detector AP would rank these two candidates
+differently from ball recall, illustrating why AP alone cannot be the release
+criterion. One seed pair on reused development data cannot establish a reliable
+causal advantage or generalization. No threshold fitting, validation relabeling,
+full-video inference or end-to-end box-score test occurred.
+
+Separate training-fit checks on the 12 approved new frames yield:
+
+| Class | v4 matches / labels | Gentle | Control |
+| --- | --- | --- | --- |
+| Ball | 8 / 10 | 9 / 10 | 9 / 10 |
+| Player | 74 / 79 | 74 / 79 | 75 / 79 |
+| Referee | 9 / 15 | 12 / 15 | 15 / 15 |
+| Rim | 6 / 8 | 6 / 8 | 5 / 8 |
+
+These frames were used for training, so improvements can be memorization.
+Evidence is create-only under the private combined-experiment directory:
+`lr01-validation-comparison.json`, `seed17-control-validation-comparison.json`,
+their error-review directories, two training-fit diagnostics, and
+`seed17-checkpoint-validation.json`. Hashes were rechecked after all evaluations.
+
+The latest read-only billing summary reports approximately **$0.83 metered and
+$0 billed** for the workspace, versus $0.72 after the first trial and $0.55 before
+it. These point-in-time workspace deltas are not finalized per-job invoices;
+credits, adjustments and reporting lag remain possible. Both apps stopped after
+completion. No additional paid jobs remain running or planned in this milestone.
+
+## Higher-priority next step: contradictory legacy class labels
+
+A read-only audit of all 779 training images / 8,684 annotations found seven
+player/referee label pairs with IoU at least .75. Native source/crop review shows
+**five clear cases where the same basketball player has both a player and a
+referee label**. Proposed removal preserves the existing player annotation and
+removes only these erroneous referee duplicates:
+
+| Image ID | Preserve player annotation | Proposed remove referee annotation |
+| --- | --- | --- |
+| 732 | 7683 | 7691 |
+| 717 | 7510 | 7509 |
+| 717 | 7514 | 7515 |
+| 579 | 5772 | 5780 |
+| 51 | 480 | 481 |
+
+This proves contradictory training supervision, **not that it caused the observed
+model regressions**. Do not blanket-delete high-overlap pairs: image 776 really
+has a striped official behind an overlapping player, and distant motion-blurred
+image 756 remains uncertain. Both are retained without a deletion proposal.
+
+The five removals are **assistant-reviewed proposals, not human approvals**.
+No dataset or labels were changed and no corrected dataset was exported or
+trained. A small create-only review packet contains a numbered PNG, exact
+annotation proposals and instructions:
+
+`ml/data/experiments/calvin-trine-merged-20261230/AIM-Five-Duplicate-Labels-Review.zip`
+
+Approving these specific removals would not certify completeness of the remaining
+legacy labels. The audit and source-bound proposals live in
+`training-label-conflict-audit/` and `five-duplicate-label-review/`. The previous
+12-frame human approval remains intact and does not extend to these new proposals.
+Prioritize resolving this supervision issue before more paid hyperparameter
+variants; broader tiny-ball coverage and independent end-to-end truth remain
+necessary afterward.
