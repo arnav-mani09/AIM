@@ -202,3 +202,13 @@ legacy labels. The audit and source-bound proposals live in
 Prioritize resolving this supervision issue before more paid hyperparameter
 variants; broader tiny-ball coverage and independent end-to-end truth remain
 necessary afterward.
+
+### Subsequent user approval and correction
+
+The user subsequently approved all five proposed referee removals. They are now
+applied in the new private dataset
+`ml/data/experiments/calvin-trine-corrected-20261230/dataset/`, with corresponding
+COCO/YOLO changes and a source-bound approval receipt. The original dataset used
+by the trials above remains unchanged. See
+`approved_referee_label_corrections_20261230.md` for exact identities, verification
+and the limited scope of approval. No corrected-label training has run yet.
