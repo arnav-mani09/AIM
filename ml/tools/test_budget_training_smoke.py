@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import MagicMock, Mock, patch
 
 import run_budget_training_smoke as smoke
-from run_budget_training_smoke import prepare_snapshot, sha256
+from run_budget_training_smoke import prepare_snapshot, prepare_verified_snapshot, sha256
 from test_training_contract import DatasetFixture, trainer
 
 
@@ -61,7 +61,62 @@ class DatasetDirectoryTest(unittest.TestCase):
                 trainer.train("synthetic", 2, 4, path)
 
 
+class VerifiedSnapshotTest(DatasetFixture):
+    def test_manifested_inputs_remain_byte_identical(self):
+        self.manifest()
+        before = {str(path.relative_to(self.dataset)): sha256(path)
+                  for path in self.dataset.rglob("*") if path.is_file()}
+        destination = self.root / "verified"
+        report = prepare_verified_snapshot(self.dataset, destination, trainer.validate_training_dataset)
+        self.assertEqual(report["normalizations"], [])
+        self.assertEqual(report["source_manifest_sha256"], before["manifest.json"])
+        self.assertEqual({str(path.relative_to(destination)): sha256(path)
+                          for path in destination.rglob("*") if path.is_file()}, before)
+
+    def test_tampered_manifest_rejects_before_copy(self):
+        self.manifest()
+        (self.dataset / "train2017/frame.jpg").write_bytes(b"changed")
+        destination = self.root / "verified"
+        with self.assertRaisesRegex(ValueError, "manifest hash mismatch"):
+            prepare_verified_snapshot(self.dataset, destination, trainer.validate_training_dataset)
+        self.assertFalse(destination.exists())
+
+    def test_unmanifested_inputs_are_not_claimed_verified(self):
+        with self.assertRaisesRegex(ValueError, "require a source manifest"):
+            prepare_verified_snapshot(self.dataset, self.root / "verified", trainer.validate_training_dataset)
+
+    def test_existing_output_is_preserved(self):
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            prepare_verified_snapshot(self.dataset, self.dataset, Mock())
+
+    def test_nested_output_rejects_before_validation(self):
+        validate = Mock()
+        with self.assertRaisesRegex(ValueError, "inside its source"):
+            prepare_verified_snapshot(self.dataset, self.dataset / "nested", validate)
+        validate.assert_not_called()
+
+    def test_source_change_during_copy_is_detected(self):
+        self.manifest()
+        original = trainer.validate_training_dataset(self.dataset)
+        changed = {**original, "manifest_sha256": "0" * 64}
+        with self.assertRaisesRegex(ValueError, "changed during"):
+            prepare_verified_snapshot(self.dataset, self.root / "verified",
+                                      Mock(side_effect=[original, original, changed]))
+
+
 class LaunchBoundsTest(DatasetFixture):
+    def test_custom_manifested_dataset_prepares_without_cloud_calls(self):
+        self.manifest()
+        with patch.object(smoke, "ML", self.root), patch.object(smoke, "load_trainer", return_value=trainer), \
+                patch.object(sys, "argv", ["smoke", "--name", "custom", "--dataset", str(self.dataset)]), \
+                patch("builtins.print"):
+            smoke.main()
+        report = json.loads((self.root / "data/experiments/custom/experiment.json").read_text())
+        self.assertEqual(report["source_dataset"], str(self.dataset.resolve()))
+        self.assertEqual(report["training_inputs"]["provenance_status"], "verified_inventory")
+        self.assertEqual(report["status"], "prepared")
+        self.assertFalse(report["paid_launch_requested"])
+
     def launch(self, fail=False, launch=True, fail_initialization=False):
         subject = MagicMock()
         subject.validate_run_name = trainer.validate_run_name

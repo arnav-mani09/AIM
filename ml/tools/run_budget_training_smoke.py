@@ -1,4 +1,4 @@
-"""Prepare an isolated legacy-data snapshot; explicitly launch one bounded L4 smoke run."""
+"""Prepare an isolated dataset snapshot; explicitly launch one bounded L4 experiment."""
 
 import argparse
 import hashlib
@@ -71,10 +71,28 @@ def load_trainer():
     return importlib.import_module("train_modal")
 
 
+def prepare_verified_snapshot(source, destination, validate):
+    if destination.exists():
+        raise ValueError("Snapshot destination already exists")
+    if destination.resolve().is_relative_to(source.resolve()):
+        raise ValueError("Snapshot destination must not be inside its source")
+    original = validate(source)
+    if original.get("manifest_sha256") is None:
+        raise ValueError("Verified snapshots require a source manifest")
+    shutil.copytree(source, destination)
+    checked = validate(destination)
+    if checked != original or validate(source) != original:
+        raise ValueError("Manifested source changed during snapshot preparation")
+    return {"normalizations": [], "source_manifest_sha256": original["manifest_sha256"],
+            "training_inputs": checked}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--name", required=True)
     parser.add_argument("--launch", action="store_true")
+    parser.add_argument("--dataset", type=Path,
+                        help="Optional reviewed dataset; manifested inputs are copied without normalization")
     parser.add_argument("--init-checkpoint", type=Path,
                         help="Optional four-class AIM export to fine-tune; requires the ML environment")
     args = parser.parse_args()
@@ -84,7 +102,10 @@ def main():
                       if args.init_checkpoint is not None else None)
     root = ML / "data" / "experiments" / args.name
     root.mkdir(parents=True, exist_ok=False)
-    report = prepare_snapshot(ML / "data" / "dataset", root / "dataset", trainer.validate_training_dataset)
+    source = args.dataset if args.dataset is not None else ML / "data" / "dataset"
+    prepare = prepare_verified_snapshot if (source / "manifest.json").exists() else prepare_snapshot
+    report = prepare(source, root / "dataset", trainer.validate_training_dataset)
+    report["source_dataset"] = str(source.resolve())
     if initialization is not None:
         checkpoint_snapshot = root / "initialization.pth"
         shutil.copyfile(args.init_checkpoint, checkpoint_snapshot)
