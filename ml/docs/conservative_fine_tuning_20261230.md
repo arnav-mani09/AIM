@@ -77,3 +77,22 @@ tests cover valid pairs, missing class denominators, partial/failed runs, stale
 sources, changed predictions/metrics, mismatched metadata and wrong training
 inputs/checkpoints. The combined focused training/data/evaluation suite passes
 **245 tests**, with network denied.
+
+## Seed-matched control, specified before fixed-cutoff results
+
+The `0.1`-scale/seed-17 run completed both epochs and artifact download. Its
+reported training validation COCO AP is `0.8107454449267463`; the fresh CPU
+fixed-cutoff comparison is still pending at this planning checkpoint. No
+production promotion follows from that AP.
+
+One additional bounded control uses **the same seed 17 and original scale 1.0**,
+starting from the same v4 checkpoint and the same dataset. All other requested
+settings and resource bounds stay identical. This separates the intended
+learning-rate treatment from the explicit seed change relative to the first,
+unseeded trial. A single seed pair still does not measure run-to-run variance,
+establish generalization or turn development validation into a holdout.
+
+The control is `calvin-trine-v4-lr1-seed17-20261230-c`; its command differs from
+the preceding command only in run name and `--learning-rate-scale 1.0`. No
+additional paid variants are planned in this milestone. Each call remains
+bounded to 900 seconds, with no retries or concurrent GPU training calls.
