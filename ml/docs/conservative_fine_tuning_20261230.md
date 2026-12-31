@@ -58,3 +58,22 @@ PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 \
 Menlo remains reused development/checkpoint-selection material, not an untouched
 holdout. Detector agreement cannot establish jersey attribution, scoring,
 rebounds, turnovers, fouls or complete end-to-end box-score accuracy.
+
+## Reusable comparison gate
+
+`ml/tools/compare_detector_trials.py` compares two complete local detector
+evaluations and a downloaded warm-start run. It verifies original file hashes,
+matches protocols, dependencies, runtimes and source inventories, recomputes
+metrics from the saved predictions, and requires both the initialization hash
+and candidate weights to match the training run. Validation annotation bytes
+must also match the trainer's consumed-input record. Partial, stale or mismatched
+runs reject instead of producing a comparison. The output is create-only and
+hash-binds its result, manifest, prediction, training-summary and comparator files.
+
+The tool never promotes weights. Unmatched boxes still require visual review;
+legacy label omissions are not proven hallucinations. Aggregate ties can hide
+which individual annotations were gained or lost. Eight synthetic comparison
+tests cover valid pairs, missing class denominators, partial/failed runs, stale
+sources, changed predictions/metrics, mismatched metadata and wrong training
+inputs/checkpoints. The combined focused training/data/evaluation suite passes
+**245 tests**, with network denied.
