@@ -124,3 +124,91 @@ claim about the unexecuted historical November parity budget. It makes no
 production preprocessing change. Decoder scaling, video timing, CUDA FP16,
 batching and tracking remain outside the experiment. The full source-bound
 reference evaluations must still verify before and after execution.
+
+## Completed conservative follow-up and preprocessing check
+
+The scale-0.1 call completed both epochs and artifact download. Its checkpoint
+passes the same 606-tensor finite/architecture checks, with SHA-256
+`17abd949d1af8c7c73f1204fd22aab0e41ef61fa531617950532f7e1725ea0bc`.
+Training COCO AP is `0.8064490349128637`. The remote consumed-input record,
+prepared snapshot and local manifest-aware preflight agree exactly.
+
+| Class | Labels | Previous scale-0.1 trial matches / unmatched | Corrected scale-0.1 trial |
+| --- | --- | --- | --- |
+| Ball | 27 | 22 / 1 | 22 / 1 |
+| Player | 408 | 383 / 30 | 382 / 34 |
+| Referee | 108 | 101 / 15 | 101 / 14 |
+| Rim | 42 | 42 / 0 | 42 / 0 |
+
+Ball and referee matched annotation identities are unchanged. Player matches
+gain one and lose two. One inspected unmatched referee is a real striped
+official, demonstrating a legacy omission; two other inspected examples are
+non-striped sideline adults whose roles remain unconfirmed. The reduction of
+one unmatched referee is not an independently measured precision gain.
+**No clear overall improvement is established; do not promote either corrected
+checkpoint.** Preserve corrected labels, both candidates, original production
+v4 and all historical evidence. No more paid variants are launched here.
+
+On the four corrected training images, the lower-rate pair both match 2/3 ball,
+34/36 player, 6/6 referee and 8/8 rim labels. Unmatched referee predictions fall
+from five to four; all other unmatched counts are unchanged. On the twelve
+human-reviewed Calvin–Trine training images, original v4 versus corrected
+scale 0.1 matches are ball 8→9/10, player 74→74/79, referee 9→12/15, rim
+6→6/8. These are training fit, not independent accuracy. The player-unmatched
+count on those twelve rises from six to seven.
+
+The new eight-still preprocessing diagnostic completed all 16 requested CPU
+inferences in 19.05 seconds. For each model, worker and reference preprocessing
+produce identical matched annotation identities and counts at fixed cutoffs.
+All 101 original-v4 and 102 corrected-candidate above-cutoff predictions pair
+geometrically; there are no unmatched predictions between preprocessing arms.
+They are not numerically identical: maximum paired score changes are .02606
+and .03773, and maximum box-coordinate changes are .66089 and 1.08912 pixels,
+respectively. This small sample does not explain the candidate regression or
+establish equivalence for CUDA, FP16, video decoding, batching or tracking.
+
+All three near-rim stills were also checked with each corrected checkpoint,
+using the existing source-bound drafting tool. Neither emits the blurred
+net-transit ball at recording 406.7 seconds at unchanged cutoffs. The scale-1
+candidate additionally emits a second ball near the basket at 406.8; it is not
+treated as ground truth. Preserve the successful 406.6/406.8 neighboring-ball
+controls. These selected-frame diagnostics do not prove a missed event.
+
+Both paid apps are stopped with zero tasks. The latest saved workspace snapshot
+reports $0.92045378 metered and zero billed, versus $0.82045378 before these two
+calls. The $0.10 snapshot increase includes workspace accounting and is not a
+finalized per-job charge. No production worker, thresholds or weights changed.
+
+## Next focused label packet
+
+The new private download is
+`calvin-trine-corrected-20261230/AIM-Calvin-Trine-Near-Rim-3-Frames-Dec30.zip`
+under `ml/data/experiments/`. It contains three unchanged original JPEGs,
+three full-frame draft-overlay viewing copies, a plain-text guide and a source
+binding. All eight ZIP members pass CRC validation. SHA-256:
+`ac329c10404de3b213ff3001a3b78f8b427061965a48e75ea6dd2294c3977be1`.
+
+Frames 000/001/002 correspond to recording 406.6/406.7/406.8 seconds. Review the
+orange ball and cyan rim boxes carefully, especially the blurred ball below
+the rim in frame 001, then check the complete frames for missed or duplicate
+people and approximate boundaries. Mark corrections in Preview or reply by
+frame/box ID. Say uncertain where needed rather than guessing hidden extent.
+These are separate from the already approved twelve frames. The new packet
+has no human approval, adds no labels to training and needs no more footage.
+
+## Bounded detector-to-shot slice plan
+
+To distinguish a missing single-frame detection from an actual missed basket,
+prepare one eight-second video-only diagnostic slice at requested recording
+seconds 403–411. Verify the authorized source hash before extraction; never
+modify the original. Use lossless local video, 10-FPS sampling, actual worker
+CPU detection/ByteTrack and the actual shot adapter with possession disabled.
+Compare original v4 with the corrected scale-0.1 model on the same slice.
+Cap the entire diagnostic at 240 seconds and 80 frames per model, with no
+network or paid GPU calls. Bind clip, sources, checkpoints and outputs.
+
+Keep the official reference outside inference: first-half 17:20 Calvin free
+throw, `table-8-row-26`, is comparison context only, not a supplied model call.
+The known selected scoring example, short context and reset tracking cannot
+establish full-game totals, foul/rebound/turnover performance, player attribution
+or independent holdout accuracy. Do not change thresholds to make it pass.
