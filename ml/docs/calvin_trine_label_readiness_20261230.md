@@ -1,5 +1,11 @@
 # Calvin–Trine label readiness: December 30
 
+**Later update:** The returned marked packet has now been inspected. Ten
+human-checkmarked frames have a validated private training-only export; two new
+object transcriptions await confirmation. See
+`calvin_trine_returned_review_20261230.md` for the exact scope. The earlier
+unapproved counts below describe the packet before that returned human review.
+
 ## What changed
 
 This is a label-preparation milestone, not a trained model or measured
