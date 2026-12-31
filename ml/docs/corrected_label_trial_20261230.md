@@ -212,3 +212,80 @@ throw, `table-8-row-26`, is comparison context only, not a supplied model call.
 The known selected scoring example, short context and reset tracking cannot
 establish full-game totals, foul/rebound/turnover performance, player attribution
 or independent holdout accuracy. Do not change thresholds to make it pass.
+
+## Completed real-video slice and failure trace
+
+The diagnostic completed in 195.82 seconds. The original 21.4-GB recording
+matched its frozen authorization/intake SHA-256 before extraction, and its
+inode, size and modification time were unchanged afterward. The new eight-second
+lossless local clip has exactly 80 video frames at 10 FPS and no audio. Actual
+worker decoding, 1080-height scaling, CPU preprocessing, ByteTrack and shot
+extraction processed all 80 frames for both models; no official event or player
+identity was supplied to inference.
+
+Both original v4 and the corrected scale-0.1 candidate find one raw attempt at
+clip time 3.5, call it a miss with evidence zero, then drop it as `dead_ball`.
+Neither publishes a shot event. Official comparison context is the made Calvin
+free throw by Owen Varnado, jersey 03, at first-half 17:20. This **selected clip
+fails the desired made-free-throw output**, but it is not a full-game test or a
+proof that a full-context replay must produce the same result.
+
+An instrumented replay over the saved tracks reproduces the original raw-shot
+documents exactly without new model inference. It exposes two separate issues:
+
+- The pre-shot player-count median is three for both models, below the existing
+  minimum of five. Native source inspection confirms a broadcast close-up of
+  the shooter before switching wide. At attempt time and the following transit
+  frames, nine tracked players meet the gate's score cutoff. A broadcast
+  close-up is not evidence of a dead ball; short context and tracker reset are
+  additional limitations of this slice. Do not simply lower `MIN_PLAYERS` to
+  make this example pass.
+- Both models lose rim detections at clip times 3.7–3.9, despite continuing ball
+  detections. The main shot path jumps from 3.6 directly to 4.0, when the ball
+  is already left of the rim. Its first below-net sample is too far sideways
+  for the existing make criteria. The main pass requires a current rim for
+  path accumulation, whereas the rescue pass has an existing short rim hold.
+  Predicted rim boxes also include substantial net extent; the new three-frame
+  packet asks for coherent geometry review rather than silently treating those
+  proposals as approved labels.
+
+This establishes concrete detector/temporal/filter failure traces on an exposed
+development example, not a validated production fix. No rule, threshold, event
+label or box score was edited to force the official result. A later event-logic
+change needs positive and negative sequences, camera-cut/occlusion controls,
+source-bound cached-game replays and independent event labels. Full-game votes,
+identity attribution, two-versus-three classification and rebound/foul/turnover
+accuracy remain unmeasured here.
+
+Private evidence: `free-throw-eight-second-slice/` and
+`free-throw-slice-failure-analysis/` under the corrected experiment directory;
+the immutable scripts are `run_free_throw_slice.py` and
+`analyze_free_throw_slice.py`. The next step is targeted rim/ball supervision
+and broadcast-aware event validation, not more blind learning-rate trials.
+
+### Easier focus download
+
+The preferred new download is
+`AIM-Calvin-Trine-Near-Rim-3-Frames-Dec30-With-Focus.zip` in the corrected
+experiment directory. It preserves all eight original archive members exactly
+and adds a native-resolution source-versus-draft basket sheet, focused notes
+and a source binding. All eleven members pass CRC checks. SHA-256:
+`559853cbcac49aa731d0b672d012bc657df1fda95d5dc0eb510d3319bfa35cb4`.
+The focus sheet was visually inspected. It does not resize the source crops,
+resolve ambiguous boundaries automatically or replace whole-frame review.
+
+## Final milestone verification
+
+All five complete reference/candidate development evaluations still pass their
+current source inventories and recomputed-metric gates. Both new paired
+comparisons reproduce from saved predictions, checkpoints and training inputs.
+The corrected dataset, three training-fit diagnostics, worker-preprocessing
+diagnostic, video-slice manifest/output inventory, failure-analysis sources and
+native assets, and eleven-member focus ZIP verify without modification. The
+fresh focused offline regression run again passes all 245 tests.
+
+`final-verification.json` in the private corrected experiment directory binds
+the receipts. Model weights, recordings, frames, annotations, raw predictions
+and review packages remain ignored; GitHub receives experiment documentation,
+not private footage or 100-MB weight files. The unrelated frontend-generated
+file is not part of this milestone. Production behavior remains unchanged.
