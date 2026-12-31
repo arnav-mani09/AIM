@@ -66,6 +66,14 @@ def validate_launch_arguments(name: str, epochs: int, batch: int) -> None:
             raise ValueError(f"{field} must be a positive integer")
 
 
+def validate_fine_tuning_options(learning_rate_scale=1.0, seed=None):
+    if (type(learning_rate_scale) not in (int, float)
+            or not math.isfinite(learning_rate_scale) or not 0 < learning_rate_scale <= 1):
+        raise ValueError("Learning-rate scale must be finite and in (0, 1]")
+    if seed is not None and (type(seed) is not int or not 0 <= seed < 2**32):
+        raise ValueError("Seed must be an integer in [0, 2**32)")
+
+
 def validate_initialization_reference(name, checkpoint, digest):
     if checkpoint is None and digest is None:
         return
@@ -269,12 +277,24 @@ class Exp(BaseExp):
 '''
 
 
+def training_experiment(name, runs, data, size, epochs, learning_rate_scale=1.0, seed=None):
+    validate_fine_tuning_options(learning_rate_scale, seed)
+    source = EXP_TEMPLATE.format(name=name, runs=runs, data=data, size=size, epochs=epochs)
+    if learning_rate_scale != 1.0:
+        source += f"        self.basic_lr_per_img *= {learning_rate_scale!r}\n"
+    if seed is not None:
+        source += f"        self.seed = {seed!r}\n"
+    return source
+
+
 # Any of these works; Modal takes whichever is free first (L4 is cheapest).
 @app.function(image=image, gpu=["L4", "A10G", "L40S"], volumes={VOL: volume}, timeout=3 * 60 * 60)
 def train(name: str, epochs: int, batch: int, dataset_directory: str = "dataset",
           initialization_checkpoint: str | None = None,
-          initialization_sha256: str | None = None) -> dict:
+          initialization_sha256: str | None = None,
+          learning_rate_scale: float = 1.0, seed: int | None = None) -> dict:
     validate_launch_arguments(name, epochs, batch)
+    validate_fine_tuning_options(learning_rate_scale, seed)
     validate_initialization_reference(name, initialization_checkpoint, initialization_sha256)
     if dataset_directory != "dataset":
         if not isinstance(dataset_directory, str) or not dataset_directory.startswith("datasets/"):
@@ -308,7 +328,9 @@ def train(name: str, epochs: int, batch: int, dataset_directory: str = "dataset"
         if out.exists():
             shutil.rmtree(out)  # a rerun with the same name starts fresh
         exp_file = Path("/tmp/aim_exp.py")
-        exp_file.write_text(EXP_TEMPLATE.format(name=name, runs=runs, data=data, size=INPUT_SIZE, epochs=epochs))
+        experiment_source = training_experiment(name, runs, data, INPUT_SIZE, epochs,
+                                                learning_rate_scale, seed)
+        exp_file.write_text(experiment_source)
 
         log = []
         cmd = [sys.executable, "-m", "yolox.tools.train", "-f", str(exp_file), "-d", "1", "-b", str(batch),
@@ -327,7 +349,10 @@ def train(name: str, epochs: int, batch: int, dataset_directory: str = "dataset"
         (out / "val_predictions.json").write_text(json.dumps(best["predictions"], default=float))
         (out / "summary.json").write_text(json.dumps(
             {"best_ap": best["best_ap"], "training_inputs": training_inputs,
-             "initialization": initialization}, default=float))
+             "initialization": initialization,
+             "fine_tuning": {"learning_rate_scale": learning_rate_scale, "seed": seed,
+                             "experiment_sha256": hashlib.sha256(experiment_source.encode()).hexdigest()}},
+            default=float))
         volume.commit()
 
 

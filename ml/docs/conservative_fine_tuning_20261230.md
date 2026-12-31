@@ -1,0 +1,60 @@
+# Conservative fine-tuning follow-up: December 30
+
+The first two-epoch warm-start candidate was rejected after a fresh paired
+development evaluation showed player/referee confusion and no net gain in ball
+annotation recall. Production v4 weights and confidence thresholds remain intact.
+
+## Hypothesis and bounds
+
+One follow-up tests a tenfold smaller base learning rate (`0.1` multiplier),
+starting again from the original v4 checkpoint, not the rejected candidate.
+This is a conservative update-size hypothesis, not a demonstrated diagnosis.
+The dataset remains the same 779 training images and 44 development-validation
+images. No unapproved draft labels enter this experiment.
+
+The original run was unseeded. This follow-up uses seed 17 to record an explicit
+seed; changing both seed and learning rate means it is **not a single-factor
+ablation**. A seed also does not promise bit-identical CUDA execution.
+
+The bounded launcher still requests one L4, two epochs, batch four, 900 seconds,
+two CPU cores, 8 GiB memory, zero retries and one container maximum. This remains
+within the user's initial $5–$10 experiment allowance, not the account's $29 cap.
+No automatic promotion, production replacement or deployment is authorized here.
+
+## Controls and verification
+
+`run_budget_training_smoke.py` accepts optional `--learning-rate-scale` and
+`--seed`. Both validate before snapshot creation or cloud initialization. The
+remote trainer validates again before copying inputs or removing an output.
+Scales must be finite in `(0, 1]`; seeds must be integers in `[0, 2**32)`.
+Booleans, nonfinite values and invalid numeric types reject at the remote boundary.
+
+Defaults preserve byte-identical experiment generation and previous spawn
+arguments. The generated experiment scales YOLOX's `basic_lr_per_img`; the
+optimizer and schedule still restart. Run summaries record the scale, seed and
+SHA-256 of the exact generated experiment source. Launcher receipts record the
+requested controls before launch. These are input records, not accuracy claims.
+
+Before changing trainer source, the first trial's trainer and launcher were copied
+to a private evidence directory. Its old evaluation manifests retain their
+original hashes; they must not be rewritten to match changed source. New paired
+evaluations must bind the current source and recheck both original and candidate.
+
+Offline synthetic checks cover invalid values before side effects, unchanged
+defaults, generated attribute values, exact remote summary binding, forwarding,
+resource bounds and existing warm-start/data contracts: **103 tests pass**.
+
+Planned command (requires the explicit paid switch):
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 \
+  ml/.venv/bin/python -B -u ml/tools/run_budget_training_smoke.py \
+  --name calvin-trine-v4-lr01-seed17-20261230-b \
+  --dataset ml/data/experiments/calvin-trine-merged-20261230/dataset \
+  --init-checkpoint ml/runs/v4/aim_yolox_m.pth \
+  --learning-rate-scale 0.1 --seed 17 --launch
+```
+
+Menlo remains reused development/checkpoint-selection material, not an untouched
+holdout. Detector agreement cannot establish jersey attribution, scoring,
+rebounds, turnovers, fouls or complete end-to-end box-score accuracy.

@@ -91,6 +91,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--name", required=True)
     parser.add_argument("--launch", action="store_true")
+    parser.add_argument("--learning-rate-scale", type=float, default=1.0)
+    parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--dataset", type=Path,
                         help="Optional reviewed dataset; manifested inputs are copied without normalization")
     parser.add_argument("--init-checkpoint", type=Path,
@@ -98,6 +100,7 @@ def main():
     args = parser.parse_args()
     trainer = load_trainer()
     trainer.validate_run_name(args.name)
+    trainer.validate_fine_tuning_options(args.learning_rate_scale, args.seed)
     initialization = (trainer.inspect_basketball_checkpoint(args.init_checkpoint)
                       if args.init_checkpoint is not None else None)
     root = ML / "data" / "experiments" / args.name
@@ -115,7 +118,8 @@ def main():
                                     "snapshot": "initialization.pth", "optimizer_state": "not_resumed"}
     report.update({"name": args.name, "gpu": "L4", "epochs": EPOCHS, "batch": BATCH,
                    "timeout_seconds": TIMEOUT_SECONDS, "cpu": 2, "memory_mib": 8192,
-                   "retries": 0, "status": "prepared", "paid_launch_requested": args.launch})
+                   "retries": 0, "status": "prepared", "paid_launch_requested": args.launch,
+                   "fine_tuning": {"learning_rate_scale": args.learning_rate_scale, "seed": args.seed}})
     report_path = root / "experiment.json"
     report_path.write_text(json.dumps(report, indent=2))
     print(json.dumps({key: value for key, value in report.items() if key != "training_inputs"}, indent=2), flush=True)
@@ -139,11 +143,15 @@ def main():
                     upload.put_file(str(checkpoint_snapshot), f"/{checkpoint_directory}")
                 elif not any(entry.path.lstrip("/") == "yolox_m.pth" for entry in trainer.volume.listdir("/")):
                     upload.put_file(str(ML / "data" / "weights" / "yolox_m.pth"), "/yolox_m.pth")
-            if initialization is None:
-                call = remote.spawn(args.name, EPOCHS, BATCH, directory)
-            else:
-                call = remote.spawn(args.name, EPOCHS, BATCH, directory,
-                                    checkpoint_directory, initialization["sha256"])
+            options = {}
+            if args.learning_rate_scale != 1.0:
+                options["learning_rate_scale"] = args.learning_rate_scale
+            if args.seed is not None:
+                options["seed"] = args.seed
+            arguments = [args.name, EPOCHS, BATCH, directory]
+            if initialization is not None:
+                arguments.extend([checkpoint_directory, initialization["sha256"]])
+            call = remote.spawn(*arguments, **options)
             report.update(status="running", call_id=call.object_id)
             report_path.write_text(json.dumps(report, indent=2))
             print(f"Started one bounded smoke call: {call.object_id}", flush=True)

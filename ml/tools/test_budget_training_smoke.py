@@ -117,9 +117,10 @@ class LaunchBoundsTest(DatasetFixture):
         self.assertEqual(report["status"], "prepared")
         self.assertFalse(report["paid_launch_requested"])
 
-    def launch(self, fail=False, launch=True, fail_initialization=False):
+    def launch(self, fail=False, launch=True, fail_initialization=False, extra_args=()):
         subject = MagicMock()
         subject.validate_run_name = trainer.validate_run_name
+        subject.validate_fine_tuning_options = trainer.validate_fine_tuning_options
         subject.validate_training_dataset = trainer.validate_training_dataset
         subject.volume.listdir.return_value = [SimpleNamespace(path="/yolox_m.pth")]
         call = subject.train.with_options.return_value.spawn.return_value
@@ -128,7 +129,7 @@ class LaunchBoundsTest(DatasetFixture):
             call.get.side_effect = TimeoutError("synthetic interruption")
         if fail_initialization:
             subject.app.run.side_effect = TimeoutError("synthetic initialization interruption")
-        args = ["smoke", "--name", "synthetic"] + (["--launch"] if launch else [])
+        args = ["smoke", "--name", "synthetic"] + (["--launch"] if launch else []) + list(extra_args)
         modal = SimpleNamespace(enable_output=lambda: nullcontext())
         with patch.object(smoke, "ML", self.root), patch.object(smoke, "load_trainer", return_value=subject), \
                 patch.object(sys, "argv", args), patch.dict(sys.modules, {"modal": modal}), \
@@ -140,6 +141,20 @@ class LaunchBoundsTest(DatasetFixture):
                 smoke.main()
         report = json.loads((self.root / "data/experiments/synthetic/experiment.json").read_text())
         return subject, report
+
+    def test_explicit_fine_tuning_controls_reach_single_bounded_call(self):
+        subject, report = self.launch(extra_args=("--learning-rate-scale", "0.1", "--seed", "17"))
+        subject.train.with_options.return_value.spawn.assert_called_once_with(
+            "synthetic", 2, 4, "datasets/synthetic", learning_rate_scale=0.1, seed=17)
+        self.assertEqual(report["fine_tuning"], {"learning_rate_scale": 0.1, "seed": 17})
+
+    def test_invalid_fine_tuning_controls_reject_before_snapshot_or_cloud(self):
+        for arguments in (("--learning-rate-scale", "nan"), ("--learning-rate-scale", "0"),
+                          ("--learning-rate-scale", "1.01"), ("--seed", "-1"),
+                          ("--seed", str(2**32))):
+            with self.subTest(arguments=arguments), self.assertRaises(ValueError):
+                self.launch(extra_args=arguments)
+            self.assertFalse((self.root / "data/experiments").exists())
 
     def test_launch_pins_resources_and_spawns_only_one_call(self):
         subject, report = self.launch()
