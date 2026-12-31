@@ -166,3 +166,44 @@ Private evidence includes `controlled-comparison.json`,
 `twelve-training-fit-candidate_f`, `free-throw-eight-second-slice`,
 `scoring-failure-trace.json`, visual-review crops and `regression.log` in the
 experiment directory. No real footage, weights or annotations are committed.
+
+## Next supervised step: eight varied frames, not another blind run
+
+Prepared an unapproved eight-frame review packet from four different exposed
+sequences at recording times 225.5/226.0, 325.5/326.5, 489.5/490.0 and
+764.5/765.0. It uses existing source-hashed context stills without re-decoding
+the recording. An exact-image duplicate at 326.0 was rejected during preparation
+because it is already in the approved training set; the revised selection uses
+325.5 instead. The incomplete preparation remains separate.
+
+One bounded, network-denied v4 CPU pass supplies draft boxes. Native-source
+inspection proposes removal of six spectator-as-player boxes, one duplicate
+player box on a striped official, and one rim-as-ball box. It adds one missed
+visible ball and three missing rims, and tightens one existing rim region.
+These are **assistant proposals awaiting human review**, not completed labels.
+No frames from this packet were added to the successful training snapshot or
+used in the paid run. All eight image hashes are absent from that training set.
+
+The preferred download is
+`ml/data/experiments/calvin-trine-near-rim-approved-20261230/AIM-8-Varied-Frames-Dec30.zip`,
+9,158,418 bytes, SHA-256
+`2a97a6267295e572e38464b0dd2362a018924ad3b5f6eb62667e59e602aa1f38`.
+All 28 members pass CRC checks. It preserves the underlying ordinary-image
+download byte-for-byte and adds eight native-pixel source-versus-draft focus
+images, instructions and a source binding. The representative ball/rim focus
+was visually inspected. Use `START-HERE-FIRST.txt`, then review **all full
+frames** in `02-boxes` against `01-originals`; focus crops alone are insufficient.
+Checkmark correct frames, mark corrections or uncertainty, and return the
+images. Do not guess hidden balls or treat spectators as players.
+
+This requests better varied-scale supervision and genuine hard-negative
+examples rather than repeatedly exposing the same three adjacent frames.
+It still does not replace the needed broadcast/camera-cut event controls or
+establish full-game box-score accuracy. No new film or spending approval is
+required to review it.
+
+Final verification recomputes all three source-bound development evaluations
+and all four new training-fit reports, verifies both dataset snapshots and the
+video replay artifact inventory, and checks the 28-member pending review ZIP.
+The private `final-verification.json` binds these receipts. The unrelated
+frontend-generated `next-env.d.ts` change remains unstaged and untouched.
