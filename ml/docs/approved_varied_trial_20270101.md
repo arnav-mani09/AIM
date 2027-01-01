@@ -86,7 +86,107 @@ No full-game scoring, jersey identity, two/three-point, rebound, turnover or fou
 accuracy is established by a short detector experiment. Private images, user
 screenshots, labels, checkpoints and account receipts remain gitignored.
 
-## Execution status
+## Completed training and cost receipts
 
-Label preparation and manifest preflight completed. Training/evaluation results
-will be recorded after execution; no accuracy gain or promotion is claimed yet.
+Run G completed. Export SHA-256:
+`45f0935c6d1f49ac6b604dacf105881dc65e285b148dc2ce123521273e16d051`
+(101,520,126 bytes). The training evaluator's best COCO AP was
+`0.8056171818422405`; this is a different metric from the fixed-cutoff counts below.
+The ephemeral app `ap-xsRhUtvYATs9myll9ylB9x` stopped with zero tasks.
+
+January workspace metered snapshots changed from $0.03648732 to $0.14648732;
+reported billed cost was zero in both. December's separately checked snapshot
+was $0.96753049 metered, zero billed. These are workspace snapshots with delayed
+metering/credits, not a final exact experiment bill. No second paid job launched.
+
+## Fixed-cutoff development results
+
+Each cell is **matched annotations / unmatched predictions**, not independently
+adjudicated true/false detections. Identical validation bytes, source inventories,
+class cutoffs, checkpoint initialization and evaluation protocol were verified.
+
+| Class | Labels | Original v4 | Corrected E | Near-rim F | Varied G |
+|---|---:|---:|---:|---:|---:|
+| Ball | 27 | 21 / 0 | 22 / 1 | 21 / 1 | 22 / 1 |
+| Player | 408 | 382 / 32 | 382 / 34 | 382 / 33 | 384 / 33 |
+| Referee | 108 | 100 / 7 | 101 / 14 | 101 / 14 | 101 / 16 |
+| Rim | 42 | 42 / 0 | 42 / 0 | 42 / 0 | 42 / 0 |
+
+Source-bound native crops were inspected for all changed matched identities:
+
+- G recovers ball annotation 402, a visible ball held by an official (score 0.241).
+- Player annotations 238, 373 and 514 gain matches; 264 loses a match. The first
+  two gains include geometry/duplicate-box effects on already detected people;
+  do not describe all three as newly discovered players. Annotation 514 gains a
+  tighter separate player box; the lost 264 shows a real maroon-uniform player.
+- Three spatially new unmatched referee predictions appear, while one older
+  unmatched location disappears. Native inspection finds two visible officials
+  and one white-uniform player incorrectly predicted as referee. This explains
+  why unmatched counts cannot be treated uniformly as false positives. Validation
+  labels remain untouched; these are assistant inspection notes, not new truth.
+- Referee/rim matched annotation identities are unchanged from F.
+
+Evidence: `controlled-comparison.json`, `validation-error-review/`,
+`additional-error-review/` and their source-bound scripts in the private root.
+
+## Training-fit results, explicitly not validation
+
+On the eight newly reviewed frames:
+
+| Class | Labels | v4 matched / unmatched | F matched / unmatched | G matched / unmatched |
+|---|---:|---:|---:|---:|
+| Ball | 6 | 5 / 1 | 6 / 1 | 6 / 1 |
+| Player | 50 | 48 / 7 | 48 / 6 | 49 / 4 |
+| Referee | 8 | 8 / 0 | 8 / 0 | 8 / 0 |
+| Rim | 6 | 3 / 0 | 4 / 1 | 5 / 0 |
+
+**Both newly circled players now match with G**; neither matched with v4 or F.
+However G loses the previously matched partly occluded player in frame 003
+(annotation 12), and still misses the rim in frame 004. Neither is silently
+removed from approved labels. This is improved fit on exposed training inputs,
+not evidence of unseen-game accuracy.
+
+On the earlier three approved near-rim training frames, G matches ball 2/3,
+player 27/27, referee 6/6 and rim 2/3, with one unmatched player. On the earlier
+twelve approved frames, G matches ball 9/10, player 75/79, referee 13/15 and
+rim 6/8, with respectively 1, 5, 0 and 1 unmatched predictions.
+
+The fit/worker scripts request four PyTorch intra-op threads, one inter-op and
+one OpenCV thread. OpenCV reports eight despite that request; no strict
+four-total-thread inference claim is made.
+
+## Actual worker replay and current decision
+
+The immutable eight-second video-only clip (recording seconds 403–411), SHA-256
+`10a5ba0eaff038a84f7df829329209ef132de299ee644f7c2d7b940c84f13d66`,
+was replayed with actual CPU worker preprocessing, ByteTrack, 10 FPS and batch 2.
+All 80 observations completed in 110.13 seconds. G still yields one raw attempt
+at clip second 3.5 (`made=false`, evidence zero), dropped as `dead_ball`, and
+**zero published events**. Official reference context was not passed to inference.
+
+Cached replay confirms the remaining bottlenecks: pre-shot median strong-player
+count is two against the unchanged minimum five, due to the broadcast close-up;
+rim observations are missing at 3.7–3.9 while ball detections exist. The retained
+path jumps from 3.6 to 4.0, resuming with the ball already sideways below the rim.
+Earlier E/F diagnostics exhibit the same general failure. G's detector gains do
+not recover this known scoring event or prove a box-score accuracy gain.
+
+**Decision: keep production unchanged.** G is a useful experimental candidate,
+not a promoted model. In addition to mixed detector errors, end-to-end scoring,
+identities and non-scoring events remain unvalidated.
+
+## Next bounded diagnostic
+
+Test **20-FPS sampling only** on the same immutable clip/checkpoint, with 160 real
+observations and a 300-second CPU limit. Hypothesis: denser source observations
+may recover the short transit without interpolating a make or loosening gates.
+All thresholds, event rules and model weights remain fixed. This is a selected
+development ablation, not a production sampling change or independent evaluation.
+Results will be recorded after execution.
+
+## Verification so far
+
+196 offline review/export/trainer/warm-start/evaluation tests and 32 make-rule
+tests pass with socket connections, DNS and connection helpers denied. Final
+source/checkpoint/output verification follows the sampling diagnostic. Footage,
+annotations, checkpoints and billing receipts remain private and gitignored.
