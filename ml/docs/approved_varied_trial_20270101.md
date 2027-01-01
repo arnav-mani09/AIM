@@ -182,11 +182,22 @@ observations and a 300-second CPU limit. Hypothesis: denser source observations
 may recover the short transit without interpolating a make or loosening gates.
 All thresholds, event rules and model weights remain fixed. This is a selected
 development ablation, not a production sampling change or independent evaluation.
-Results will be recorded after execution.
+The diagnostic completed all 160 observations in **178.61 seconds**. It still
+returns the same raw attempt (`made=false`, evidence zero), one dead-ball drop
+and zero published events. Extra observations at 3.75, 3.85 and 3.95 also have no
+rim detection; a rim remains available at 3.65 but disappears from 3.70 through
+3.95. **20 FPS is not a demonstrated recovery**, and production sampling stays
+unchanged. Times are the worker's resampled grid, not verified source PTS.
 
-## Verification so far
+## Final verification
 
 196 offline review/export/trainer/warm-start/evaluation tests and 32 make-rule
-tests pass with socket connections, DNS and connection helpers denied. Final
-source/checkpoint/output verification follows the sampling diagnostic. Footage,
-annotations, checkpoints and billing receipts remain private and gitignored.
+tests pass with socket connections, DNS and connection helpers denied.
+`final-verification.json` recomputes all four development evaluations, all three
+new-frame model fits and G's earlier three/twelve-frame fits; checks original and
+copied dataset manifests, inherited labels, screenshot and packet hashes, the
+unchanged v4 checkpoint, both worker replay manifests and exact observation grids.
+The new checkpoint has **606 finite architecture-compatible tensors**.
+Footage, annotations, checkpoints and billing receipts remain private and
+gitignored. A separately preregistered duration trial follows in
+`ml/docs/varied_duration_trial_20270101.md`; G itself is not promoted.
