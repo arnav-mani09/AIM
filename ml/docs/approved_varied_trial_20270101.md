@@ -97,7 +97,8 @@ The ephemeral app `ap-xsRhUtvYATs9myll9ylB9x` stopped with zero tasks.
 January workspace metered snapshots changed from $0.03648732 to $0.14648732;
 reported billed cost was zero in both. December's separately checked snapshot
 was $0.96753049 metered, zero billed. These are workspace snapshots with delayed
-metering/credits, not a final exact experiment bill. No second paid job launched.
+metering/credits, not a final exact experiment bill. G used a single paid call;
+a separately preregistered duration trial follows below.
 
 ## Fixed-cutoff development results
 
@@ -182,12 +183,23 @@ observations and a 300-second CPU limit. Hypothesis: denser source observations
 may recover the short transit without interpolating a make or loosening gates.
 All thresholds, event rules and model weights remain fixed. This is a selected
 development ablation, not a production sampling change or independent evaluation.
-The diagnostic completed all 160 observations in **178.61 seconds**. It still
+**Invalid as a denser-source sampling test:** inspection of the input extraction
+command and probe revealed that the reused immutable clip was already filtered
+to **10 FPS / 80 frames**. Asking the worker for 20 FPS duplicated observations;
+it did not recover additional source frames. The artifact completed 160 worker
+observations in **178.61 seconds** and still
 returns the same raw attempt (`made=false`, evidence zero), one dead-ball drop
-and zero published events. Extra observations at 3.75, 3.85 and 3.95 also have no
-rim detection; a rim remains available at 3.65 but disappears from 3.70 through
-3.95. **20 FPS is not a demonstrated recovery**, and production sampling stays
-unchanged. Times are the worker's resampled grid, not verified source PTS.
+and zero published events, but **cannot establish whether denser source sampling
+helps**. Original artifacts/receipts remain intact, with an explicit corrective
+`sampling20-invalidation.json`. The previous assertion that the extra observations
+were new real frames is withdrawn. Detector training, fixed validation, training
+fit and the 10-FPS replay are unaffected.
+
+A replacement comparison verifies the original 21.4 GB recording's full SHA-256,
+extracts a fresh video-only lossless clip **without an FPS filter**, checks its
+native-rate frame count, then runs 10/20-FPS controls from that same clip under a
+480-second local limit. Native recording freezes can still create duplicates;
+no uniqueness or exact original-PTS claim is implied. Results follow execution.
 
 ## Final verification
 
@@ -197,6 +209,8 @@ tests pass with socket connections, DNS and connection helpers denied.
 new-frame model fits and G's earlier three/twelve-frame fits; checks original and
 copied dataset manifests, inherited labels, screenshot and packet hashes, the
 unchanged v4 checkpoint, both worker replay manifests and exact observation grids.
+It verified bytes and worker grids, **not independence of decoded source frames**;
+the sampling interpretation is corrected by the invalidation receipt above.
 The new checkpoint has **606 finite architecture-compatible tensors**.
 Footage, annotations, checkpoints and billing receipts remain private and
 gitignored. A separately preregistered duration trial follows in

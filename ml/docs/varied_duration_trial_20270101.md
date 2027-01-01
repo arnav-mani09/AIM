@@ -4,8 +4,10 @@
 
 The two-epoch varied-label trial G learned both user-circled players and improved
 some detector matches, but still misses an approved training rim and fails the
-known free-throw worker diagnostic. A 20-FPS ablation did not recover that event;
-merely doubling sampling is not a demonstrated fix.
+known free-throw worker diagnostic. A nominal 20-FPS ablation reused a clip already
+downsampled to 10 FPS and is explicitly invalidated as a denser-source test. A
+native-source replacement is in progress. No sampling conclusion motivates H;
+the duration hypothesis follows the observed training-fit failures independently.
 
 The existing trainer config uses one warmup epoch and one final no-augmentation
 epoch for a two-epoch run. Test whether a longer schedule helps learn the corrected
