@@ -199,7 +199,57 @@ A replacement comparison verifies the original 21.4 GB recording's full SHA-256,
 extracts a fresh video-only lossless clip **without an FPS filter**, checks its
 native-rate frame count, then runs 10/20-FPS controls from that same clip under a
 480-second local limit. Native recording freezes can still create duplicates;
-no uniqueness or exact original-PTS claim is implied. Results follow execution.
+no uniqueness or exact original-PTS claim is implied. The corrected comparison
+is now complete, as described below.
+
+## Corrected native-source result and experimental gate diagnostic
+
+The fresh lossless, video-only clip contains **480 frames at 60 FPS**, with no
+FPS filter in extraction. Both controls use this same clip and G checkpoint,
+actual worker preprocessing/ByteTrack, batch two and unchanged decision rules.
+They completed within the 480-second CPU bound (347.51 seconds total):
+
+- At 10 FPS, the raw attempt at 3.5 remains `made=false`, evidence zero.
+- At 20 FPS, the raw attempt at 3.45 becomes `made=true`, evidence one, with
+  `make_t=3.95`. Denser sampling recovers the raw make on this selected sequence.
+- **Both default worker runs still publish zero events:** the pre-shot player
+  count gate rejects the shot as dead ball. Neither result changes production.
+
+An experimental, cached-track shadow tests whether rim visibility can bound the
+player-count window after a broadcast close-up. It activates only when the
+original count fails, after at least one second without a rim followed by at
+least half a second of continuous rim visibility. The minimum five players is
+unchanged. This is a hypothesis, not proof that a view is live gameplay.
+
+The corrected `view-window-shadow-v2` replay passes five synthetic controls and
+leaves **all classifications unchanged** on cached Mitty, Riordan and
+Menlo-Atherton games. On the native-source G 20-FPS clip it retains the previously
+dropped attempt. A separate real `build_events` probe using that experimental
+helper emits one made free throw for Calvin (`valley`), one point, confidence
+0.62, and **no player number**. The v1 shadow mislabeled returned dropped
+classifications as retained; v2 explicitly counts only FG/FT classifications.
+Use v2 counts, not v1 counts.
+
+This single exposed positive does not establish false-positive precision,
+camera-cut detection, unseen-game accuracy, or correct full-game totals. Replay
+equivalence on old caches is not validation of newly admitted cases. The
+production sampling rate and gate remain unchanged. Before adoption, test
+independently labeled live shots, dead balls, replays, warmups, and partial views.
+
+## Player attribution: separate unresolved bottleneck
+
+`worker/shot_events.py` currently emits `player_number=None`; detector fine-tuning
+alone cannot produce correct player point totals. The existing offline number
+reader is not integrated into that worker path. Do not infer jerseys from track
+IDs, expected scorers, rosters, or official totals.
+
+Eight source-bound native torso crops have been delivered in
+`AIM-8-Jersey-Readability-Checks-Jan1.zip`, separately from the approved box review.
+They await human numbers, `UNREADABLE`, or `NOT A PLAYER`; **no number labels are
+approved or trained yet**. A local CPU baseline of the existing number reader
+passes its existing 0.85 cutoff on only one crop; without reviewed truth, this
+is not an accuracy measurement or a calibrated confidence guarantee. A crop
+read also does not prove an identity across an entire track.
 
 ## Final verification
 
@@ -212,6 +262,11 @@ unchanged v4 checkpoint, both worker replay manifests and exact observation grid
 It verified bytes and worker grids, **not independence of decoded source frames**;
 the sampling interpretation is corrected by the invalidation receipt above.
 The new checkpoint has **606 finite architecture-compatible tensors**.
+The separate create-only `followup-verification.json` rechecks the duration
+checkpoint and comparison, H training fit, native sampling inputs and grids,
+v2 shadow inputs, worker probe, jersey baseline provenance, and the CRC/hash of
+the delivered jersey packet. It does not reinterpret the invalid cached 20-FPS
+probe as independent frames or establish real-game accuracy.
 Footage, annotations, checkpoints and billing receipts remain private and
 gitignored. A separately preregistered duration trial follows in
 `ml/docs/varied_duration_trial_20270101.md`; G itself is not promoted.

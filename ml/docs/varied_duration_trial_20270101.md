@@ -55,3 +55,68 @@ automatically, and no full-game box-score accuracy is inferred.
 Before further paid trials, diagnose this result rather than running an open-ended
 sweep. Keep images, labels, weights and account receipts private. Record results
 and the promotion decision after execution.
+
+## Completed result — not promoted
+
+H finished successfully; its app was stopped with zero remaining tasks.
+The checkpoint is 101,520,126 bytes, with 606 finite architecture-compatible
+tensors. SHA-256:
+`82b0a96adfd468f6bfc23ccabed22fcf1911ade4962f5f4f49361f1ecf57c8b0`.
+Best trainer COCO AP is 0.8048610710796723, compared with G's
+0.8056171818422405; neither is end-to-end box-score accuracy.
+
+The fixed 44-image development comparison uses IoU 0.5, NMS 0.45, 960-pixel
+input, CPU float32, and ball/player/referee/rim cutoffs 0.20/0.10/0.35/0.50.
+Dataset, initialization and non-duration settings were checked for equality.
+
+| Class | Labels | G matched / unmatched | H matched / unmatched |
+|---|---:|---:|---:|
+| Ball | 27 | 22 / 1 | 24 / 3 |
+| Player | 408 | 384 / 33 | 388 / 62 |
+| Referee | 108 | 101 / 16 | 101 / 21 |
+| Rim | 42 | 42 / 0 | 42 / 0 |
+
+Unmatched means no annotation match under this protocol, **not adjudicated false
+positive**. The validation set has been repeatedly exposed to development; it is
+not an untouched holdout. More matches with substantially more extra boxes is
+not a clean accuracy win.
+
+Visual review confirms newly matched real balls at annotations 129 (waist) and
+461 (held). Player gains at 143, 389, 403, 447 and 583, with loss at 373, are
+mostly geometry, partial-box or duplicate effects on people already detected,
+not five newly discovered players. Extra lower-confidence boxes remain, and the
+entire unmatched population has not been adjudicated.
+
+On the eight approved **training** images H matches all six balls, all fifty
+players, all eight referees and five of six rims; unmatched counts are two
+balls, three players, zero referees and two rims. This measures exposed training
+fit only. The known rim failure remains despite the longer schedule.
+
+Actual 10-FPS worker replay on the same immutable eight-second diagnostic
+completed 80 observations in 75.92 seconds: raw attempt at 3.5, `made=false`,
+evidence zero, dead-ball rejection, and **zero published events**. No full-game
+or player-attribution improvement was established.
+
+January workspace metered snapshots moved from $0.03648732 before G to
+$0.27648732 after H, a $0.24 difference across both experiments; billed cost
+was zero in those snapshots. This is not finalized isolated per-run accounting.
+The account cap is not a training target. Both experimental apps are stopped;
+no further paid sweep is planned from this result.
+
+## Verification and next priority
+
+`followup-verification.json` privately records the H checkpoint inspection,
+recomputed comparisons against v4, unchanged dataset contracts, recomputed
+training-fit metrics, and source-bound replay manifests. Existing offline
+review/export/training/evaluation tests pass (196), as do make-rule tests (32).
+Artifacts, recordings, labels, weights and account receipts remain gitignored.
+
+**Keep production unchanged.** The useful next work is independently validating
+the sampling/live-view bottleneck and establishing reliable jersey reading and
+track attribution, rather than optimizing detector fit alone. The native-source
+G 20-FPS diagnostic recovers a raw make, but default publication still drops it;
+its experimental view-window result is described separately in
+`ml/docs/approved_varied_trial_20270101.md`. Neither experiment establishes
+two-versus-three classification, player totals, rebounds, turnovers or fouls at
+full-game demo quality. The eight-crop jersey-readability packet is awaiting
+human answers; no new footage or paid run is necessary for that next check.
