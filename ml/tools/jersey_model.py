@@ -281,6 +281,7 @@ if modal:
 
         data = [x for g in train_games for x in pickle.loads(Path(f"/vol{VOL_DIR}/{g}.train.pkl").read_bytes())]
         random.seed(0)
+        torch.manual_seed(0)
         print(f"{name}: {len(data)} training crops from {train_games}", flush=True)
         model = train_model(data)
         buf = io.BytesIO()

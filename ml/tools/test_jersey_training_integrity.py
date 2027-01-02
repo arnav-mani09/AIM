@@ -1,7 +1,13 @@
 """CPU loss arithmetic and loader setup only; no model construction or training."""
 
 import ast
+import contextlib
 import inspect
+import io
+import pickle
+import random
+from pathlib import Path
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -15,6 +21,45 @@ except ImportError:
 
 
 class JerseyTrainingIntegrityTest(unittest.TestCase):
+    def training_entry_randomness(self, entry, initial_seed):
+        tree = ast.parse(Path(jersey_model.__file__).read_text())
+        function = next(node for node in ast.walk(tree)
+                        if isinstance(node, ast.FunctionDef) and node.name == entry)
+        function.decorator_list = []
+        boundary = next(index for index, node in enumerate(function.body)
+                        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call)
+                        and isinstance(node.value.func, ast.Name) and node.value.func.id == 'train_model')
+        function.body = function.body[:boundary + 1] + [ast.Return(value=ast.Name(id='model', ctx=ast.Load()))]
+        module = ast.fix_missing_locations(ast.Module(body=[function], type_ignores=[]))
+        data = [(b'synthetic-not-decoded', '00')]
+        namespace = {'Path': lambda path: SimpleNamespace(read_bytes=lambda: pickle.dumps(data)),
+                     'pickle': pickle, 'VOL_DIR': '/synthetic', 'random': random,
+                     'training_set': lambda game: data,
+                     'train_model': lambda *args, **kwargs: (random.random(), torch.rand(8))}
+        exec(compile(module, '<actual training setup before mocked trainer>', 'exec'), namespace)
+        state = random.getstate()
+        try:
+            with torch.random.fork_rng(devices=[]), contextlib.redirect_stdout(io.StringIO()):
+                torch.manual_seed(initial_seed)
+                random.seed(initial_seed)
+                return namespace[entry](['synthetic'], [], 'synthetic')
+        finally:
+            random.setstate(state)
+
+    def test_remote_and_local_setup_reset_torch_and_python_randomness(self):
+        for entry in ('remote_run', 'run_local'):
+            with self.subTest(entry=entry):
+                first = self.training_entry_randomness(entry, 11)
+                second = self.training_entry_randomness(entry, 97)
+                self.assertEqual(first[0], second[0])
+                torch.testing.assert_close(first[1], second[1], rtol=0, atol=0)
+
+    def test_local_and_remote_enter_trainer_with_same_seed(self):
+        local = self.training_entry_randomness('run_local', 17)
+        remote = self.training_entry_randomness('remote_run', 31)
+        self.assertEqual(local[0], remote[0])
+        torch.testing.assert_close(local[1], remote[1], rtol=0, atol=0)
+
     def loss(self, numbers):
         source = ast.parse(inspect.getsource(jersey_model.train_model))
         assignment = next(node for node in ast.walk(source) if isinstance(node, ast.Assign)
