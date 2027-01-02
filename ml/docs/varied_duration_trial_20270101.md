@@ -118,5 +118,8 @@ G 20-FPS diagnostic recovers a raw make, but default publication still drops it;
 its experimental view-window result is described separately in
 `ml/docs/approved_varied_trial_20270101.md`. Neither experiment establishes
 two-versus-three classification, player totals, rebounds, turnovers or fouls at
-full-game demo quality. The eight-crop jersey-readability packet is awaiting
-human answers; no new footage or paid run is necessary for that next check.
+full-game demo quality. Human review of the eight-crop jersey-readability packet
+is now recorded in `ml/docs/approved_varied_trial_20270101.md`: four readable
+numbers and four unreadable crops, with tentative guesses explicitly excluded.
+This supplies a small diagnostic and training-candidate set, not sufficient
+evidence to launch another paid run or promote the number reader.

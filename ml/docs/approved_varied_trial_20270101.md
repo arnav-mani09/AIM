@@ -245,11 +245,55 @@ IDs, expected scorers, rosters, or official totals.
 
 Eight source-bound native torso crops have been delivered in
 `AIM-8-Jersey-Readability-Checks-Jan1.zip`, separately from the approved box review.
-They await human numbers, `UNREADABLE`, or `NOT A PLAYER`; **no number labels are
-approved or trained yet**. A local CPU baseline of the existing number reader
+At preparation they awaited human numbers, `UNREADABLE`, or `NOT A PLAYER`;
+the subsequent human review is recorded below. A local CPU baseline of the existing number reader
 passes its existing 0.85 cutoff on only one crop; without reviewed truth, this
 is not an accuracy measurement or a calibrated confidence guarantee. A crop
 read also does not prove an identity across an entire track.
+
+### Human jersey review received
+
+The user confirmed crop 01 as **5**, 04 as **10**, 05 as **23**, and 06 as **0**.
+Crops 02, 03, 07 and 08 are **unreadable**. Tentative guesses for 07/08 are
+explicitly excluded: their number fields remain null. Unreadability is an
+approved readability assessment, not an approved jersey number or a new number
+class. Zero is a valid reviewed number, not missing data.
+
+The original packet, unreviewed template, and pre-review baseline are preserved.
+The private create-only `record_jersey_review.py` verifies their hashes and crop
+source records, writes a separate `human-reviewed-jerseys/review.json`, and copies
+only the four readable, byte-identical crops into a training-candidate manifest.
+No checkpoint, production code, number threshold or track identity is changed.
+No training is launched using this review alone.
+
+The frozen reader baseline compared with this selected human review:
+
+| Crop | Human number | Existing top prediction | Score | Accepted at existing 0.85 cutoff |
+|---|---|---|---:|---|
+| 01 | 5 | 24 | 0.185 | No |
+| 04 | 10 | 10 | 0.628 | No |
+| 05 | 23 | 20 | 0.816 | No |
+| 06 | 0 | 0 | 0.999 | Yes |
+
+On these four readable crops, raw top-one matches are **2/4**; only **1/4** has
+an accepted read, which is correct on that one crop. All four human-unreadable
+crops are rejected by the existing threshold. Their true numbers remain unknown,
+so no number-accuracy claim is made about them. These are selected crops from
+two already exposed frames, not independent games or a representative accuracy
+estimate. Scores are not calibrated correctness probabilities.
+
+`jersey-human-review-verification.json` binds the separate review, candidate
+copies, report and recording script. These four crops are now development
+evidence: if used in training, do not later count them as untouched evaluation.
+The immediate priorities are collecting diverse source-bound readable crops,
+reserving independent evaluation, and validating temporal/team attribution.
+Lowering the cutoff just to accept crop 04 would also risk accepting the wrong
+read on crop 05; do not tune a global threshold to this tiny packet.
+
+After recording the review, all **75 existing jersey contract regressions** pass
+across prediction, training integrity, timebase, candidate/report/crop/evidence
+and group integrity modules, with socket connections and DNS denied. These are
+software contract checks, not additional measured jersey-reading accuracy.
 
 ## Final verification
 
