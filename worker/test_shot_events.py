@@ -316,6 +316,17 @@ class ShotClassificationFailureTest(unittest.TestCase):
             return shot_events.build_events({"frames": [[40.0]], "frame_size": [1920, 1080]},
                                             video=video)
 
+    def test_unavailable_arc_is_not_reported_as_missing_takeoff(self):
+        def classify(doc, labeled, video):
+            labeled[0].update(points=None, take=9.0, arc_source="unavailable arc")
+            labeled[1].update(points=3, take=19.0, margin=4.0, arc_source="own frame")
+
+        result = self.build(classify)
+        self.assertEqual(result["three_point"], "ran: 1 of 2 field goals with unresolved point values")
+        self.assertEqual(result["events"][0]["detail"]["take"], 9.0)
+        self.assertEqual(result["events"][0]["shot_type"], "fg_unknown")
+        self.assertEqual(result["events"][1]["shot_type"], "fg3")
+
     def test_partial_failure_does_not_publish_geometry_or_changed_shooter(self):
         def fail(doc, labeled, video):
             labeled[0].update(points=3, margin=4.0, arc_source="own frame", take=9.0,

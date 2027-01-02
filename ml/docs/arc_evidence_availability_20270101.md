@@ -46,10 +46,11 @@ is claimed:** the clip still lacks adequate arc coverage, and its previously
 demonstrated wrong-team attribution and unknown player remain unresolved.
 Exact team points stay null rather than becoming an invented two or three.
 
-The existing worker summary phrase “field goals without a takeoff” actually
-counts unresolved point values, including unavailable arcs. The detailed
-takeoff/arc fields distinguish this case; that legacy summary wording is not
-proof that no takeoff was found and is not changed in this focused correction.
+The worker summary now says “field goals with unresolved point values” rather
+than “field goals without a takeoff”: the count includes unavailable arcs even
+when a takeoff exists. A worker regression preserves the observed takeoff and
+the other basket's resolved value while checking the corrected summary. It
+fails against the original wording. No event schema or scoring rule changes.
 
 Thirteen new synthetic tests cover empty/zero/uncaptured/above-floor/nonfinite
 responses, absent and unsupported ellipses, a supported positive ellipse,

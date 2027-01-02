@@ -233,7 +233,7 @@ def build_events(doc: dict, valley_jersey: str | None = None, opponent_jersey: s
             threes.classify(doc, classified, video)
             labeled = classified
             fg = [s for s in labeled if s["kind"] == "FG"]
-            three_point = f"ran: {sum(s.get('points') is None for s in fg)} of {len(fg)} field goals without a takeoff"
+            three_point = f"ran: {sum(s.get('points') is None for s in fg)} of {len(fg)} field goals with unresolved point values"
         except Exception as exc:
             three_point = f"failed: {type(exc).__name__}"
             for s in labeled:
