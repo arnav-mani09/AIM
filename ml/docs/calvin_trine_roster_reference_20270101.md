@@ -59,3 +59,56 @@ total, game clock or roster is supplied to either inference path. Disable
 possession extraction for this shot-only diagnostic. Cap the full local job at
 600 seconds with no automatic retry or paid GPU. No production change follows
 automatically. Record partial artifacts honestly if the bound is exhausted.
+
+## Completed controls and current limitations
+
+The two local controls completed within the 600-second cap, in 425.48 seconds
+including original-source hashing, native video-only extraction, probing and
+worker inference. Both clips contain 480 native frames and produce 160 worker
+observations at 20 FPS. Original-source size/mtime and all bound inputs were
+checked afterward. OpenCV reports eight threads despite requesting one; no
+strict total-thread claim is made. No cloud GPU, deployment or training ran.
+
+- Recording 100–108: zero raw attempts and zero events under both default and
+  experimental gates. One stopped close-up is not a precision estimate.
+- Recording 485–493: one raw made attempt at clip second 3.7, make time 4.55,
+  evidence eight. Both default and experimental paths emit the same made
+  `fg_unknown` event for `opponent`, with no player number. No film was supplied
+  to the geometry classifier, so the unresolved two/three value is expected in
+  this particular shot-only protocol, not proof of a failed geometry fit.
+- The existing visual-context association for this interval refers to Calvin's
+  first-half 16:51 made jumper, `table-8-row-45` (Trevin Winkle, #01). The
+  `opponent` output disagrees with that development reference. Keep this as an
+  explicit team-attribution diagnostic; do not silently correct the prediction
+  from the official scorer. Independent visual player identity is still absent.
+
+These controls do not disprove the experimental free-throw recovery, but do
+show why that recovery is not sufficient for deployment: default/shadow team
+attribution and full scoring/identity validation remain open. The experimental
+gate changes neither result on these two clips. Production remains unchanged.
+
+## Number-reader training coverage audit
+
+The current extractor yields 3,736 Mitty and 3,527 Riordan OCR-derived training
+crops. Their current label distribution includes 908 `0` labels and **zero `00`
+labels**, plus 455 `5`, 519 `10` and 48 `23` crops. This is a current-extraction
+audit, not a historical training receipt for `all.pth`; its actual historical
+training distribution cannot be established from those files. OCR-derived
+labels are not independently reviewed truth, and a number is not a player ID.
+
+This finding motivates human-reviewed double-zero and domain-diverse examples,
+not collapsing Calvin's `00` to `0` or lowering confidence thresholds. A new
+12-crop native-pixel review packet was prepared from ten previously box-reviewed
+frames, selected by box geometry rather than predictions or official scorers.
+Its number labels are unreviewed, and none is trained or used as a player
+identity. The previous eight-crop answers remain unchanged. Correlated images
+from the same recording must not become an independent holdout claim.
+
+## Verification
+
+37 offline reference/jersey-prediction tests pass with connections and DNS
+forbidden. The new roster helper has 11 synthetic test methods, including
+padding, zero/double-zero distinctions, missing teams, duplicate identities,
+abstention and non-mutation. Private source-bound receipts preserve the
+consolidated ledger, extracted-label audit, worker controls and new review ZIP.
+Passing contract tests is not measured basketball accuracy.
