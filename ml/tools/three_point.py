@@ -297,7 +297,7 @@ def ellipse_points(cx, cy, a, b, th, side, k=160):
 
 
 def fit_arc(resp, cover, side, around=None):
-    """The 3-point arc as an ellipse (cx, cy, a, b, angle) in map pixels.
+    """The 3-point arc as an ellipse (cx, cy, a, b, angle), or None without support.
 
     A painted circle on the floor always looks like an ellipse from a fixed camera, and the straight
     corner pieces of the line differ from that circle by under a foot, so an ellipse fits the whole
@@ -307,7 +307,10 @@ def fit_arc(resp, cover, side, around=None):
     resp = resp.copy()
     resp[:RY + int(FLOOR_TOP * SC)] = 0      # wall, stands and backboard sit above the floor
     on = resp[cover]
-    c = np.clip(resp / (np.percentile(on[on > 0], 97) + 1e-6), 0, 1)
+    positive = on[on > 0]
+    if not positive.size or not np.isfinite(resp).all():
+        return None
+    c = np.clip(resp / (np.percentile(positive, 97) + 1e-6), 0, 1)
 
     def along_many(P, cm):
         """Mean line strength on each ellipse in P (rows of cx, cy, a, b, angle), all at once.
@@ -382,11 +385,13 @@ def fit_arc(resp, cover, side, around=None):
             steps = [v / 2 for v in steps]
         if s_ > best_s:
             best, best_s = p, s_
-    return best, best_s
+    return (best, best_s) if best is not None and best_s > 0 else None
 
 
 def arc_radius(arc, ang):
     """Distance from (BX, BY) to the arc along a ray at this angle (map pixels)."""
+    if arc is None:
+        return None
     (cx, cy, a, b, th), contrast = arc
     if not np.isfinite([cx, cy, a, b, th, contrast, ang]).all() or a <= 0 or b <= 0 or contrast <= 0:
         return None
@@ -593,15 +598,20 @@ def _classify(doc, shots, video, cap, side_of, debug):
     for side, (a, n) in acc.items():
         m = np.where(n >= 4, a / np.maximum(n, 1), 0).astype(np.float32)
         maps[side] = (thin_ridges(m), n >= 4)
-        arcs[side] = fit_arc(*maps[side], side)
+        arc = fit_arc(*maps[side], side)
+        if arc is not None:
+            arcs[side] = arc
     # The camera sits near mid-court, so the two baskets' arcs are close to mirror images. When one
     # fit is much weaker (a noisy floor, or few shots at that end), search near the mirrored other one.
-    if len(arcs) == 2:
-        strong, weak = sorted(arcs, key=lambda k: -arcs[k][1])
-        if arcs[weak][1] < 0.7 * arcs[strong][1]:
+    if len(maps) == 2 and arcs:
+        strong = max(arcs, key=lambda side: arcs[side][1])
+        weak = next(side for side in maps if side != strong)
+        if weak not in arcs or arcs[weak][1] < 0.7 * arcs[strong][1]:
             cx, cy, a_, b_, th = arcs[strong][0]
-            arcs[weak] = fit_arc(*maps[weak], weak, around=(2 * BX - cx, cy, a_, b_, -th))
-            print(f"{weak} basket arc was weak; refit near the mirrored {strong} arc")
+            replacement = fit_arc(*maps[weak], weak, around=(2 * BX - cx, cy, a_, b_, -th))
+            if replacement is not None:
+                arcs[weak] = replacement
+                print(f"{weak} basket arc was weak; refit near the mirrored {strong} arc")
     for side in arcs:
         resp = maps[side][0]
         print(f"{side} basket arc: line contrast along it {arcs[side][1]:.2f}")
@@ -616,6 +626,9 @@ def _classify(doc, shots, video, cap, side_of, debug):
         if id(s) not in frames:
             continue
         lines, M, side = frames[id(s)]
+        if side not in arcs:
+            s.update(points=None, arc_source="unavailable arc", margin=None)
+            continue
         fx, fy = s["feet"][0] * scale, s["feet"][1] * scale
         mx, my = M[0, 0] * fx + M[0, 2], M[1, 1] * fy + M[1, 2]
         r_feet = float(np.hypot(mx - BX, my - BY))
