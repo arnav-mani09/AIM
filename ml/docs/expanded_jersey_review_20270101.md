@@ -1,5 +1,10 @@
 # Expanded jersey review recorded — January 1
 
+Historical export note: `visual_number_supervision_20270101.md` subsequently
+separates visual digit training from roster identity. Its new export permits the
+confirmed single-zero digit targets while retaining their identity conflicts;
+the original receipts and the description below remain historical evidence.
+
 The user reviewed the **new twelve-crop packet**, distinct from the earlier
 eight-crop packet. Eight readings are explicit, three are unreadable, and one
 is tentative. The tentative reading is retained only as a review note: its
